@@ -12,7 +12,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![纯离线](https://img.shields.io/badge/离线体验-100%25%20单文件%20HTML-137554.svg)](#核心亮点)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [小白一看就懂完整指南](旅行工作流小白指南.md) · [视觉设计规范](DESIGN.md) · [隐私与安全说明](SECURITY.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白一看就懂完整指南](旅行工作流小白指南.md) · [视觉设计规范](DESIGN.md) · [隐私与安全说明](SECURITY.md)
 
 </div>
 
@@ -109,7 +109,7 @@ function Invoke-PocketTrip {
 Invoke-PocketTrip validate trips/demo-tokyo-yokohama-4d/trip.json
 ```
 
-详细的大白话教程与全部 9 个日常命令请直接阅读 [**旅行工作流小白指南.md**](旅行工作流小白指南.md)。
+详细的大白话教程与全部 9 个日常命令请直接阅读 [**小白一看就懂完整指南 (ZH)**](旅行工作流小白指南.md)（英文版见 [**Beginner's Guide (EN)**](BEGINNER_GUIDE.md)）。
 
 ---
 

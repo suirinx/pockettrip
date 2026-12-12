@@ -14,7 +14,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![Offline First](https://img.shields.io/badge/Offline-100%25%20Single%20HTML-137554.svg)](#why-pockettrip)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [Design System](DESIGN.md) · [Security & Privacy](SECURITY.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [Design System](DESIGN.md) · [Security & Privacy](SECURITY.md)
 
 </div>
 
