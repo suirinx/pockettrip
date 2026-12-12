@@ -1,0 +1,14 @@
+[project]
+name = "waypack"
+version = "5.0.1"
+description = "Waypack — Zero-server, offline-first single-HTML travel handbook & AI planning workflow for solo backpackers"
+requires-python = ">=3.12"
+dependencies = [
+    "pillow>=10.4.0",
+    "mapbox-vector-tile>=2.1.0",
+    "tzdata>=2024.1",
+    "openpyxl>=3.1.5",
+]
+
+[tool.uv]
+package = false

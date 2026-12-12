@@ -1,0 +1,439 @@
+"""WGS-84 <-> GCJ-02 coordinate transforms and China/Overseas key-free navigation links."""
+from __future__ import annotations
+
+import math
+import re
+from urllib.parse import quote, urlencode, urlsplit
+
+from boundary import sanitize_public_url
+
+_PI = math.pi
+_A = 6378245.0
+_EE = 0.00669342162296594323
+
+_CHINA_KEYWORDS = (
+    "中国", "china", "北京", "上海", "广州", "深圳", "成都", "重庆", "杭州", "苏州",
+    "南京", "西安", "武汉", "长沙", "厦门", "青岛", "昆明", "丽江", "大理", "拉萨",
+    "乌鲁木齐", "哈尔滨", "沈阳", "大连", "天津", "桂林", "三亚", "海口", "张家界",
+    "九寨沟", "川西", "新疆", "西藏", "云南", "贵州", "四川", "浙江", "江苏", "福建",
+    "广东", "广西", "湖南", "湖北", "陕西", "甘肃", "青海", "内蒙古", "辽宁", "吉林",
+    "黑龙江", "山东", "山西", "河南", "河北", "安徽", "江西", "宁夏", "海南",
+)
+_NON_MAINLAND_KEYWORDS = (
+    "香港", "hong kong", "澳门", "macau", "macao", "台湾", "taiwan", "台北", "高雄",
+    "东京", "tokyo", "京都", "kyoto", "大阪", "osaka", "日本", "japan", "韩国", "korea",
+    "新加坡", "singapore", "巴黎", "paris", "伦敦", "london", "罗马", "rome",
+)
+
+
+def _out_of_china_bbox(lat: float, lon: float) -> bool:
+    return not (72.004 <= lon <= 137.8347 and 0.8293 <= lat <= 55.8271)
+
+
+def is_hk_mo_tw(lat: float, lon: float) -> bool:
+    """Rough boxes for Hong Kong, Macau, and Taiwan where Google Maps works natively."""
+    if 22.13 <= lat <= 22.57 and 113.82 <= lon <= 114.45:  # Hong Kong
+        return True
+    if 22.10 <= lat <= 22.22 and 113.52 <= lon <= 113.60:  # Macau
+        return True
+    if 21.85 <= lat <= 25.35 and 119.30 <= lon <= 122.10:  # Taiwan
+        return True
+    return False
+
+
+def is_mainland_china_coord(lat: float | None, lon: float | None) -> bool:
+    if lat is None or lon is None:
+        return False
+    if _out_of_china_bbox(lat, lon) or is_hk_mo_tw(lat, lon):
+        return False
+    # Exclude Japan / Korea / Mongolia / SE Asia corners inside the coarse bbox
+    if lon > 124.2 and lat < 40.0:  # Korea / Japan
+        return False
+    if lat < 18.0:  # South China Sea / SE Asia
+        return False
+    if lon < 97.5 and lat < 27.5:  # India / Myanmar / Nepal
+        return False
+    if lon < 105.0 and lat < 21.0:  # Vietnam / Laos
+        return False
+    if lat > 42.5 and 88.0 < lon < 119.5:  # Mongolia
+        return False
+    return True
+
+
+def is_mainland_china(
+    *,
+    lat: float | None = None,
+    lon: float | None = None,
+    city: str = "",
+    region: str = "",
+    provider: str = "",
+) -> bool:
+    p = (provider or "").strip().lower()
+    if p == "amap":
+        return True
+    if p in ("google", "apple"):
+        return False
+    text = f"{city} {region}".lower()
+    if any(k in text for k in _NON_MAINLAND_KEYWORDS):
+        return False
+    if any(k in text for k in _CHINA_KEYWORDS):
+        return True
+    return is_mainland_china_coord(lat, lon)
+
+
+def _transform_lat(x: float, y: float) -> float:
+    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * _PI) + 20.0 * math.sin(2.0 * x * _PI)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(y * _PI) + 40.0 * math.sin(y / 3.0 * _PI)) * 2.0 / 3.0
+    ret += (160.0 * math.sin(y / 12.0 * _PI) + 320.0 * math.sin(y * _PI / 30.0)) * 2.0 / 3.0
+    return ret
+
+
+def _transform_lon(x: float, y: float) -> float:
+    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * _PI) + 20.0 * math.sin(2.0 * x * _PI)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(x * _PI) + 40.0 * math.sin(x / 3.0 * _PI)) * 2.0 / 3.0
+    ret += (150.0 * math.sin(x / 12.0 * _PI) + 300.0 * math.sin(x / 30.0 * _PI)) * 2.0 / 3.0
+    return ret
+
+
+def wgs84_to_gcj02(lat: float, lon: float) -> tuple[float, float]:
+    if not is_mainland_china_coord(lat, lon):
+        return lat, lon
+    dlat = _transform_lat(lon - 105.0, lat - 35.0)
+    dlon = _transform_lon(lon - 105.0, lat - 35.0)
+    radlat = lat / 180.0 * _PI
+    magic = math.sin(radlat)
+    magic = 1.0 - _EE * magic * magic
+    sqrtmagic = math.sqrt(magic)
+    dlat = (dlat * 180.0) / ((_A * (1.0 - _EE)) / (magic * sqrtmagic) * _PI)
+    dlon = (dlon * 180.0) / (_A / sqrtmagic * math.cos(radlat) * _PI)
+    return lat + dlat, lon + dlon
+
+
+def gcj02_to_wgs84(lat: float, lon: float) -> tuple[float, float]:
+    """Iterative inverse (sub-meter accuracy) from GCJ-02 to WGS-84."""
+    if not is_mainland_china_coord(lat, lon):
+        return lat, lon
+    w_lat, w_lon = lat, lon
+    for _ in range(6):
+        g_lat, g_lon = wgs84_to_gcj02(w_lat, w_lon)
+        d_lat, d_lon = g_lat - lat, g_lon - lon
+        w_lat -= d_lat
+        w_lon -= d_lon
+        if abs(d_lat) < 1e-7 and abs(d_lon) < 1e-7:
+            break
+    return w_lat, w_lon
+
+
+def normalize_to_wgs84(lat: float, lon: float, coord_system: str = "wgs84") -> tuple[float, float]:
+    crs = (coord_system or "wgs84").strip().lower()
+    if crs in ("gcj02", "gcj-02", "amap", "mars"):
+        return gcj02_to_wgs84(lat, lon)
+    return lat, lon
+
+
+def normalize_to_gcj02(lat: float, lon: float, coord_system: str = "wgs84") -> tuple[float, float]:
+    crs = (coord_system or "wgs84").strip().lower()
+    if crs in ("gcj02", "gcj-02", "amap", "mars"):
+        return lat, lon
+    return wgs84_to_gcj02(lat, lon)
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0088
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def safe_http_url(value: str | None) -> str:
+    url = str(value or "").strip()
+    if not url or any(ord(c) < 32 for c in url):
+        return ""
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme.lower() in {"https", "http"} and parsed.hostname:
+            return url
+    except ValueError:
+        return ""
+    return ""
+
+
+def _clean_city_name(city: str) -> str:
+    raw = str(city or "").strip()
+    if not raw:
+        return ""
+    return re.split(r"[·|—–/（(]", raw, maxsplit=1)[0].strip()
+
+
+def _primary_place_label(local: str, name: str, fallback: str) -> str:
+    raw = str(local or "").strip()
+    if raw:
+        first = raw.split("·", 1)[0].strip()
+        if first:
+            return first
+    return (str(name or "").strip() or fallback or "目的地").strip()
+
+
+def place_nav_links(
+    *,
+    name: str,
+    local: str = "",
+    city: str = "",
+    region: str = "",
+    lat: float | None = None,
+    lon: float | None = None,
+    coord_system: str = "wgs84",
+    place_url: str = "",
+    nav_provider: str = "",
+) -> dict[str, str]:
+    """Return primary & secondary key-free navigation URLs adapted for China vs Overseas."""
+    valid_place = sanitize_public_url(place_url, allow_nav_query=True)
+    china = is_mainland_china(lat=lat, lon=lon, city=city, region=region, provider=nav_provider)
+    city_clean = _clean_city_name(city)
+    label = _primary_place_label(local, name, city_clean)
+    query_text = f"{label} {city_clean}".strip() if city_clean and city_clean.lower() not in label.lower() else label
+
+    has_coords = (
+        lat is not None
+        and lon is not None
+        and math.isfinite(lat)
+        and math.isfinite(lon)
+        and abs(lat) <= 90
+        and abs(lon) <= 180
+    )
+
+    if has_coords:
+        w_lat, w_lon = normalize_to_wgs84(float(lat), float(lon), coord_system)
+        g_lat, g_lon = normalize_to_gcj02(float(lat), float(lon), coord_system)
+        coord_str = f"{w_lat:.6f},{w_lon:.6f}"
+        google_url = "https://www.google.com/maps/search/?" + urlencode({"api": "1", "query": coord_str})
+        google_from_me = "https://www.google.com/maps/dir/?" + urlencode({"api": "1", "destination": coord_str, "travelmode": "transit"})
+        apple_url = f"https://maps.apple.com/?ll={w_lat:.6f},{w_lon:.6f}&q={quote(label)}"
+        amap_url = (
+            f"https://uri.amap.com/marker?position={g_lon:.6f},{g_lat:.6f}"
+            f"&name={quote(name or label)}&src=travel-workflow&coordinate=gaode&callnative=1"
+        )
+        amap_from_me = (
+            f"https://uri.amap.com/navigation?to={g_lon:.6f},{g_lat:.6f},{quote(name or label)}"
+            "&mode=bus&src=travel-workflow&coordinate=gaode&callnative=1"
+        )
+    else:
+        google_url = "https://www.google.com/maps/search/?" + urlencode({"api": "1", "query": query_text})
+        google_from_me = "https://www.google.com/maps/dir/?" + urlencode({"api": "1", "destination": query_text, "travelmode": "transit"})
+        apple_url = "https://maps.apple.com/?q=" + quote(query_text)
+        amap_url = f"https://uri.amap.com/search?keyword={quote(query_text)}&src=travel-workflow&callnative=1"
+        amap_from_me = f"https://uri.amap.com/navigation?to=,,{quote(query_text)}&mode=bus&src=travel-workflow&coordinate=gaode&callnative=1"
+
+    primary_url = amap_url if china else google_url
+    primary_label = "高德地图" if china else "Google 地图"
+    secondary_url = apple_url if not china else google_url
+    secondary_label = "Apple 地图" if not china else "Google 地图"
+    from_me_url = amap_from_me if china else google_from_me
+
+    # If user explicitly supplied a map link, honor it as primary.
+    if valid_place:
+        host = (urlsplit(valid_place).hostname or "").lower()
+        if host in {"maps.apple.com", "maps.app.goo.gl", "maps.google.com", "ditu.amap.com", "uri.amap.com", "surl.amap.com"} or (
+            host in {"google.com", "www.google.com"} and urlsplit(valid_place).path.startswith("/maps")
+        ):
+            primary_url = valid_place
+
+    result = {
+        "provider": "amap" if china else "google",
+        "primary_label": primary_label,
+        "primary_url": primary_url,
+        "from_me_url": from_me_url,
+        "secondary_label": secondary_label,
+        "secondary_url": secondary_url,
+        "google_url": google_url,
+        "amap_url": amap_url,
+        "apple_url": apple_url,
+    }
+    if valid_place and valid_place != primary_url:
+        result["place_url"] = valid_place
+    return result
+
+
+_GOOGLE_TRAVELMODE = {
+    "walk": "walking",
+    "bike": "bicycling",
+    "car": "driving",
+    "taxi": "driving",
+    "metro": "transit",
+    "bus": "transit",
+    "train": "transit",
+    "ferry": "transit",
+    "transit": "transit",
+}
+_AMAP_MODE = {
+    "walk": "walk",
+    "bike": "ride",
+    "car": "car",
+    "taxi": "car",
+    "metro": "bus",
+    "bus": "bus",
+    "train": "bus",
+    "ferry": "bus",
+    "transit": "bus",
+}
+
+
+def directions_url(
+    *,
+    origin_text: str,
+    dest_text: str,
+    mode: str = "transit",
+    origin_lat: float | None = None,
+    origin_lon: float | None = None,
+    dest_lat: float | None = None,
+    dest_lon: float | None = None,
+    coord_system: str = "wgs84",
+    city: str = "",
+    region: str = "",
+    nav_provider: str = "",
+) -> dict[str, str]:
+    """Generate a key-free turn-by-turn directions URL (Amap for mainland China, Google elsewhere)."""
+    has_o = (
+        origin_lat is not None and origin_lon is not None
+        and math.isfinite(origin_lat) and math.isfinite(origin_lon)
+    )
+    has_d = (
+        dest_lat is not None and dest_lon is not None
+        and math.isfinite(dest_lat) and math.isfinite(dest_lon)
+    )
+    if mode == "flight" or (not dest_text and not has_d):
+        return {"url": "", "label": "", "provider": ""}
+    if not has_o and not has_d and origin_text == dest_text:
+        return {"url": "", "label": "", "provider": ""}
+
+    china = is_mainland_china(
+        lat=dest_lat if dest_lat is not None else origin_lat,
+        lon=dest_lon if dest_lon is not None else origin_lon,
+        city=city,
+        region=region,
+        provider=nav_provider,
+    )
+    if china:
+        amap_mode = _AMAP_MODE.get(mode, "bus")
+        params: dict[str, str] = {"mode": amap_mode, "src": "travel-workflow", "coordinate": "gaode", "callnative": "1"}
+        if has_o:
+            glat, glon = normalize_to_gcj02(float(origin_lat), float(origin_lon), coord_system)
+            params["from"] = f"{glon:.6f},{glat:.6f},{origin_text}"
+        elif origin_text:
+            params["from"] = f",,{origin_text}"
+        if has_d:
+            glat, glon = normalize_to_gcj02(float(dest_lat), float(dest_lon), coord_system)
+            params["to"] = f"{glon:.6f},{glat:.6f},{dest_text}"
+        else:
+            params["to"] = f",,{dest_text}"
+        url = "https://uri.amap.com/navigation?" + urlencode(params)
+        return {"url": url[:2048], "label": "高德路线导航", "provider": "amap"}
+
+    params = {"api": "1"}
+    if has_o:
+        olat, olon = normalize_to_wgs84(float(origin_lat), float(origin_lon), coord_system)
+        params["origin"] = f"{olat:.6f},{olon:.6f}"
+    elif origin_text:
+        params["origin"] = origin_text
+    if has_d:
+        dlat, dlon = normalize_to_wgs84(float(dest_lat), float(dest_lon), coord_system)
+        params["destination"] = f"{dlat:.6f},{dlon:.6f}"
+    else:
+        params["destination"] = dest_text
+    if mode in _GOOGLE_TRAVELMODE:
+        params["travelmode"] = _GOOGLE_TRAVELMODE[mode]
+    url = "https://www.google.com/maps/dir/?" + urlencode(params)
+    return {"url": url if len(url) <= 2048 else "", "label": "Google 导航", "provider": "google"}
+
+
+def _infer_nav_mode(stop: dict) -> tuple[str, str]:
+    leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
+    raw = str(leg.get("mode") or stop.get("mode") or "").strip().lower()
+    if any(k in raw for k in ("步", "walk")):
+        return "walk", "步行"
+    if any(k in raw for k in ("车", "taxi", "car", "驾", "打车")):
+        return "car", "驾车"
+    if any(k in raw for k in ("骑", "bike")):
+        return "bike", "骑行"
+    if any(k in raw for k in ("飞", "航", "flight")):
+        return "flight", "航班"
+    return "transit", "公共交通"
+
+
+def _short_stop_title(name: str, limit: int = 12) -> str:
+    import re
+    s = re.sub(r"[⚠️🚨🔥🎮🛍️✈️🏨]|（[^）]*）|\([^)]*\)|【[^】]*】", "", str(name or "")).strip()
+    for sep in (" → ", "→", " & ", " / ", " · "):
+        if sep in s and len(s.split(sep)[0].strip()) >= 3:
+            s = s.split(sep)[0].strip()
+            break
+    return (s[: limit - 1] + "…") if len(s) > limit else (s or "下一站")
+
+
+def stop_to_next_nav(
+    stops: list[dict],
+    idx: int,
+    *,
+    city: str = "",
+    region: str = "",
+    nav_provider: str = "",
+) -> dict[str, str] | None:
+    """Resolve one-tap point-to-point directions from stops[idx] to its next stop."""
+    if idx < 0 or idx >= len(stops):
+        return None
+    cur = stops[idx]
+    target_idx: int | None = None
+    if cur.get("optional") and cur.get("rejoin") is not None:
+        rj = cur.get("rejoin")
+        if isinstance(rj, int) and 1 <= rj <= len(stops):
+            target_idx = rj - 1
+        elif isinstance(rj, str):
+            for j, st in enumerate(stops):
+                if st.get("stop_id") == rj or st.get("name") == rj:
+                    target_idx = j
+                    break
+    if target_idx is None:
+        for j in range(idx + 1, len(stops)):
+            if not stops[j].get("optional"):
+                target_idx = j
+                break
+    if target_idx is None or target_idx == idx:
+        return None
+
+    nxt = stops[target_idx]
+    mode_key, mode_label = _infer_nav_mode(cur)
+    if mode_key == "flight":
+        return None
+    nav = directions_url(
+        origin_text=str(cur.get("local") or cur.get("name") or ""),
+        dest_text=str(nxt.get("local") or nxt.get("name") or ""),
+        mode=mode_key,
+        origin_lat=cur.get("lat"),
+        origin_lon=cur.get("lon"),
+        dest_lat=nxt.get("lat"),
+        dest_lon=nxt.get("lon"),
+        city=city,
+        region=region,
+        nav_provider=nav_provider or str(nxt.get("nav_provider") or cur.get("nav_provider") or ""),
+    )
+    if not nav.get("url"):
+        return None
+    apple_dirflg = {"walk": "w", "car": "d", "bike": "w"}.get(mode_key, "r")
+    apple_url = ""
+    if cur.get("lat") is not None and cur.get("lon") is not None and nxt.get("lat") is not None and nxt.get("lon") is not None:
+        olat, olon = normalize_to_wgs84(float(cur["lat"]), float(cur["lon"]))
+        dlat, dlon = normalize_to_wgs84(float(nxt["lat"]), float(nxt["lon"]))
+        apple_url = f"https://maps.apple.com/?saddr={olat:.6f},{olon:.6f}&daddr={dlat:.6f},{dlon:.6f}&dirflg={apple_dirflg}"
+    return {
+        "url": nav["url"],
+        "apple_url": apple_url,
+        "provider": nav["provider"],
+        "label": "高德导航到下一站" if nav["provider"] == "amap" else "Google 导航到下一站",
+        "mode_label": mode_label,
+        "next_num": str(target_idx + 1).zfill(2),
+        "next_name": _short_stop_title(str(nxt.get("name") or "")),
+    }

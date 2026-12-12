@@ -1,0 +1,9 @@
+{
+  "name": "waypack-renderer",
+  "version": "5.0.1",
+  "private": true,
+  "description": "Local Playwright-core bridge using system Chrome/Edge for deterministic PDF and PNG rendering",
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}

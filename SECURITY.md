@@ -1,0 +1,33 @@
+# Security & Privacy Policy
+
+## Local-First Privacy Architecture
+
+Waypack is designed as a **zero-server, local-first personal travel workbench**:
+
+- **No telemetry, no cloud database, no mandatory third-party API keys.**
+- **Physical isolation (`private/`):** Raw booking vouchers (`.eml`, `.pdf`, `.pkpass`), passport/ID notes, personal expense ledgers (`private/ledger.json`), and crash-recovery transaction journals (`private/.ops/`) live strictly inside `trips/<slug>/private/`, blocked by `.gitignore` and enforced by `boundary.py`.
+- **Fail-closed public sanitization:** Every public deliverable (single-file offline HTML handbook, V1 proposal PDF, interactive map, hand-drawn posters, Markdown, KML/ICS/XLSX exports, cloud calendar descriptions, and `library/city_cards/`) runs through `boundary.sanitize_public_url` and `boundary.sanitize_public_text` to strip query tokens, private booking/order URLs, and labeled PNR / ticket / order / passport identifiers. Local raster images embedded into handbooks are decoded and re-encoded without EXIF/GPS metadata.
+- **No automated purchasing:** Waypack never submits orders, modifies bookings, or executes payments on your behalf.
+- **OS-level file locking & symlink/junction guards:** All state mutations use kernel locks (`io_primitives.file_write_lock`) and strict raw-ancestor link/junction validation (`boundary.py`).
+
+## Transparent Network Behavior (Opt-In / Documented)
+
+Generated single-file HTML handbooks operate **100% offline** in airplane mode (self-hosted fonts, embedded Leaflet 1.9.4, local JS, deduplicated WebP maps/photos). Optional online behaviors occur **only** in the following documented cases:
+
+| Feature | Network Endpoint | How to Disable / Stay Offline |
+|---|---|---|
+| `prepare-basemaps` (or `draft` auto-basemaps) | OpenFreeMap vector tiles | Pass `--no-basemaps` to `draft` |
+| `recheck` / `flight-delay` pre-trip weather check | Open-Meteo API (city coords rounded to 2–4 decimals + trip dates) | Pass `--offline` |
+| `sync-calendar` optional cloud calendar sync | Google Calendar API (only when explicitly invoked with a configured calendar provider) | Omit `sync-calendar` or export local `.ics` via `export-extras --formats ics` |
+| `offers --live-fli` / `watch --run` | Public flight search adapter (`fli`) | Omit `--live-fli` (use `--add-json` / `--links` / manual quotes) |
+| Interactive map online tile layer (when opened online) | Esri ArcGIS Light Gray / World Street Map tiles (automatically falls back to the embedded offline basemap if offline or after 3 tile errors) | Click the **Offline / 离线** toggle in the map layer switch, or open in airplane mode / an offline browser |
+| On-demand external navigation taps | Google Maps / Amap / Apple Maps deep links (`from_me_url`) | Only triggered on explicit user tap |
+
+*(Zero analytics, zero telemetry, and zero credentials are ever sent to any of these services.)*
+
+## Reporting a Security or Privacy Issue
+
+If you discover a privacy leak, path-traversal bypass, or data-integrity bug:
+
+1. Please **do not** include real PNR codes, passport details, or booking confirmations in public issues.
+2. Open a GitHub Security Advisory (preferred) or file a minimal synthetic reproduction issue at https://github.com/suirinx/waypack/issues.

@@ -1,0 +1,1158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Travel Workflow Trip v5 Schema (v2/v3/v4 Backward Compatible; all v5 fields optional)",
+  "type": "object",
+  "required": [
+    "title",
+    "revision",
+    "days"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "minimum": 2,
+      "default": 2
+    },
+    "trip_id": {
+      "type": "string",
+      "description": "不可变短稳定行程 ID（如 trp_8f3a9c12），由 migrate-ids 一次性固化"
+    },
+    "data_revision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "整型数据版本号，用于并发乐观锁；与展示用字符串 revision 共存"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "subtitle": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "destination": {
+      "type": "string"
+    },
+    "region": {
+      "type": "string"
+    },
+    "theme": {
+      "type": "string",
+      "enum": [
+        "editorial",
+        "tokyo-autumn",
+        "kyoto-moss",
+        "coastal-azure",
+        "europe-stone",
+        "china-ink"
+      ]
+    },
+    "art_tier": {
+      "type": "string",
+      "enum": [
+        "fast",
+        "curated",
+        "deluxe"
+      ],
+      "default": "curated"
+    },
+    "travelers": {
+      "type": "string"
+    },
+    "recommendation": {
+      "type": "string"
+    },
+    "pace_note": {
+      "type": "string"
+    },
+    "budget": {
+      "type": [
+        "string",
+        "object"
+      ]
+    },
+    "options": {
+      "type": "array"
+    },
+    "hotels": {
+      "type": "array"
+    },
+    "stays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "local": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "check_in": {
+            "type": "string"
+          },
+          "check_out": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "bookings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "requirement": {
+            "type": "string",
+            "enum": [
+              "必须提前",
+              "建议提前",
+              "当天办理",
+              "待核实"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "action_by": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "checked": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "flights": {
+      "type": "array",
+      "description": "已选定或锚定航班列表（仅含公开决策字段，严禁写入 PNR/票号/证件号）",
+      "items": {
+        "type": "object",
+        "properties": {
+          "flight_id": {
+            "type": "string"
+          },
+          "carrier": {
+            "type": "string"
+          },
+          "flight_no": {
+            "type": "string"
+          },
+          "dep_iata": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$"
+          },
+          "arr_iata": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{3}$"
+          },
+          "dep_local": {
+            "type": "string",
+            "description": "出发当地时刻（ISO-8601，建议带时区偏移）"
+          },
+          "dep_tz": {
+            "type": "string",
+            "description": "出发地 IANA 时区，如 Asia/Shanghai"
+          },
+          "arr_local": {
+            "type": "string",
+            "description": "到达当地时刻（ISO-8601，建议带时区偏移）"
+          },
+          "arr_tz": {
+            "type": "string",
+            "description": "到达地 IANA 时区，如 Asia/Tokyo"
+          },
+          "dep_terminal": {
+            "type": "string"
+          },
+          "arr_terminal": {
+            "type": "string"
+          },
+          "baggage_summary": {
+            "type": "string",
+            "description": "行李政策简述（极限背包客默认标明随身/登机箱/托运）"
+          },
+          "refundable_rule": {
+            "type": "string"
+          },
+          "free_cancel_until": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "booked",
+              "changed",
+              "cancelled"
+            ]
+          },
+          "linked_quote_id": {
+            "type": "string"
+          },
+          "linked_day_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "official_manage_url": {
+            "type": "string"
+          },
+          "baggage": {
+            "type": "object",
+            "description": "v5 可选：结构化行李额度",
+            "properties": {
+              "cabin_kg": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "随身行李限重（公斤）"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tax_fx_rules": {
+      "type": "object",
+      "description": "v4.0 可选：单人离线汇率/退税/小费速算器规则（手册抽屉读取；缺省时旧行程行为完全不变）",
+      "properties": {
+        "base_currency": {
+          "type": "string",
+          "pattern": "^[A-Za-z]{3}$",
+          "description": "记账本位币 ISO-4217，如 CNY"
+        },
+        "local_currency": {
+          "type": "string",
+          "pattern": "^[A-Za-z]{3}$",
+          "description": "目的地当地币 ISO-4217，如 JPY"
+        },
+        "fx_rate": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)?$",
+          "description": "十进制字符串，方向固定为 1 local = X base（如 \"0.0478\"）"
+        },
+        "fx_as_of": {
+          "type": "string",
+          "description": "汇率取值日期（YYYY-MM-DD）"
+        },
+        "tax_free_threshold_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "免税/退税起退门槛（当地币整数最小单位，如 JPY 5000）"
+        },
+        "tax_rate_pct": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "消费税/增值税税率百分比，如 10"
+        },
+        "handling_fee_pct": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "退税手续费百分比（无则 0）"
+        },
+        "tipping_rule": {
+          "type": "string",
+          "description": "当地小费习惯简述（如：日本无需小费）"
+        },
+        "source": {
+          "type": "string",
+          "description": "汇率/退税政策官方来源"
+        },
+        "verified_at": {
+          "type": "string",
+          "description": "核实日期（YYYY-MM-DD）"
+        }
+      }
+    },
+    "destination_brief": {
+      "type": "object",
+      "description": "v4.5 可选：目的地行前速查卡（#prep 页签渲染；含签证/急救/使领馆/插座/现金刷卡/SIM 与时效核实字段；缺省时旧行程行为完全不变）",
+      "properties": {
+        "visa_rule": {
+          "type": "string",
+          "description": "入境与签证要点简述（如免签天数、电子签或入境卡要求）"
+        },
+        "emergency_numbers": {
+          "type": "array",
+          "description": "当地急救/报警/求助电话列表（支持字符串或 {label, number, note} 对象，手册自动生成 tel: 一键拨号）",
+          "items": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "string"
+                  },
+                  "phone": {
+                    "type": "string"
+                  },
+                  "tel": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "embassy_contact": {
+          "description": "使领馆领保联系信息（字符串或 {name, phone, address, url, note} 对象）",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "phone": {
+                  "type": "string"
+                },
+                "tel": {
+                  "type": "string"
+                },
+                "hotline": {
+                  "type": "string"
+                },
+                "address": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
+        },
+        "power_plug_voltage": {
+          "type": "string",
+          "description": "插座接口类型与电压频率（如 A 型两孔扁脚 · 100V 50/60Hz）"
+        },
+        "payment_ratio": {
+          "type": "string",
+          "description": "现金 / 刷卡 / 交通卡 / 移动支付实用比例与避坑提示"
+        },
+        "sim_esim_note": {
+          "type": "string",
+          "description": "当地 SIM / eSIM / 机场取卡或漫游实用贴士"
+        },
+        "source": {
+          "type": "string",
+          "description": "官方或权威信息来源"
+        },
+        "verified_at": {
+          "type": "string",
+          "description": "核实日期（YYYY-MM-DD）"
+        },
+        "valid_until": {
+          "type": "string",
+          "description": "有效期截止日（YYYY-MM-DD），过期后手册自动标示需复核徽章"
+        }
+      }
+    },
+    "legacy_key_map": {
+      "type": "object",
+      "description": "旧标题前缀与位置键到稳定 ID 的迁移映射，供离线手册首次打开时迁移 localStorage",
+      "properties": {
+        "old_title_prefix": {
+          "type": "string"
+        },
+        "stops": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "meal_picks": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "fallback": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "entity_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "verified_at": {
+                "type": "string"
+              },
+              "valid_until": {
+                "type": "string",
+                "description": "假设有效期（YYYY-MM-DD），超期时 validator 触发 WARN"
+              },
+              "recheck_policy": {
+                "type": "string",
+                "enum": [
+                  "T-7",
+                  "T-3",
+                  "T-1",
+                  "manual"
+                ]
+              },
+              "fallback_option_id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "packing": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "category",
+          "items"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "item"
+              ],
+              "properties": {
+                "item": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "priority": {
+                  "type": "string",
+                  "enum": [
+                    "P0",
+                    "P1"
+                  ]
+                },
+                "essential": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "checklist": {
+      "type": "array"
+    },
+    "shopping_meta": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "local": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "tax_free_tip": {
+          "type": "string"
+        },
+        "carry_tip": {
+          "type": "string"
+        },
+        "return_flight_id": {
+          "type": "string",
+          "description": "v5 可选：返程随身行李称重所依据的航段 flight_id（多段返程必须显式关联，不默认取最后一班）"
+        }
+      }
+    },
+    "shopping": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "area",
+          "items"
+        ],
+        "properties": {
+          "area": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "short": {
+            "type": "string"
+          },
+          "day": {
+            "type": "integer"
+          },
+          "when": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "tax_free_note": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "item_id": {
+                  "type": "string",
+                  "description": "可选稳定商品 ID"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "local": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "price": {
+                  "type": "string"
+                },
+                "store": {
+                  "type": "string"
+                },
+                "buy_at": {
+                  "type": "string"
+                },
+                "airport_duty_free": {
+                  "type": "boolean"
+                },
+                "take_home": {
+                  "type": "boolean"
+                },
+                "image": {
+                  "type": "string",
+                  "description": "商品实拍图相对路径，如 assets/shopping/shiroi-koibito.webp"
+                },
+                "clerk_note": {
+                  "type": "string",
+                  "description": "包装辨识特征，方便现场一眼认出"
+                },
+                "note": {
+                  "type": "string"
+                },
+                "weight_g": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "v5 可选：单件含包装重量（整数克）；缺省 = 未称"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "array"
+    },
+    "days": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "date",
+          "city",
+          "stops"
+        ],
+        "properties": {
+          "day_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "tab_label": {
+            "type": "string",
+            "description": "顶部导航页签短名（5–7 字无截断）"
+          },
+          "local": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          },
+          "stay_id": {
+            "type": "string"
+          },
+          "overnight": {
+            "type": "string"
+          },
+          "transport_summary": {
+            "type": "string"
+          },
+          "stops": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "stop_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "简短地标名（建议 ≤ 12 字）"
+                },
+                "short_name": {
+                  "type": "string",
+                  "description": "可选地图/顺序条短名覆盖"
+                },
+                "subtitle": {
+                  "type": "string",
+                  "description": "补充副标题（楼层/看点/进出路线）"
+                },
+                "local": {
+                  "type": "string",
+                  "description": "当地官方语言或英文对照名（首位短名放 · 前）"
+                },
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                },
+                "min_dwell_min": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "最小必须停留分钟数（用于硬预约出发时间倒推冲突检测）"
+                },
+                "hard_end": {
+                  "type": "boolean",
+                  "description": "标识 end 是否为不可压缩的硬结束时间"
+                },
+                "place_key": {
+                  "type": "string",
+                  "description": "跨行程稳定地点指纹"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "optional": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "非必去·备选标记；传字符串时直接作为现场择优调整/跳站说明"
+                },
+                "link_from": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                },
+                "rejoin": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ]
+                },
+                "highlight": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                },
+                "deadline": {
+                  "type": "string"
+                },
+                "lat": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "lon": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "coord_system": {
+                  "type": "string",
+                  "enum": [
+                    "wgs84",
+                    "gcj02"
+                  ]
+                },
+                "nav_provider": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "amap",
+                    "google",
+                    "apple"
+                  ]
+                },
+                "closed_days": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "booking_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "queue_service_min": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "v5 可选：排队结束后仍需完成的活动分钟数；显式填写才启用「排队还能等几分钟」胶囊（缺省不显示）"
+                }
+              }
+            }
+          },
+          "meals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "meal",
+                "picks"
+              ],
+              "properties": {
+                "meal_id": {
+                  "type": "string",
+                  "description": "稳定餐次 ID（如 d1-m01）"
+                },
+                "meal": {
+                  "type": "string"
+                },
+                "time": {
+                  "type": "string"
+                },
+                "area": {
+                  "type": "string"
+                },
+                "before_stop": {
+                  "type": "string",
+                  "description": "可选：将该餐次固定插在某 stop_id 之前"
+                },
+                "after_stop": {
+                  "type": "string",
+                  "description": "可选：将该餐次固定插在某 stop_id 之后"
+                },
+                "picks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "cand_id": {
+                        "type": "string",
+                        "description": "稳定候选餐厅 ID（如 d1-m01-c01）"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "local": {
+                        "type": "string"
+                      },
+                      "specialty": {
+                        "type": "string"
+                      },
+                      "price": {
+                        "type": "string"
+                      },
+                      "hours": {
+                        "type": "string"
+                      },
+                      "pay": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "route_legs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/route_leg"
+            }
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "when": {
+                  "type": "string"
+                },
+                "replace": {
+                  "type": "string"
+                },
+                "route": {
+                  "type": "string"
+                },
+                "timeline": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "time",
+                      "stop"
+                    ],
+                    "properties": {
+                      "time": {
+                        "type": "string"
+                      },
+                      "stop": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "plan": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bypass_legs": {
+            "type": "array",
+            "description": "v5 可选：删站后的桥接路段（复用 route_legs 结构，仅供现场删站/核心线计算；无桥接证据时节省与追回一律为「未知」）",
+            "items": {
+              "$ref": "#/$defs/route_leg"
+            }
+          }
+        }
+      }
+    },
+    "transit_passes": {
+      "type": "array",
+      "description": "v5 可选：交通通票（回本线只累计有效期内、实际经过、明确覆盖的路段；跨币种/缺票价/缺桥接时不断言回本）",
+      "items": {
+        "type": "object",
+        "required": [
+          "pass_id",
+          "price_minor",
+          "currency",
+          "covered_legs"
+        ],
+        "properties": {
+          "pass_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_minor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "valid_from": {
+            "type": "string",
+            "description": "带偏移 ISO-8601，如 2027-04-10T08:00:00+09:00"
+          },
+          "valid_until": {
+            "type": "string",
+            "description": "带偏移 ISO-8601（不含该时刻）"
+          },
+          "covered_legs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "day_id",
+                "leg_id"
+              ],
+              "properties": {
+                "day_id": {
+                  "type": "string"
+                },
+                "leg_id": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "source": {
+            "type": "string"
+          },
+          "verified_at": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "legacy_trip_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true,
+      "description": "v5 可选：显式登记的旧行程 ID 别名（如旧手机账本 t-xxxxxxxxxx）；只认此处登记的别名，绝不按标题相似推断"
+    }
+  },
+  "$defs": {
+    "route_leg": {
+      "type": "object",
+      "description": "路段（day.route_legs[] / day.bypass_legs[] / atlas_pages[].route_legs[] 共用结构；from/to 可写 1 起序号或稳定 stop_id）",
+      "properties": {
+        "leg_id": {
+          "type": "string",
+          "description": "v5 可选：日内唯一稳定路段 ID（通票 covered_legs 按 day_id + leg_id 引用）"
+        },
+        "from": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "to": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "from_stop_id": {
+          "type": "string"
+        },
+        "to_stop_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "duration_min": {
+          "type": [
+            "integer",
+            "array"
+          ],
+          "description": "分钟数或 [最短, 最长] 区间"
+        },
+        "buffer_min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "arrive_by": {
+          "type": "string"
+        },
+        "anchor_label": {
+          "type": "string"
+        },
+        "anchor_kind": {
+          "type": "string",
+          "enum": [
+            "target",
+            "booked"
+          ]
+        },
+        "last_departure": {
+          "type": "string"
+        },
+        "basis": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array"
+        },
+        "fare_minor": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "v5 可选：单人票价（币种最小单位整数；0 = 已确认免费；缺省 = 未知）"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "v5 可选：fare_minor 的 ISO-4217 币种（填 fare_minor 时必填）"
+        },
+        "exit_card": {
+          "type": "object",
+          "description": "v5 可选：最后 300 米出口卡（挂在到达方向路段上；手册收在交通弹窗内，平时收起）",
+          "required": [
+            "exit_local"
+          ],
+          "properties": {
+            "exit_local": {
+              "type": "string",
+              "minLength": 1,
+              "description": "当地文字出口名（大号显示，如 中央東口）"
+            },
+            "landmark": {
+              "type": "string",
+              "description": "出站后第一眼可见的地面地标"
+            },
+            "rejoin": {
+              "type": "string",
+              "description": "走错后的回接点"
+            },
+            "image": {
+              "type": "string",
+              "description": "可选：行程目录内相对路径小图（如 assets/exits/station.webp），沿用素材边界与媒体去重"
+            }
+          }
+        }
+      }
+    }
+  }
+}

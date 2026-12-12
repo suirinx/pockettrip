@@ -1,0 +1,74 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+~$*
+
+# Local workflow runtimes, caches & locks (never commit)
+.venv/
+node_modules/
+.travel-cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.preferences.lock
+library/
+
+# Personal user profile & private notes (copy from *.example.md locally)
+preferences.md
+wishlist.md
+private/
+tickets/
+passports/
+
+# Ignore ALL user trips by default; allow ONLY the synthetic public demo
+trips/*
+!trips/demo-tokyo-yokohama-4d/
+trips/demo-tokyo-yokohama-4d/*
+!trips/demo-tokyo-yokohama-4d/trip.json
+!trips/demo-tokyo-yokohama-4d/assets/
+
+# Trip build outputs, caches, review receipts & private vouchers
+trips/**/.review/
+trips/**/.审阅记录/
+trips/**/.render-cache/
+trips/**/.travel-*
+trips/**/_archive/
+trips/**/.trip.lock
+trips/**/.quotes.lock
+trips/**/notes.md
+trips/**/quotes.json
+trips/**/intake_draft.json
+trips/**/初稿/
+trips/**/定稿/
+trips/**/扩展导出/
+
+# Local secrets, environment variables & keys (case-safe for Linux/macOS/Windows)
+.env
+.env.*
+!.env.example
+credentials*.json
+*client_secret*.json
+token*.json
+id_rsa*
+id_ed25519*
+*.pem
+*.key
+
+# Sensitive booking, voucher, ledger & identity files anywhere in workspace
+*.[Ee][Mm][Ll]
+*.[Pp][Kk][Pp][Aa][Ss][Ss]
+*trip-pack*.json
+*solo-ledger*.json
+*[Pp][Aa][Ss][Ss][Pp][Oo][Rr][Tt]*
+*[Tt][Ii][Cc][Kk][Ee][Tt]*
+*[Cc][Oo][Nn][Ff][Ii][Rr][Mm]*
+*[Bb][Oo][Oo][Kk][Ii][Nn][Gg]*
+*护照*
+*身份证*
+*订单*
+
+# Allow audited booking importer source and synthetic unit tests
+!/.agents/skills/travel-planner/scripts/booking_import.py
+!/.agents/skills/travel-planner/tests/test_booking_import.py

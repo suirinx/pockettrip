@@ -1,0 +1,1282 @@
+{
+  "schema_version": 2,
+  "trip_id": "trp_demo_tyo4d",
+  "legacy_trip_ids": [
+    "t-5a5a5a5a5a"
+  ],
+  "data_revision": 1,
+  "title": "东京 · 横滨 4 日轻装示范路线（Demo）",
+  "subtitle": "Waypack v5.0.1 全功能离线示范：排队余量 · 大站出口卡 · 通票回本线 · 随身行李称重 · 跳过此站 · 回酒店/去机场保命卡",
+  "revision": "v1 审阅初稿",
+  "destination": "东京",
+  "region": "Japan",
+  "theme": "editorial",
+  "travelers": "1 人 · 极限背包客（无托运）",
+  "recommendation": "合成样板：所有营业时间、票价与预约均为虚构测试数据，禁止当作真实攻略。",
+  "pace_note": "满配 + 非必去分级标注；起晚/排队优先舍弃同片区最低优先级非必去站。",
+  "budget": {
+    "currency": "CNY",
+    "range": "2,500-3,200",
+    "scope": "单人（不含机票）"
+  },
+  "flights": [
+    {
+      "flight_id": "flt-out",
+      "carrier": "MU",
+      "flight_no": "MU523",
+      "dep_iata": "PVG",
+      "arr_iata": "HND",
+      "dep_local": "2027-04-09T20:00+08:00",
+      "dep_tz": "Asia/Shanghai",
+      "arr_local": "2027-04-09T23:40+09:00",
+      "arr_tz": "Asia/Tokyo",
+      "arr_terminal": "T3",
+      "baggage_summary": "随身 7kg（无托运）",
+      "baggage": {
+        "cabin_kg": 7
+      },
+      "status": "booked",
+      "linked_day_ids": [
+        "d1"
+      ]
+    },
+    {
+      "flight_id": "flt-return",
+      "carrier": "MU",
+      "flight_no": "MU540",
+      "dep_iata": "HND",
+      "arr_iata": "PVG",
+      "dep_local": "2027-04-13T17:30+09:00",
+      "dep_tz": "Asia/Tokyo",
+      "arr_local": "2027-04-13T19:40+08:00",
+      "arr_tz": "Asia/Shanghai",
+      "dep_terminal": "T3",
+      "baggage_summary": "随身 7kg（无托运）",
+      "baggage": {
+        "cabin_kg": 7
+      },
+      "status": "booked",
+      "linked_day_ids": [
+        "d4"
+      ]
+    }
+  ],
+  "stays": [
+    {
+      "id": "stay-hnd",
+      "nights": [
+        "2027-04-09"
+      ],
+      "name": "羽田 T3 到达层公共区小憩（0 房费）",
+      "local": "羽田空港第3ターミナル 2F",
+      "location": "羽田机场 T3 2F",
+      "status": "0 房费过夜（合成样板）",
+      "check_in": "00:30 出关后",
+      "check_out": "05:00"
+    },
+    {
+      "id": "stay-hostel",
+      "nights": [
+        "2027-04-10",
+        "2027-04-11",
+        "2027-04-12"
+      ],
+      "name": "浅草青旅床位（合成）",
+      "local": "Asakusa Hostel (synthetic)",
+      "location": "台东区浅草（虚构地址）",
+      "status": "待订",
+      "check_in": "15:00-24:00",
+      "check_in_until": "23:59",
+      "check_out": "10:00"
+    }
+  ],
+  "bookings": [
+    {
+      "id": "bk-skytree",
+      "name": "晴空塔天望甲板 10:00 场",
+      "when": "2027-04-10 10:00",
+      "scope": "主线",
+      "requirement": "必须提前",
+      "status": "待订",
+      "action_by": "2027-03-10 10:00 官网放票",
+      "url": "https://www.tokyo-skytree.jp/",
+      "checked": "2027-04-01"
+    },
+    {
+      "id": "bk-aquarium",
+      "name": "墨田水族馆 11:10 入场",
+      "when": "2027-04-10 11:10",
+      "scope": "主线",
+      "requirement": "建议提前",
+      "status": "待订",
+      "action_by": "2027-04-01 09:00",
+      "url": "https://www.sumida-aquarium.com/",
+      "checked": "2027-04-01"
+    },
+    {
+      "id": "bk-sky",
+      "name": "SHIBUYA SKY 日落场 15:40",
+      "when": "2027-04-12 15:40",
+      "scope": "主线",
+      "requirement": "必须提前",
+      "status": "待订",
+      "action_by": "2027-03-28 00:00 官网放票",
+      "url": "https://www.shibuya-scramble-square.com/sky/",
+      "checked": "2027-04-01"
+    }
+  ],
+  "transit_passes": [
+    {
+      "pass_id": "metro48",
+      "name": "地铁 48 小时券（合成）",
+      "price_minor": 1200,
+      "currency": "JPY",
+      "valid_from": "2027-04-10T06:00:00+09:00",
+      "valid_until": "2027-04-12T06:00:00+09:00",
+      "covered_legs": [
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l02"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l03"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l06"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-b01"
+        },
+        {
+          "day_id": "d2",
+          "leg_id": "d2-l01"
+        },
+        {
+          "day_id": "d2",
+          "leg_id": "d2-l03"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l03"
+        }
+      ],
+      "source": "合成样板（虚构票价）",
+      "verified_at": "2027-04-01"
+    },
+    {
+      "pass_id": "metro24",
+      "name": "地铁 24 小时券（合成）",
+      "price_minor": 800,
+      "currency": "JPY",
+      "valid_from": "2027-04-12T09:00:00+09:00",
+      "valid_until": "2027-04-13T09:00:00+09:00",
+      "covered_legs": [
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l01"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l03"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l04"
+        }
+      ],
+      "source": "合成样板（虚构票价）",
+      "verified_at": "2027-04-01"
+    }
+  ],
+  "tax_fx_rules": {
+    "base_currency": "CNY",
+    "local_currency": "JPY",
+    "fx_rate": "0.0478",
+    "fx_as_of": "2027-04-01",
+    "tax_free_threshold_minor": 5000,
+    "tax_rate_pct": 10,
+    "handling_fee_pct": "1.55",
+    "tipping_rule": "日本无需小费",
+    "source": "合成样板",
+    "verified_at": "2027-04-01"
+  },
+  "destination_brief": {
+    "visa_rule": "合成样板：请以出行前官方签证政策为准",
+    "emergency_numbers": [
+      "110 / 119",
+      {
+        "label": "中国驻日本大使馆领保",
+        "number": "+81-3-6450-2195"
+      }
+    ],
+    "embassy_contact": {
+      "name": "中国驻日本大使馆（合成样板）",
+      "phone": "+81-3-3403-3388"
+    },
+    "power_plug_voltage": "A 型两孔扁脚 · 100V 50/60Hz",
+    "payment_ratio": "刷卡/交通卡 80% + 现金 20%",
+    "sim_esim_note": "落地前装好 eSIM",
+    "source": "合成样板",
+    "verified_at": "2027-04-01",
+    "valid_until": "2027-05-01"
+  },
+  "assumptions": [
+    {
+      "topic": "全部营业时间与票价",
+      "detail": "均为合成测试数据",
+      "status": "待出行前官方复核",
+      "valid_until": "2027-05-01",
+      "fallback": "以官方页面为准"
+    }
+  ],
+  "packing": [
+    {
+      "category": "随身 7kg",
+      "icon": "🎒",
+      "items": [
+        {
+          "item": "护照",
+          "essential": true
+        },
+        {
+          "item": "折叠伞",
+          "priority": "P1"
+        }
+      ]
+    }
+  ],
+  "checklist": [
+    {
+      "due": "2027-03-10",
+      "priority": "P0",
+      "task": "抢晴空塔 10:00 场",
+      "note": "合成样板"
+    }
+  ],
+  "shopping_meta": {
+    "title": "回国值得买（合成样板）",
+    "local": "Omiyage (synthetic)",
+    "subtitle": "称重验收用：含未称重商品与同图商品",
+    "tax_free_tip": "满 ¥5,000 凭护照退税",
+    "carry_tip": "随身 7kg：先买轻的",
+    "return_flight_id": "flt-return"
+  },
+  "shopping": [
+    {
+      "area": "羽田 T3 免税",
+      "day": 4,
+      "when": "D4 · 登机前",
+      "icon": "🛫",
+      "color": "#246D92",
+      "items": [
+        {
+          "item_id": "sh-01",
+          "name": "白色恋人 18 枚",
+          "local": "白い恋人 18枚入",
+          "tag": "必买",
+          "price": "¥2,000",
+          "store": "羽田 T3 免税店",
+          "weight_g": 420,
+          "take_home": true,
+          "airport_duty_free": true,
+          "image": "assets/shopping/omiyage-a.webp",
+          "clerk_note": "蓝白包装（合成图）"
+        },
+        {
+          "item_id": "sh-02",
+          "name": "东京香蕉 8 入",
+          "local": "東京ばな奈 8個入",
+          "tag": "必买",
+          "price": "¥1,200",
+          "store": "羽田 T3 免税店",
+          "weight_g": 360,
+          "take_home": true,
+          "image": "assets/shopping/omiyage-a-copy.webp",
+          "clerk_note": "与上一张同图（媒体去重验收）"
+        }
+      ]
+    },
+    {
+      "area": "银座",
+      "day": 4,
+      "when": "D4 · 上午",
+      "icon": "🛍️",
+      "color": "#C2410C",
+      "items": [
+        {
+          "item_id": "sh-03",
+          "name": "伊东屋手账",
+          "local": "伊東屋 手帳",
+          "tag": "可选",
+          "price": "¥3,300",
+          "store": "伊东屋银座本店",
+          "take_home": true,
+          "image": "assets/shopping/notebook.webp",
+          "clerk_note": "未称重（验收「未称件数」）"
+        },
+        {
+          "item_id": "sh-04",
+          "name": "抹茶巧克力",
+          "local": "抹茶チョコレート",
+          "tag": "可选",
+          "price": "¥1,500",
+          "store": "松屋银座 B1",
+          "weight_g": 0,
+          "take_home": true,
+          "clerk_note": "weight_g=0 边界（合成）"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "合成样板（无真实来源）",
+      "url": "https://example.com/v5-sample",
+      "checked": "2027-04-01"
+    }
+  ],
+  "days": [
+    {
+      "day_id": "d1",
+      "date": "2027-04-10",
+      "city": "东京",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-hostel",
+      "tab_label": "D1 浅草上野",
+      "title": "浅草 → 晴空塔 → 上野 → 谷中",
+      "summary": "两个连续硬预约 + 排队余量 + 有/无桥接删站",
+      "stops": [
+        {
+          "stop_id": "d1-s01",
+          "name": "浅草寺晨光",
+          "local": "浅草寺 · Senso-ji",
+          "start": "06:30",
+          "end": "07:30",
+          "lat": 35.7148,
+          "lon": 139.7967,
+          "status": "免费"
+        },
+        {
+          "stop_id": "d1-s02",
+          "name": "浅草排队名店",
+          "local": "浅草 行列店 · Asakusa queue",
+          "start": "07:40",
+          "end": "08:30",
+          "lat": 35.7119,
+          "lon": 139.7983,
+          "queue_service_min": 25,
+          "highlight": "排队余量胶囊验收：排完后还需 25 分钟吃完"
+        },
+        {
+          "stop_id": "d1-s03",
+          "name": "待乳山圣天",
+          "local": "待乳山聖天 · Matsuchiyama Shoden",
+          "start": "08:40",
+          "end": "09:20",
+          "lat": 35.7166,
+          "lon": 139.8019,
+          "optional": "非必去：起晚可跳过（有桥接 d1-b01）",
+          "priority": "p4"
+        },
+        {
+          "stop_id": "d1-s04",
+          "name": "晴空塔天望甲板",
+          "local": "東京スカイツリー · Tokyo Skytree",
+          "start": "10:00",
+          "end": "11:00",
+          "lat": 35.7101,
+          "lon": 139.8107,
+          "booking_ids": [
+            "bk-skytree"
+          ],
+          "hard_end": true,
+          "min_dwell_min": 45,
+          "deadline": "10:00 预约入场"
+        },
+        {
+          "stop_id": "d1-s05",
+          "name": "墨田水族馆",
+          "local": "すみだ水族館 · Sumida Aquarium",
+          "start": "11:10",
+          "end": "12:10",
+          "lat": 35.71,
+          "lon": 139.8096,
+          "booking_ids": [
+            "bk-aquarium"
+          ],
+          "deadline": "11:10 预约入场"
+        },
+        {
+          "stop_id": "d1-s06",
+          "name": "阿美横町",
+          "local": "アメ横 · Ameyoko",
+          "start": "13:00",
+          "end": "13:45",
+          "lat": 35.7101,
+          "lon": 139.7745,
+          "optional": "非必去：锚点之后的低优先级站（无桥接 → 节省未知）",
+          "priority": "p5"
+        },
+        {
+          "stop_id": "d1-s07",
+          "name": "东京国立博物馆",
+          "local": "東京国立博物館 · Tokyo National Museum",
+          "start": "14:00",
+          "end": "16:30",
+          "lat": 35.7188,
+          "lon": 139.7765,
+          "hard_end": true,
+          "min_dwell_min": 90,
+          "deadline": "16:30 闭馆",
+          "closed_days": [
+            "Mon"
+          ]
+        },
+        {
+          "stop_id": "d1-s08",
+          "name": "谷中银座夕阳",
+          "local": "谷中銀座 · Yanaka Ginza",
+          "start": "16:45",
+          "end": "17:30",
+          "lat": 35.7275,
+          "lon": 139.766
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d1-l01",
+          "from": "d1-s01",
+          "to": "d1-s02",
+          "mode": "walk",
+          "duration_min": [
+            5,
+            8
+          ],
+          "buffer_min": 2,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "basis": "合成步行"
+        },
+        {
+          "leg_id": "d1-l02",
+          "from": "d1-s02",
+          "to": "d1-s03",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 3,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "都营浅草线（合成）"
+        },
+        {
+          "leg_id": "d1-l03",
+          "from": "d1-s03",
+          "to": "d1-s04",
+          "mode": "metro",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "东武线（合成）",
+          "arrive_by": "10:00",
+          "anchor_label": "天望甲板预约",
+          "anchor_kind": "booked",
+          "basis": "合成时刻",
+          "exit_card": {
+            "exit_local": "とうきょうスカイツリー駅 正面口",
+            "landmark": "出站正前方的白色塔基",
+            "rejoin": "走错到押上站就从 B3 出口回到塔基广场"
+          }
+        },
+        {
+          "leg_id": "d1-l04",
+          "from": "d1-s04",
+          "to": "d1-s05",
+          "mode": "walk",
+          "duration_min": [
+            5,
+            6
+          ],
+          "buffer_min": 3,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "arrive_by": "11:10",
+          "anchor_label": "水族馆预约入场",
+          "anchor_kind": "booked",
+          "basis": "同楼步行"
+        },
+        {
+          "leg_id": "d1-l05",
+          "from": "d1-s05",
+          "to": "d1-s06",
+          "mode": "train",
+          "duration_min": [
+            20,
+            25
+          ],
+          "buffer_min": 5,
+          "line": "JR（合成，票价未知）"
+        },
+        {
+          "leg_id": "d1-l06",
+          "from": "d1-s06",
+          "to": "d1-s07",
+          "mode": "metro",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d1-l07",
+          "from": "d1-s07",
+          "to": "d1-s08",
+          "mode": "walk",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        }
+      ],
+      "bypass_legs": [
+        {
+          "leg_id": "d1-b01",
+          "from": "d1-s02",
+          "to": "d1-s04",
+          "mode": "metro",
+          "duration_min": [
+            15,
+            18
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "basis": "删待乳山后直达（合成）"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d1-m01",
+          "meal": "早餐",
+          "time": "07:40–08:30",
+          "area": "浅草",
+          "after_stop": "d1-s01",
+          "picks": [
+            {
+              "cand_id": "d1-m01-c01",
+              "name": "浅草饭团",
+              "local": "浅草おにぎり",
+              "specialty": "饭团",
+              "price": "¥600",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d1-m01-c02",
+              "name": "浅草咖啡",
+              "local": "浅草珈琲",
+              "specialty": "吐司",
+              "price": "¥800",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        },
+        {
+          "meal_id": "d1-m02",
+          "meal": "午餐",
+          "time": "12:15–12:55",
+          "area": "上野",
+          "after_stop": "d1-s05",
+          "picks": [
+            {
+              "cand_id": "d1-m02-c01",
+              "name": "上野拉面",
+              "local": "上野ラーメン",
+              "specialty": "酱油拉面",
+              "price": "¥1,000",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d1-m02-c02",
+              "name": "上野定食",
+              "local": "上野定食屋",
+              "specialty": "炸猪排",
+              "price": "¥1,200",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d1-m02-c03",
+              "name": "上野回转寿司",
+              "local": "上野回転寿司",
+              "specialty": "寿司",
+              "price": "¥1,500",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        },
+        {
+          "meal_id": "d1-m03",
+          "meal": "晚餐",
+          "time": "17:40–18:30",
+          "area": "谷中",
+          "after_stop": "d1-s08",
+          "picks": [
+            {
+              "cand_id": "d1-m03-c01",
+              "name": "谷中烤鸡串",
+              "local": "谷中焼き鳥",
+              "specialty": "烤鸡串",
+              "price": "¥1,800",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d1-m03-c02",
+              "name": "谷中咖喱",
+              "local": "谷中カレー",
+              "specialty": "咖喱饭",
+              "price": "¥1,100",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d1-alt-rain",
+          "when": "下雨",
+          "replace": "谷中银座露天段",
+          "plan": "改去上野室内博物馆延长参观（合成）"
+        },
+        {
+          "option_id": "d1-alt-late",
+          "when": "起晚 45 分钟",
+          "replace": "待乳山圣天",
+          "plan": "删待乳山，走桥接 d1-b01 直达晴空塔"
+        }
+      ],
+      "notes": [
+        "合成样板：所有时间均为虚构。"
+      ]
+    },
+    {
+      "day_id": "d2",
+      "date": "2027-04-11",
+      "city": "东京",
+      "local": "Tokyo / Yokohama",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-hostel",
+      "tab_label": "D2 新宿横滨",
+      "title": "新宿御苑 → 都厅 → 横滨港未来 → 中华街",
+      "summary": "跨图幅路段 + 同名车站反方向出口 + 无图出口",
+      "stops": [
+        {
+          "stop_id": "d2-s01",
+          "name": "新宿御苑",
+          "local": "新宿御苑 · Shinjuku Gyoen",
+          "start": "09:00",
+          "end": "10:30",
+          "lat": 35.6852,
+          "lon": 139.71,
+          "closed_days": [
+            "Mon"
+          ]
+        },
+        {
+          "stop_id": "d2-s02",
+          "name": "都厅展望台",
+          "local": "東京都庁展望室 · Tocho Observatory",
+          "start": "10:50",
+          "end": "11:30",
+          "lat": 35.6896,
+          "lon": 139.6917
+        },
+        {
+          "stop_id": "d2-s03",
+          "name": "思出横丁",
+          "local": "思い出横丁 · Omoide Yokocho",
+          "start": "11:40",
+          "end": "12:30",
+          "lat": 35.693,
+          "lon": 139.6995
+        },
+        {
+          "stop_id": "d2-s04",
+          "name": "港未来 21",
+          "local": "みなとみらい · Minato Mirai",
+          "start": "13:30",
+          "end": "15:00",
+          "lat": 35.4576,
+          "lon": 139.6323,
+          "city": "横滨"
+        },
+        {
+          "stop_id": "d2-s05",
+          "name": "红砖仓库",
+          "local": "赤レンガ倉庫 · Red Brick Warehouse",
+          "start": "15:10",
+          "end": "16:00",
+          "lat": 35.4529,
+          "lon": 139.6427,
+          "city": "横滨"
+        },
+        {
+          "stop_id": "d2-s06",
+          "name": "山下公园",
+          "local": "山下公園 · Yamashita Park",
+          "start": "16:10",
+          "end": "16:50",
+          "lat": 35.4459,
+          "lon": 139.6497,
+          "city": "横滨",
+          "optional": "非必去：海边散步，可跳过",
+          "priority": "p4"
+        },
+        {
+          "stop_id": "d2-s07",
+          "name": "横滨中华街",
+          "local": "横浜中華街 · Chinatown",
+          "start": "17:00",
+          "end": "18:30",
+          "lat": 35.4437,
+          "lon": 139.6455,
+          "city": "横滨"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d2-l01",
+          "from": "d2-s01",
+          "to": "d2-s02",
+          "mode": "metro",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 3,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "丸之内线（合成）",
+          "exit_card": {
+            "exit_local": "新宿駅 西口",
+            "landmark": "出站右手边的小田急百货",
+            "rejoin": "走错到东口就穿过西口地下通道回来",
+            "image": "assets/exits/shinjuku-west.webp"
+          }
+        },
+        {
+          "leg_id": "d2-l02",
+          "from": "d2-s02",
+          "to": "d2-s03",
+          "mode": "walk",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 2,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "exit_card": {
+            "exit_local": "新宿駅 西口（思出横丁侧）",
+            "landmark": "铁道桥下的红灯笼",
+            "rejoin": "看到大巴总站就往北走"
+          }
+        },
+        {
+          "leg_id": "d2-l03",
+          "from": "d2-s03",
+          "to": "d2-s04",
+          "mode": "train",
+          "duration_min": [
+            40,
+            45
+          ],
+          "buffer_min": 10,
+          "fare_minor": 580,
+          "currency": "JPY",
+          "line": "湘南新宿线 → 港未来线（合成）",
+          "exit_card": {
+            "exit_local": "みなとみらい駅 3番出口",
+            "landmark": "出口正前方的女王广场扶梯",
+            "rejoin": "走错到 2 号口就回到 B3 检票口"
+          }
+        },
+        {
+          "leg_id": "d2-l04",
+          "from": "d2-s04",
+          "to": "d2-s05",
+          "mode": "walk",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "exit_card": {
+            "exit_local": "馬車道駅 6番出口",
+            "landmark": "红砖色站房",
+            "rejoin": "走错就沿海边步道往北",
+            "image": "assets/exits/bashamichi.webp"
+          }
+        },
+        {
+          "leg_id": "d2-l05",
+          "from": "d2-s05",
+          "to": "d2-s06",
+          "mode": "walk",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 0
+        },
+        {
+          "leg_id": "d2-l06",
+          "from": "d2-s06",
+          "to": "d2-s07",
+          "mode": "walk",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 0
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d2-m01",
+          "meal": "午餐",
+          "time": "11:40–12:30",
+          "area": "思出横丁",
+          "after_stop": "d2-s03",
+          "picks": [
+            {
+              "cand_id": "d2-m01-c01",
+              "name": "横丁烤串",
+              "local": "横丁焼き鳥",
+              "specialty": "烤串",
+              "price": "¥1,200",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d2-m01-c02",
+              "name": "横丁荞麦",
+              "local": "横丁そば",
+              "specialty": "荞麦面",
+              "price": "¥700",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        },
+        {
+          "meal_id": "d2-m02",
+          "meal": "晚餐",
+          "time": "17:00–18:30",
+          "area": "横滨中华街",
+          "after_stop": "d2-s07",
+          "picks": [
+            {
+              "cand_id": "d2-m02-c01",
+              "name": "中华街小笼包",
+              "local": "中華街小籠包",
+              "specialty": "小笼包",
+              "price": "¥800",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d2-m02-c02",
+              "name": "中华街炒饭",
+              "local": "中華街炒飯",
+              "specialty": "炒饭",
+              "price": "¥1,000",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d2-m02-c03",
+              "name": "中华街火锅",
+              "local": "中華街火鍋",
+              "specialty": "火锅",
+              "price": "¥2,500",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d2-alt-rain",
+          "when": "下雨",
+          "replace": "山下公园",
+          "plan": "改逛红砖仓库室内（合成）"
+        }
+      ]
+    },
+    {
+      "day_id": "d3",
+      "date": "2027-04-12",
+      "city": "东京",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-hostel",
+      "tab_label": "D3 涩谷夜",
+      "title": "明治神宫 → SHIBUYA SKY → 六本木 → 东京塔 → 深夜拉面",
+      "summary": "跨午夜 + 免费段 + 缺票价 + 通票跨日失效",
+      "stops": [
+        {
+          "stop_id": "d3-s01",
+          "name": "明治神宫",
+          "local": "明治神宮 · Meiji Jingu",
+          "start": "09:00",
+          "end": "10:00",
+          "lat": 35.6764,
+          "lon": 139.6993
+        },
+        {
+          "stop_id": "d3-s02",
+          "name": "竹下通",
+          "local": "竹下通り · Takeshita St",
+          "start": "10:15",
+          "end": "11:00",
+          "lat": 35.6716,
+          "lon": 139.7031,
+          "optional": "非必去：人多可跳过",
+          "priority": "p4"
+        },
+        {
+          "stop_id": "d3-s03",
+          "name": "涩谷 SKY 日落场",
+          "local": "SHIBUYA SKY",
+          "start": "15:40",
+          "end": "16:40",
+          "lat": 35.6584,
+          "lon": 139.7022,
+          "booking_ids": [
+            "bk-sky"
+          ],
+          "deadline": "15:40 预约入场"
+        },
+        {
+          "stop_id": "d3-s04",
+          "name": "六本木之丘",
+          "local": "六本木ヒルズ · Roppongi Hills",
+          "start": "18:00",
+          "end": "19:30",
+          "lat": 35.6605,
+          "lon": 139.7292
+        },
+        {
+          "stop_id": "d3-s05",
+          "name": "东京塔夜景",
+          "local": "東京タワー · Tokyo Tower",
+          "start": "20:00",
+          "end": "21:00",
+          "lat": 35.6586,
+          "lon": 139.7454
+        },
+        {
+          "stop_id": "d3-s06",
+          "name": "深夜拉面",
+          "local": "深夜ラーメン · Late-night ramen",
+          "start": "23:50",
+          "end": "00:40+1",
+          "lat": 35.666,
+          "lon": 139.758,
+          "highlight": "跨午夜站：23:50 → 次日 00:40（Now 按钮跨页验收）"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d3-l01",
+          "from": "d3-s01",
+          "to": "d3-s02",
+          "mode": "walk",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l02",
+          "from": "d3-s02",
+          "to": "d3-s03",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 5,
+          "line": "副都心线（合成，票价未知）",
+          "arrive_by": "15:40",
+          "anchor_label": "SKY 日落场",
+          "anchor_kind": "booked",
+          "basis": "合成时刻"
+        },
+        {
+          "leg_id": "d3-l03",
+          "from": "d3-s03",
+          "to": "d3-s04",
+          "mode": "metro",
+          "duration_min": [
+            15,
+            20
+          ],
+          "buffer_min": 5,
+          "fare_minor": 210,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l04",
+          "from": "d3-s04",
+          "to": "d3-s05",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l05",
+          "from": "d3-s05",
+          "to": "d3-s06",
+          "mode": "metro",
+          "duration_min": [
+            25,
+            30
+          ],
+          "buffer_min": 5,
+          "fare_minor": 210,
+          "currency": "JPY",
+          "last_departure": "23:30"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d3-m01",
+          "meal": "午餐",
+          "time": "12:00–13:00",
+          "area": "涩谷",
+          "after_stop": "d3-s02",
+          "picks": [
+            {
+              "cand_id": "d3-m01-c01",
+              "name": "涩谷汉堡",
+              "local": "渋谷バーガー",
+              "specialty": "汉堡",
+              "price": "¥1,300",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d3-m01-c02",
+              "name": "涩谷乌冬",
+              "local": "渋谷うどん",
+              "specialty": "乌冬",
+              "price": "¥900",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        },
+        {
+          "meal_id": "d3-m02",
+          "meal": "晚餐",
+          "time": "19:30–20:00",
+          "area": "六本木",
+          "after_stop": "d3-s04",
+          "picks": [
+            {
+              "cand_id": "d3-m02-c01",
+              "name": "六本木寿司",
+              "local": "六本木すし · Roppongi Sushi",
+              "specialty": "寿司",
+              "price": "¥2,000",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d3-m02-c02",
+              "name": "六本木意面",
+              "local": "六本木パスタ",
+              "specialty": "意面",
+              "price": "¥1,500",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d3-alt-rain",
+          "when": "下雨",
+          "replace": "竹下通",
+          "plan": "改去涩谷室内商场（合成）"
+        }
+      ]
+    },
+    {
+      "day_id": "d4",
+      "date": "2027-04-13",
+      "city": "东京",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "tab_label": "D4 银座返程",
+      "title": "银座购物 → 东京站 → 羽田 T3",
+      "summary": "购物收官 + 随身行李称重",
+      "stops": [
+        {
+          "stop_id": "d4-s01",
+          "name": "银座伊东屋",
+          "local": "伊東屋 · Itoya Ginza",
+          "start": "10:00",
+          "end": "11:00",
+          "lat": 35.6717,
+          "lon": 139.766
+        },
+        {
+          "stop_id": "d4-s02",
+          "name": "松屋银座",
+          "local": "松屋銀座 · Matsuya Ginza",
+          "start": "11:00",
+          "end": "12:00",
+          "lat": 35.6722,
+          "lon": 139.767
+        },
+        {
+          "stop_id": "d4-s03",
+          "name": "东京站一番街",
+          "local": "東京駅一番街 · Tokyo Station",
+          "start": "12:30",
+          "end": "13:30",
+          "lat": 35.68,
+          "lon": 139.769
+        },
+        {
+          "stop_id": "d4-s04",
+          "name": "羽田机场 T3",
+          "local": "羽田空港第3ターミナル · Haneda T3",
+          "start": "15:00",
+          "end": "17:00",
+          "lat": 35.5443,
+          "lon": 139.7686,
+          "hard_end": true,
+          "deadline": "17:00 登机口关闭前（航班 17:30）"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d4-l01",
+          "from": "d4-s01",
+          "to": "d4-s02",
+          "mode": "walk",
+          "duration_min": [
+            3,
+            5
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d4-l02",
+          "from": "d4-s02",
+          "to": "d4-s03",
+          "mode": "walk",
+          "duration_min": [
+            15,
+            18
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d4-l03",
+          "from": "d4-s03",
+          "to": "d4-s04",
+          "mode": "train",
+          "duration_min": [
+            35,
+            40
+          ],
+          "buffer_min": 15,
+          "fare_minor": 520,
+          "currency": "JPY",
+          "line": "京急线（合成）",
+          "arrive_by": "15:00",
+          "anchor_label": "返程值机",
+          "anchor_kind": "target"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d4-m01",
+          "meal": "午餐",
+          "time": "12:30–13:20",
+          "area": "东京站",
+          "after_stop": "d4-s03",
+          "picks": [
+            {
+              "cand_id": "d4-m01-c01",
+              "name": "东京站拉面街",
+              "local": "東京ラーメンストリート",
+              "specialty": "沾面",
+              "price": "¥1,100",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            },
+            {
+              "cand_id": "d4-m01-c02",
+              "name": "东京站便当",
+              "local": "駅弁屋 祭",
+              "specialty": "便当",
+              "price": "¥1,400",
+              "pay": "现金/刷卡",
+              "note": "合成样板候选（非真实推荐）"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d4-alt-late",
+          "when": "航班提前",
+          "plan": "跳过东京站直奔羽田（合成）"
+        }
+      ]
+    }
+  ]
+}
