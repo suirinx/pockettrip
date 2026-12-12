@@ -494,7 +494,7 @@ def render_handbook(
     handbook_css = render_handbook_css(p_primary, p_accent, _font_inline_css())
 
     license_notice_parts: list[str] = [
-        "Waypack offline travel handbook | Bundled third-party assets: Leaflet 1.9.4 (BSD-2-Clause), Figtree & JetBrains Mono (SIL OFL 1.1)",
+        "PocketTrip offline travel handbook | Bundled third-party assets: Leaflet 1.9.4 (BSD-2-Clause), Figtree & JetBrains Mono (SIL OFL 1.1)",
     ]
     _lic_dir = Path(__file__).resolve().parents[4] / "licenses"
     for _lic_name in ("Leaflet-BSD-2-Clause.txt", "Figtree-OFL-1.1.txt", "JetBrains-Mono-OFL-1.1.txt"):
@@ -505,12 +505,12 @@ def render_handbook(
     license_comment = "\n\n".join(license_notice_parts)
 
     return f"""<!doctype html>
-<!--
-{license_comment}
--->
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
+<!--
+{license_comment}
+-->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#F6FAF8" id="meta-theme-color">
 <title>{_e_safe(trip.get("title", "旅行手册"))} · 离线旅行指南</title>

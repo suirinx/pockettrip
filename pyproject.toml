@@ -1,7 +1,7 @@
 [project]
-name = "waypack"
+name = "pockettrip"
 version = "5.0.1"
-description = "Waypack — Zero-server, offline-first single-HTML travel handbook & AI planning workflow for solo backpackers"
+description = "PocketTrip — Offline-first AI travel planner & single-HTML pocket itinerary handbook for solo travelers"
 requires-python = ">=3.12"
 dependencies = [
     "pillow>=10.4.0",

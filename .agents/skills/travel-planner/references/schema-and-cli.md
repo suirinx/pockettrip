@@ -1,6 +1,6 @@
 # Schema 与 CLI 速查契约（v5.0.1）
 
-根目录运行，PowerShell 可先定义：`function Invoke-Waypack { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args }`（Bash/zsh 用 `waypack() { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"; }`；Windows 下 `--add-json` 优先传行程目录内 JSON 文件）。
+根目录运行，PowerShell 可先定义：`function Invoke-PocketTrip { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args }`（Bash/zsh 用 `pockettrip() { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"; }`；Windows 下 `--add-json` 优先传行程目录内 JSON 文件）。
 
 ## 1. 三类写盘边界
 - **只读**：`doctor`、`validate`、`ledger`、`advise-route`、`late`、`recheck`（默认不写缓存，加 `--write-cache` 才写）、`city-cards --query`、`offers --summary/--links` 及所有 `--dry-run`。

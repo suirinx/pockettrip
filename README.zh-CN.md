@@ -1,12 +1,13 @@
 <div align="center">
 
-# 🎒 Waypack
+# 🎒 PocketTrip
 
-**零服务器、纯离线单文件 HTML 旅行手册 & 单人极限背包客 AI 规划工作流**
+**揣进口袋的纯离线单文件 HTML 旅行手册 & AI 自由行 / 背包客规划工作流**
 
-*AI 帮你调研排线 → 打包成一份可直接发手机的离线单文件网页 → 断网也能导航、打卡、选餐、称重、记账、亮屏问路。*
+*零服务器、零 Docker、零云端绑定。让 AI 帮你查官网排线 → 编译成一份直接发到手机的离线单文件 HTML 路书 → 飞行模式也能导航、打卡、选餐、称重、记账、亮屏问路。*
 
-[![版本](https://img.shields.io/badge/version-v5.0.1-137554.svg)](https://github.com/suirinx/waypack)
+[![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
+[![版本](https://img.shields.io/badge/release-v5.0.1-137554.svg)](https://github.com/suirinx/pockettrip)
 [![协议: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![纯离线](https://img.shields.io/badge/离线体验-100%25%20单文件%20HTML-137554.svg)](#核心亮点)
@@ -17,11 +18,11 @@
 
 ---
 
-## 效果预览（纯合成 4 日示范行程）
+## 效果预览（纯合成 4 日东京–横滨示范行程）
 
 <p align="center">
-  <img src="docs/screenshots/desktop-overview.png" alt="Waypack 电脑端总览" width="64%" />
-  <img src="docs/screenshots/mobile-day1.png" alt="Waypack 手机端每日时间轴" width="28%" />
+  <img src="docs/screenshots/desktop-overview.png" alt="PocketTrip 电脑端总览" width="64%" />
+  <img src="docs/screenshots/mobile-day1.png" alt="PocketTrip 手机端每日时间轴" width="28%" />
 </p>
 
 > 由 [`trips/demo-tokyo-yokohama-4d/trip.json`](trips/demo-tokyo-yokohama-4d/trip.json) 生成——100% 离线单文件、内嵌字体与 Leaflet 1.9.4 地图、WebP 同图去重、浅色/深色双模式，通过 `360 / 390 / 412 / 1440px` 四档视口断网验收。
@@ -30,7 +31,7 @@
 
 ## 核心亮点
 
-与需要部署 Docker / 数据库的在线旅行系统不同，**Waypack** 专为**单人极限背包客本地自用**打磨：
+与需要部署 Docker / 数据库的在线旅行系统（如 TREK / AdventureLog）不同，**PocketTrip** 专为**单人自由行、特种兵旅行与无托运背包客本地自用**打磨：
 
 - **零服务器、零 API Key、单文件带走**：唯一事实源 `trip.json` 一键编译为单个离线网页 `定稿/行程总规划.html`，传到手机用浏览器直接打开，飞行模式照样全功能可用。
 - **街头一秒操作体验**：
@@ -52,6 +53,18 @@
 
 ---
 
+## 和主流旅行规划工具有何不同？
+
+| 对比维度 | **PocketTrip** | 自托管应用（TREK / AdventureLog） | 云端文档（Notion / 飞书） |
+|---|---|---|---|
+| **部署门槛** | **零服务器**（1 份离线 `.html` 揣手机） | 需 Docker + 数据库 + 域名 | 依赖联网账号 |
+| **国外断网/飞行模式** | **100% 全交互**（地图、搜索、记账、换餐、深色模式） | 依赖缓存 | 易打不开或只读 |
+| **AI 智能体协作** | 原生内置 `AGENTS.md` + `SKILL.md` + 防改漏门禁 | MCP / 手动录入 | 手动复制粘贴 |
+| **极限背包客实战工具** | 排队倒计时、大站出口卡、通票回本线、7kg 称重条、青旅真实过夜成本 | 偏通用多人协作 | 全靠手写表格 |
+| **离线 GPS 地图联动** | 一键导出 10 KB KML → **Organic Maps** | GPX / 网页地图 | 无 |
+
+---
+
 ## 快速上手
 
 ### 环境要求
@@ -61,8 +74,8 @@
 ### 安装与体验 4 日示范行程
 
 ```bash
-git clone https://github.com/suirinx/waypack.git
-cd waypack
+git clone https://github.com/suirinx/pockettrip.git
+cd pockettrip
 
 uv sync --frozen
 npm ci
@@ -76,24 +89,24 @@ cp wishlist.example.md wishlist.md
 
 ```bash
 # Bash / zsh
-waypack() {
+pockettrip() {
   uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"
 }
 
-waypack validate      trips/demo-tokyo-yokohama-4d/trip.json
-waypack draft         trips/demo-tokyo-yokohama-4d/trip.json --no-basemaps
-waypack final         trips/demo-tokyo-yokohama-4d/trip.json --confirmed --decision "Demo confirmed"
-waypack verify        trips/demo-tokyo-yokohama-4d/trip.json
-waypack export-extras trips/demo-tokyo-yokohama-4d/trip.json --formats kml,ics,xlsx
+pockettrip validate      trips/demo-tokyo-yokohama-4d/trip.json
+pockettrip draft         trips/demo-tokyo-yokohama-4d/trip.json --no-basemaps
+pockettrip final         trips/demo-tokyo-yokohama-4d/trip.json --confirmed --decision "Demo confirmed"
+pockettrip verify        trips/demo-tokyo-yokohama-4d/trip.json
+pockettrip export-extras trips/demo-tokyo-yokohama-4d/trip.json --formats kml,ics,xlsx
 ```
 
 Windows PowerShell：
 
 ```powershell
-function Invoke-Waypack {
+function Invoke-PocketTrip {
   uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args
 }
-Invoke-Waypack validate trips/demo-tokyo-yokohama-4d/trip.json
+Invoke-PocketTrip validate trips/demo-tokyo-yokohama-4d/trip.json
 ```
 
 详细的大白话教程与全部 9 个日常命令请直接阅读 [**旅行工作流小白指南.md**](旅行工作流小白指南.md)。

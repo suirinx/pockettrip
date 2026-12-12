@@ -1,15 +1,15 @@
 ---
 name: travel-planner
 description: >-
-  仅用于 Waypack 旅行工作区的正式旅行规划、行程升级、比价、路上应变与归档导出
+  仅用于 PocketTrip 旅行工作区的正式旅行规划、行程升级、比价、路上应变与归档导出
   （骨架对齐 → V1 初稿 → DIGEST v3 确认 → Final 离线手册与手绘地图 → 断网四视口 verify → 可选 Drive/日历同步；修改前必做更优解体检）。
 ---
 
-# Waypack Travel Planner — 项目专属离线规划与交付工作流（v5.0.1）
+# PocketTrip Travel Planner — 项目专属离线规划与交付工作流（v5.0.1）
 
-仅在当前 Waypack 工作区生效，写盘受 `boundary.py` + `io_primitives.py` 保护。命令前缀统一简写：
+仅在当前 PocketTrip 工作区生效，写盘受 `boundary.py` + `io_primitives.py` 保护。命令前缀统一简写：
 ```powershell
-function Invoke-Waypack { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args }
+function Invoke-PocketTrip { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args }
 ```
 
 ## 1. 按需加载索引
@@ -29,15 +29,15 @@ function Invoke-Waypack { uv run --frozen python -X utf8 .agents/skills/travel-p
 
 ## 3. 日常 9 个核心命令（15 个高级/维护命令见 `schema-and-cli.md`）
 ```powershell
-Invoke-Waypack validate     <trip>                                  # 1. 机械校验（只读）
-Invoke-Waypack offers       <trip> --summary                        # 2. 机酒比价（写 quotes.json）
-Invoke-Waypack draft        <trip>                                  # 3. V1 三件套（派生渲染）
-Invoke-Waypack final        <trip> --confirmed --decision "已确认"   # 4. Final 定稿
-Invoke-Waypack verify       <trip>                                  # 5. 断网四视口与防篡改验收
-Invoke-Waypack recheck      <trip> --window T-1 --brief             # 6. 行前复检（默认不写缓存）
-Invoke-Waypack late         <trip> --delay-min 45 --brief           # 7. 我晚了（只读）
-Invoke-Waypack flight-delay <trip> MU523 --eta "00:20+1d" --brief [--apply] # 8. 航班晚点
-Invoke-Waypack home         <trip> trip-pack.json --brief [--apply]         # 9. 我回来了
+Invoke-PocketTrip validate     <trip>                                  # 1. 机械校验（只读）
+Invoke-PocketTrip offers       <trip> --summary                        # 2. 机酒比价（写 quotes.json）
+Invoke-PocketTrip draft        <trip>                                  # 3. V1 三件套（派生渲染）
+Invoke-PocketTrip final        <trip> --confirmed --decision "已确认"   # 4. Final 定稿
+Invoke-PocketTrip verify       <trip>                                  # 5. 断网四视口与防篡改验收
+Invoke-PocketTrip recheck      <trip> --window T-1 --brief             # 6. 行前复检（默认不写缓存）
+Invoke-PocketTrip late         <trip> --delay-min 45 --brief           # 7. 我晚了（只读）
+Invoke-PocketTrip flight-delay <trip> MU523 --eta "00:20+1d" --brief [--apply] # 8. 航班晚点
+Invoke-PocketTrip home         <trip> trip-pack.json --brief [--apply]         # 9. 我回来了
 ```
 
 ## 4. 视觉与交互红线（12 条摘要，规划期替代 `DESIGN.md`）

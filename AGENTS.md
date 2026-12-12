@@ -1,6 +1,6 @@
-# Waypack 项目协作规则（v5.0.1 · 单人极限背包客自用）
+# PocketTrip 项目协作规则（v5.0.1 · 单人极限背包客自用）
 
-仅适用于当前 Waypack 工作区（复制到本地即可使用）。详细流程与命令见 [.agents/skills/travel-planner/SKILL.md](.agents/skills/travel-planner/SKILL.md)。
+仅适用于当前 PocketTrip 工作区（复制到本地即可使用）。详细流程与命令见 [.agents/skills/travel-planner/SKILL.md](.agents/skills/travel-planner/SKILL.md)。
 
 ## 1. 四档分流与按需加载
 | 请求类型 | 路径 |

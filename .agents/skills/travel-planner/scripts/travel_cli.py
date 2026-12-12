@@ -1,4 +1,4 @@
-"""Unified Project-Scoped Travel Workflow CLI for Waypack (local-first solo travel workflow).
+"""Unified Project-Scoped Travel Workflow CLI for PocketTrip (local-first solo travel workflow).
 
 Subcommands:
   doctor            Verify Python/uv deps, Playwright-core, Chrome/Edge, offline fonts/Leaflet, and workspace root

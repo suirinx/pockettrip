@@ -1,5 +1,5 @@
 {
-  "name": "waypack-renderer",
+  "name": "pockettrip-renderer",
   "version": "5.0.1",
   "private": true,
   "description": "Local Playwright-core bridge using system Chrome/Edge for deterministic PDF and PNG rendering",

@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Waypack bundles the following open-source and public-domain assets under `.agents/skills/travel-planner/assets/` so that generated single-file travel handbooks (`行程总规划.html`) operate 100% offline with zero external CDN dependencies. Full license texts for all bundled libraries and fonts are included in [`licenses/`](licenses/):
+PocketTrip bundles the following open-source and public-domain assets under `.agents/skills/travel-planner/assets/` so that generated single-file travel handbooks (`行程总规划.html`) operate 100% offline with zero external CDN dependencies. Full license texts for all bundled libraries and fonts are included in [`licenses/`](licenses/):
 
 | Component | Version / Provenance | Bundled Path | License | Full License Text | Upstream |
 |---|---|---|---|---|---|

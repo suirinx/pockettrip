@@ -50,7 +50,7 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
         "VERSION:2.0",
         "PRODID:-//TravelWorkflow//EditorialPlanner 3.5//ZH",
         "CALSCALE:GREGORIAN",
-        f"X-WR-CALNAME:{_ics_escape(str(trip.get('title', '旅行日程')))}",
+        f"X-WR-CALNAME:{_ics_escape(_boundary_sanitize_public_text(str(trip.get('title', '旅行日程'))))}",
     ]
     used_uids: set[str] = set()
 

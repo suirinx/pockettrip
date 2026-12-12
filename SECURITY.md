@@ -2,12 +2,12 @@
 
 ## Local-First Privacy Architecture
 
-Waypack is designed as a **zero-server, local-first personal travel workbench**:
+PocketTrip is designed as a **zero-server, local-first personal travel workbench**:
 
 - **No telemetry, no cloud database, no mandatory third-party API keys.**
 - **Physical isolation (`private/`):** Raw booking vouchers (`.eml`, `.pdf`, `.pkpass`), passport/ID notes, personal expense ledgers (`private/ledger.json`), and crash-recovery transaction journals (`private/.ops/`) live strictly inside `trips/<slug>/private/`, blocked by `.gitignore` and enforced by `boundary.py`.
 - **Fail-closed public sanitization:** Every public deliverable (single-file offline HTML handbook, V1 proposal PDF, interactive map, hand-drawn posters, Markdown, KML/ICS/XLSX exports, cloud calendar descriptions, and `library/city_cards/`) runs through `boundary.sanitize_public_url` and `boundary.sanitize_public_text` to strip query tokens, private booking/order URLs, and labeled PNR / ticket / order / passport identifiers. Local raster images embedded into handbooks are decoded and re-encoded without EXIF/GPS metadata.
-- **No automated purchasing:** Waypack never submits orders, modifies bookings, or executes payments on your behalf.
+- **No automated purchasing:** PocketTrip never submits orders, modifies bookings, or executes payments on your behalf.
 - **OS-level file locking & symlink/junction guards:** All state mutations use kernel locks (`io_primitives.file_write_lock`) and strict raw-ancestor link/junction validation (`boundary.py`).
 
 ## Transparent Network Behavior (Opt-In / Documented)
@@ -30,4 +30,4 @@ Generated single-file HTML handbooks operate **100% offline** in airplane mode (
 If you discover a privacy leak, path-traversal bypass, or data-integrity bug:
 
 1. Please **do not** include real PNR codes, passport details, or booking confirmations in public issues.
-2. Open a GitHub Security Advisory (preferred) or file a minimal synthetic reproduction issue at https://github.com/suirinx/waypack/issues.
+2. Open a GitHub Security Advisory (preferred) or file a minimal synthetic reproduction issue at https://github.com/suirinx/pockettrip/issues.

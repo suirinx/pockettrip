@@ -106,7 +106,7 @@ function browserLocation(chromium) {
     bundled = "";
   }
   const candidates = [];
-  for (const envVar of [process.env.WAYPACK_CHROMIUM, process.env.TRAVEL_CHROMIUM, process.env.CHROME_PATH]) {
+  for (const envVar of [process.env.POCKETTRIP_CHROMIUM, process.env.TRAVEL_CHROMIUM, process.env.CHROME_PATH]) {
     if (envVar && path.isAbsolute(envVar)) candidates.push(envVar);
   }
   if (process.platform === "win32") {
@@ -129,7 +129,7 @@ function browserLocation(chromium) {
   if (bundled && path.isAbsolute(bundled)) candidates.push(bundled);
   const found = candidates.find((p) => p && path.isAbsolute(p) && fs.existsSync(p));
   if (!found) {
-    throw new Error("未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 WAYPACK_CHROMIUM 环境变量指向浏览器绝对路径。");
+    throw new Error("未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 POCKETTRIP_CHROMIUM 环境变量指向浏览器绝对路径。");
   }
   return found;
 }
