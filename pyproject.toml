@@ -1,7 +1,7 @@
 [project]
 name = "pockettrip"
 version = "5.0.1"
-description = "PocketTrip — Offline-first AI travel planner & single-HTML pocket itinerary handbook for solo travelers"
+description = "PocketTrip — Pack your entire trip into one gorgeous offline HTML file, with AI planning, offline maps, curated food picks, and zero roaming stress"
 requires-python = ">=3.12"
 dependencies = [
     "pillow>=10.4.0",

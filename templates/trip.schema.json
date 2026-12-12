@@ -29,6 +29,12 @@
     "subtitle": {
       "type": "string"
     },
+    "lang": {
+      "type": "string",
+      "enum": ["zh", "en"],
+      "default": "zh",
+      "description": "Handbook UI language (\"en\" for English, \"zh\" for Simplified Chinese)"
+    },
     "revision": {
       "type": "string",
       "minLength": 1

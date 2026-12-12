@@ -22,12 +22,16 @@ private/
 tickets/
 passports/
 
-# Ignore ALL user trips by default; allow ONLY the synthetic public demo
+# Ignore ALL user trips by default; allow ONLY the synthetic public demos
 trips/*
 !trips/demo-tokyo-yokohama-4d/
 trips/demo-tokyo-yokohama-4d/*
 !trips/demo-tokyo-yokohama-4d/trip.json
 !trips/demo-tokyo-yokohama-4d/assets/
+!trips/demo-tokyo-yokohama-4d-en/
+trips/demo-tokyo-yokohama-4d-en/*
+!trips/demo-tokyo-yokohama-4d-en/trip.json
+!trips/demo-tokyo-yokohama-4d-en/assets/
 
 # Trip build outputs, caches, review receipts & private vouchers
 trips/**/.review/

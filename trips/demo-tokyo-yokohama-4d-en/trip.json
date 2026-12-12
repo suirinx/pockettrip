@@ -1,0 +1,1406 @@
+{
+  "schema_version": 2,
+  "trip_id": "trp_demo_tyo4d_en",
+  "legacy_trip_ids": [
+    "t-5a5a5a5a5a"
+  ],
+  "data_revision": 1,
+  "title": "Tokyo & Yokohama · 4-Day Pocket Guide (Demo)",
+  "subtitle": "PocketTrip v5.0.1 interactive offline demo — live queue margin, station exit cards, transit pass break-even, carry-on weight bar & hotel rescue card",
+  "revision": "v1 审阅初稿",
+  "destination": "东京",
+  "region": "Japan",
+  "theme": "editorial",
+  "travelers": "1 人 · 极限背包客（无托运）",
+  "recommendation": "合成样板：所有营业时间、票价与预约均为虚构测试数据，禁止当作真实攻略。",
+  "pace_note": "满配 + 非必去分级标注；起晚/排队优先舍弃同片区最低优先级非必去站。",
+  "budget": {
+    "currency": "USD",
+    "range": "350–450",
+    "scope": "4-day independent trip (excl. flights)",
+    "breakdown": [
+      {
+        "item": "Stays (3 nights, hostel/capsule)",
+        "estimate": "$120–155"
+      },
+      {
+        "item": "Local Transit & Passes",
+        "estimate": "$35–45"
+      },
+      {
+        "item": "Food & Coffee (8 meals)",
+        "estimate": "$110–145"
+      },
+      {
+        "item": "Tickets & Observation Decks",
+        "estimate": "$50–65"
+      },
+      {
+        "item": "Souvenirs & Buffer",
+        "estimate": "$35–40"
+      }
+    ]
+  },
+  "flights": [
+    {
+      "flight_id": "flt-out",
+      "carrier": "MU",
+      "flight_no": "MU523",
+      "dep_iata": "PVG",
+      "arr_iata": "HND",
+      "dep_local": "2027-04-09T20:00+08:00",
+      "dep_tz": "Asia/Shanghai",
+      "arr_local": "2027-04-09T23:40+09:00",
+      "arr_tz": "Asia/Tokyo",
+      "arr_terminal": "T3",
+      "baggage_summary": "7 kg carry-on only (no checked bag)",
+      "baggage": {
+        "cabin_kg": 7
+      },
+      "status": "booked",
+      "linked_day_ids": [
+        "d1"
+      ]
+    },
+    {
+      "flight_id": "flt-return",
+      "carrier": "MU",
+      "flight_no": "MU540",
+      "dep_iata": "HND",
+      "arr_iata": "PVG",
+      "dep_local": "2027-04-13T17:30+09:00",
+      "dep_tz": "Asia/Tokyo",
+      "arr_local": "2027-04-13T19:40+08:00",
+      "arr_tz": "Asia/Shanghai",
+      "dep_terminal": "T3",
+      "baggage_summary": "7 kg carry-on only (no checked bag)",
+      "baggage": {
+        "cabin_kg": 7
+      },
+      "status": "booked",
+      "linked_day_ids": [
+        "d4"
+      ]
+    }
+  ],
+  "stays": [
+    {
+      "id": "stay-hnd",
+      "nights": [
+        "2027-04-09"
+      ],
+      "name": "Haneda T3 Arrivals Lounge Rest (Demo)",
+      "local": "羽田空港第3ターミナル 2F",
+      "area": "Haneda T3 2F",
+      "check_in": "00:30 after customs",
+      "check_out": "05:00",
+      "price": "$0 (demo placeholder)",
+      "status": "Planned"
+    },
+    {
+      "id": "stay-asakusa",
+      "nights": [
+        "2027-04-10",
+        "2027-04-11",
+        "2027-04-12"
+      ],
+      "name": "Asakusa Riverside Hostel (Demo)",
+      "local": "浅草リバーサイドホステル",
+      "area": "Asakusa, Taito-ku",
+      "address": "1-12-3 Hanakawado, Taito-ku, Tokyo",
+      "check_in": "15:00–23:30",
+      "check_out": "10:00",
+      "price": "~$42/night",
+      "status": "Booked",
+      "note": "5 min walk from Asakusa Ginza Line Exit 5"
+    }
+  ],
+  "bookings": [
+    {
+      "id": "bk-skytree",
+      "name": "Tokyo Skytree Tembo Deck (10:00 slot)",
+      "when": "2027-04-10 10:00",
+      "scope": "Core",
+      "requirement": "Book ahead",
+      "status": "Pending",
+      "action_by": "2027-03-10 10:00 official release",
+      "url": "https://www.tokyo-skytree.jp/",
+      "checked": "2027-04-01"
+    },
+    {
+      "id": "bk-aquarium",
+      "name": "Sumida Aquarium (11:10 entry)",
+      "when": "2027-04-10 11:10",
+      "scope": "Core",
+      "requirement": "Recommended",
+      "status": "Pending",
+      "action_by": "2027-04-01 09:00",
+      "url": "https://www.sumida-aquarium.com/",
+      "checked": "2027-04-01"
+    },
+    {
+      "id": "bk-sky",
+      "name": "SHIBUYA SKY Sunset Slot (15:40)",
+      "when": "2027-04-12 15:40",
+      "scope": "Core",
+      "requirement": "Book ahead",
+      "status": "Pending",
+      "action_by": "2027-03-28 00:00 official release",
+      "url": "https://www.shibuya-scramble-square.com/sky/",
+      "checked": "2027-04-01"
+    }
+  ],
+  "transit_passes": [
+    {
+      "pass_id": "metro48",
+      "name": "Tokyo Subway 48h Pass (Demo)",
+      "price_minor": 1200,
+      "currency": "JPY",
+      "valid_from": "2027-04-10T06:00:00+09:00",
+      "valid_until": "2027-04-12T06:00:00+09:00",
+      "covered_legs": [
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l02"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l03"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-l06"
+        },
+        {
+          "day_id": "d1",
+          "leg_id": "d1-b01"
+        },
+        {
+          "day_id": "d2",
+          "leg_id": "d2-l01"
+        },
+        {
+          "day_id": "d2",
+          "leg_id": "d2-l03"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l03"
+        }
+      ],
+      "source": "Synthetic demo fare",
+      "verified_at": "2027-04-01"
+    },
+    {
+      "pass_id": "metro24",
+      "name": "Tokyo Subway 24h Pass (Demo)",
+      "price_minor": 800,
+      "currency": "JPY",
+      "valid_from": "2027-04-12T09:00:00+09:00",
+      "valid_until": "2027-04-13T09:00:00+09:00",
+      "covered_legs": [
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l01"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l03"
+        },
+        {
+          "day_id": "d3",
+          "leg_id": "d3-l04"
+        }
+      ],
+      "source": "Synthetic demo fare",
+      "verified_at": "2027-04-01"
+    }
+  ],
+  "tax_fx_rules": {
+    "base_currency": "CNY",
+    "local_currency": "JPY",
+    "fx_rate": "0.0478",
+    "fx_as_of": "2027-04-01",
+    "tax_free_threshold_minor": 5000,
+    "tax_rate_pct": 10,
+    "handling_fee_pct": "1.55",
+    "tipping_rule": "No tipping in Japan",
+    "source": "Synthetic demo",
+    "verified_at": "2027-04-01"
+  },
+  "destination_brief": {
+    "visa_rule": "Demo placeholder — verify current visa / Visit Japan Web rules before departure",
+    "emergency_numbers": [
+      "110 (Police) / 119 (Ambulance)",
+      {
+        "label": "Japan Visitor Hotline (24h EN)",
+        "number": "+81-50-3816-2787"
+      }
+    ],
+    "embassy_contact": {
+      "name": "Consular Emergency Desk (Demo)",
+      "phone": "+81-3-3403-3388"
+    },
+    "power_plug_voltage": "Type A flat 2-pin · 100V 50/60Hz",
+    "payment_ratio": "IC Card / Credit Card 80% + Cash 20%",
+    "sim_esim_note": "Install eSIM before landing; add Suica/PASMO to Apple Wallet",
+    "source": "Synthetic demo",
+    "verified_at": "2027-04-01",
+    "valid_until": "2027-05-01"
+  },
+  "assumptions": [
+    {
+      "topic": "Demo opening hours & fares",
+      "detail": "Synthetic showcase data — verify official sites before real travel",
+      "status": "Verify before trip",
+      "valid_until": "2027-05-01",
+      "fallback": "Check official website"
+    }
+  ],
+  "packing": [
+    {
+      "category": "7 kg Carry-On Essentials",
+      "icon": "🎒",
+      "items": [
+        {
+          "item": "Passport",
+          "essential": true
+        },
+        {
+          "item": "Compact umbrella",
+          "priority": "P1"
+        },
+        {
+          "item": "20,000 mAh power bank (carry-on only)",
+          "essential": true
+        }
+      ]
+    }
+  ],
+  "checklist": [
+    {
+      "due": "2027-03-10",
+      "priority": "P0",
+      "task": "Book Tokyo Skytree 10:00 slot",
+      "note": "Synthetic demo"
+    }
+  ],
+  "shopping_meta": {
+    "title": "Curated Souvenirs & Take-Home List",
+    "local": "Tokyo Shopping",
+    "subtitle": "Real packaging photos + live 7 kg cabin-bag weight deduction",
+    "return_flight_id": "flt-return",
+    "tax_free_tip": "Spend ¥5,000+ with passport at tax-free counters; keep sealed consumables unopened until departure.",
+    "carry_tip": "Buy bulky snack boxes after security at Haneda T3 duty-free."
+  },
+  "shopping": [
+    {
+      "area": "Ginza & Tokyo Station",
+      "day": 4,
+      "when": "D4 · Morning",
+      "icon": "🛍️",
+      "color": "#246D92",
+      "tax_free_note": "Tax-free over ¥5,000 with passport",
+      "items": [
+        {
+          "name": "A5 Fountain-Pen Notebook",
+          "local": "銀座 伊東屋 ノート",
+          "tag": "Must-Buy",
+          "price": "¥1,800",
+          "store": "Ginza Itoya",
+          "note": "Slim & lightweight, fits flat in carry-on",
+          "weight_g": 180,
+          "image": "assets/shopping/notebook.webp"
+        },
+        {
+          "name": "Tokyo Butter Cookies (12pc)",
+          "local": "東京バタークッキー",
+          "tag": "Limited",
+          "price": "¥1,450",
+          "store": "Tokyo Station",
+          "note": "Ask for small gift bag",
+          "weight_g": 260,
+          "image": "assets/shopping/omiyage-a.webp"
+        }
+      ]
+    },
+    {
+      "area": "Haneda T3 Duty-Free",
+      "day": 4,
+      "when": "D4 · Airside",
+      "icon": "🛫",
+      "color": "#137554",
+      "tax_free_note": "Duty-free airside after security",
+      "items": [
+        {
+          "name": "Shiroi Koibito (18pc)",
+          "local": "白い恋人 18枚入",
+          "tag": "Must-Buy",
+          "price": "¥2,000",
+          "store": "Haneda T3 Duty-Free",
+          "note": "Pick up airside — saves bag space all trip",
+          "weight_g": 320,
+          "image": "assets/shopping/omiyage-a-copy.webp"
+        },
+        {
+          "name": "Tokyo Banana (8pc)",
+          "local": "東京ばな奈 8個入",
+          "tag": "Must-Buy",
+          "price": "¥1,200",
+          "store": "Haneda T3 Duty-Free",
+          "note": "Soft box — place on top of backpack",
+          "weight_g": 290,
+          "image": "assets/shopping/omiyage-a.webp"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Tokyo Metro Official Guide (Demo)",
+      "url": "https://www.tokyometro.jp/",
+      "checked": "2027-04-01"
+    }
+  ],
+  "days": [
+    {
+      "day_id": "d1",
+      "date": "2027-04-10",
+      "city": "Tokyo",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-asakusa",
+      "tab_label": "Asakusa",
+      "title": "Asakusa → Skytree → Ueno → Yanaka",
+      "summary": "Early temple morning, riverside walk & old-town sunset",
+      "stops": [
+        {
+          "stop_id": "d1-s01",
+          "name": "Senso-ji Morning Light",
+          "local": "浅草寺 · Senso-ji",
+          "start": "06:30",
+          "end": "07:30",
+          "lat": 35.7148,
+          "lon": 139.7967,
+          "status": "免费",
+          "action": "Arrive before tour buses; stroll Nakamise quiet shutters",
+          "cost": "Free",
+          "short_name": "Senso-ji"
+        },
+        {
+          "stop_id": "d1-s02",
+          "name": "Sumida River Walk",
+          "local": "浅草 行列店 · Asakusa queue",
+          "start": "07:40",
+          "end": "08:30",
+          "lat": 35.7119,
+          "lon": 139.7983,
+          "queue_service_min": 25,
+          "highlight": "排队余量胶囊验收：排完后还需 25 分钟吃完",
+          "action": "Riverside bridge crossing toward Skytree with zero detour",
+          "cost": "Free",
+          "short_name": "Sumida Walk"
+        },
+        {
+          "stop_id": "d1-s03",
+          "name": "Tokyo Skytree Tembo Deck",
+          "local": "待乳山聖天 · Matsuchiyama Shoden",
+          "start": "08:40",
+          "end": "09:20",
+          "lat": 35.7166,
+          "lon": 139.8019,
+          "optional": "非必去：起晚可跳过（有桥接 d1-b01）",
+          "priority": "p4",
+          "action": "Reserved 10:00 window — panoramic Mount Fuji view on clear days",
+          "cost": "¥2,100",
+          "deadline": "10:00 reserved entry",
+          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
+          "short_name": "Skytree"
+        },
+        {
+          "stop_id": "d1-s04",
+          "name": "Sumida Aquarium",
+          "local": "東京スカイツリー · Tokyo Skytree",
+          "start": "10:00",
+          "end": "11:00",
+          "lat": 35.7101,
+          "lon": 139.8107,
+          "booking_ids": [
+            "bk-skytree"
+          ],
+          "hard_end": true,
+          "min_dwell_min": 45,
+          "deadline": "11:10 entry",
+          "action": "Indoor jellyfish gallery right inside Solamachi",
+          "cost": "¥2,500",
+          "short_name": "Aquarium"
+        },
+        {
+          "stop_id": "d1-s05",
+          "name": "Ueno Park & Shrine Path",
+          "local": "すみだ水族館 · Sumida Aquarium",
+          "start": "11:10",
+          "end": "12:10",
+          "lat": 35.71,
+          "lon": 139.8096,
+          "booking_ids": [
+            "bk-aquarium"
+          ],
+          "action": "Leafy park stroll & Toshogu lantern avenue",
+          "cost": "Free",
+          "short_name": "Ueno Park"
+        },
+        {
+          "stop_id": "d1-s06",
+          "name": "Tokyo National Museum (Optional)",
+          "local": "アメ横 · Ameyoko",
+          "start": "13:00",
+          "end": "13:45",
+          "lat": 35.7101,
+          "lon": 139.7745,
+          "optional": "非必去：锚点之后的低优先级站（无桥接 → 节省未知）",
+          "priority": "p5",
+          "action": "Skip if legs feel tired — saves ~65 min",
+          "cost": "¥1,000",
+          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
+          "short_name": "Natl Museum"
+        },
+        {
+          "stop_id": "d1-s07",
+          "name": "Yanaka Ginza Sunset Steps",
+          "local": "東京国立博物館 · Tokyo National Museum",
+          "start": "14:00",
+          "end": "16:30",
+          "lat": 35.7188,
+          "lon": 139.7765,
+          "hard_end": true,
+          "min_dwell_min": 90,
+          "closed_days": [
+            "Mon"
+          ],
+          "action": "Nostalgic cat-town alley & croquette snacks at golden hour",
+          "cost": "Free",
+          "short_name": "Yanaka Ginza"
+        },
+        {
+          "stop_id": "d1-s08",
+          "name": "Asakusa Night Lantern Walk",
+          "local": "谷中銀座 · Yanaka Ginza",
+          "start": "16:45",
+          "end": "17:30",
+          "lat": 35.7275,
+          "lon": 139.766,
+          "action": "Illuminated Kaminarimon gate right beside hostel",
+          "cost": "Free",
+          "short_name": "Asakusa Night"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d1-l01",
+          "from": "d1-s01",
+          "to": "d1-s02",
+          "mode": "walk",
+          "duration_min": [
+            5,
+            8
+          ],
+          "buffer_min": 2,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "basis": "Verified transit schedule (demo)"
+        },
+        {
+          "leg_id": "d1-l02",
+          "from": "d1-s02",
+          "to": "d1-s03",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 3,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "都营浅草线（合成）"
+        },
+        {
+          "leg_id": "d1-l03",
+          "from": "d1-s03",
+          "to": "d1-s04",
+          "mode": "metro",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "东武线（合成）",
+          "arrive_by": "10:00",
+          "anchor_label": "Timed slot",
+          "anchor_kind": "booked",
+          "basis": "Verified transit schedule (demo)",
+          "exit_card": {
+            "exit_local": "とうきょうスカイツリー駅 正面口",
+            "landmark": "出站正前方的白色塔基",
+            "rejoin": "走错到押上站就从 B3 出口回到塔基广场"
+          }
+        },
+        {
+          "leg_id": "d1-l04",
+          "from": "d1-s04",
+          "to": "d1-s05",
+          "mode": "walk",
+          "duration_min": [
+            5,
+            6
+          ],
+          "buffer_min": 3,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "arrive_by": "11:10",
+          "anchor_label": "Timed slot",
+          "anchor_kind": "booked",
+          "basis": "Verified transit schedule (demo)"
+        },
+        {
+          "leg_id": "d1-l05",
+          "from": "d1-s05",
+          "to": "d1-s06",
+          "mode": "train",
+          "duration_min": [
+            20,
+            25
+          ],
+          "buffer_min": 5,
+          "line": "JR（合成，票价未知）"
+        },
+        {
+          "leg_id": "d1-l06",
+          "from": "d1-s06",
+          "to": "d1-s07",
+          "mode": "metro",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d1-l07",
+          "from": "d1-s07",
+          "to": "d1-s08",
+          "mode": "walk",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        }
+      ],
+      "bypass_legs": [
+        {
+          "leg_id": "d1-b01",
+          "from": "d1-s02",
+          "to": "d1-s04",
+          "mode": "metro",
+          "duration_min": [
+            15,
+            18
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "basis": "删待乳山后直达（合成）"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d1-m01",
+          "meal": "Breakfast",
+          "time": "07:40–08:30",
+          "area": "Tokyo",
+          "after_stop": "d1-s01",
+          "picks": [
+            {
+              "cand_id": "d1-m01-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "浅草おにぎり",
+              "specialty": "Hand-rolled onigiri & miso soup",
+              "price": "¥600",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d1-m01-c02",
+              "name": "Cozy Breakfast Spot #2",
+              "local": "浅草珈琲",
+              "specialty": "Rich broth ramen & gyoza",
+              "price": "¥800",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        },
+        {
+          "meal_id": "d1-m02",
+          "meal": "Lunch",
+          "time": "12:15–12:55",
+          "area": "Tokyo",
+          "after_stop": "d1-s05",
+          "picks": [
+            {
+              "cand_id": "d1-m02-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "上野ラーメン",
+              "specialty": "Hand-rolled onigiri & miso soup",
+              "price": "¥1,000",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d1-m02-c02",
+              "name": "Cozy Lunch Spot #2",
+              "local": "上野定食屋",
+              "specialty": "Rich broth ramen & gyoza",
+              "price": "¥1,200",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d1-m02-c03",
+              "name": "Tokyo Local Favorite #3",
+              "local": "上野回転寿司",
+              "specialty": "Pour-over coffee & toast",
+              "price": "¥1,500",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        },
+        {
+          "meal_id": "d1-m03",
+          "meal": "Dinner",
+          "time": "17:40–18:30",
+          "area": "Tokyo",
+          "after_stop": "d1-s08",
+          "picks": [
+            {
+              "cand_id": "d1-m03-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "谷中焼き鳥",
+              "specialty": "Hand-rolled onigiri & miso soup",
+              "price": "¥1,800",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d1-m03-c02",
+              "name": "Cozy Dinner Spot #2",
+              "local": "谷中カレー",
+              "specialty": "Rich broth ramen & gyoza",
+              "price": "¥1,100",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d1-alt-rain",
+          "when": "Rainy day or low-energy swap",
+          "replace": "Outdoor garden & waterfront walk",
+          "plan": "Shift to underground galleries, museum & station observation decks."
+        },
+        {
+          "option_id": "d1-alt-late",
+          "when": "Rainy day or low-energy swap",
+          "replace": "Outdoor garden & waterfront walk",
+          "plan": "Shift to underground galleries, museum & station observation decks."
+        }
+      ],
+      "notes": [
+        "合成样板：所有时间均为虚构。"
+      ],
+      "weather": "Easy flat walk · 16–22°C spring breeze"
+    },
+    {
+      "day_id": "d2",
+      "date": "2027-04-11",
+      "city": "Tokyo / Yokohama",
+      "local": "Tokyo / Yokohama",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-asakusa",
+      "tab_label": "Yokohama",
+      "title": "Shinjuku Gyoen → 45F View → Yokohama Bay → Chinatown",
+      "summary": "Garden morning & harbor twilight skyline",
+      "stops": [
+        {
+          "stop_id": "d2-s01",
+          "name": "Shinjuku Gyoen National Garden",
+          "local": "新宿御苑 · Shinjuku Gyoen",
+          "start": "09:00",
+          "end": "10:30",
+          "lat": 35.6852,
+          "lon": 139.71,
+          "closed_days": [
+            "Mon"
+          ],
+          "action": "Quiet morning lawn & traditional greenhouse",
+          "cost": "¥500",
+          "short_name": "Shinjuku Gyoen"
+        },
+        {
+          "stop_id": "d2-s02",
+          "name": "Tokyo Metro Gov. 45F Observatory",
+          "local": "東京都庁展望室 · Tocho Observatory",
+          "start": "10:50",
+          "end": "11:30",
+          "lat": 35.6896,
+          "lon": 139.6917,
+          "action": "Free sweeping city skyline view (North or South tower)",
+          "cost": "Free",
+          "short_name": "45F View"
+        },
+        {
+          "stop_id": "d2-s03",
+          "name": "Yokohama Red Brick Warehouse",
+          "local": "思い出横丁 · Omoide Yokocho",
+          "start": "11:40",
+          "end": "12:30",
+          "lat": 35.693,
+          "lon": 139.6995,
+          "action": "Seaside plaza & craft shops along the harbor",
+          "cost": "Free",
+          "short_name": "Red Brick"
+        },
+        {
+          "stop_id": "d2-s04",
+          "name": "Osanbashi Pier Deck (Optional)",
+          "local": "みなとみらい · Minato Mirai",
+          "start": "13:30",
+          "end": "15:00",
+          "lat": 35.4576,
+          "lon": 139.6323,
+          "city": "横滨",
+          "action": "Wooden wave-deck with 360° bay views — skip if windy",
+          "cost": "Free",
+          "short_name": "Osanbashi"
+        },
+        {
+          "stop_id": "d2-s05",
+          "name": "Cup Noodles Museum (Optional)",
+          "local": "赤レンガ倉庫 · Red Brick Warehouse",
+          "start": "15:10",
+          "end": "16:00",
+          "lat": 35.4529,
+          "lon": 139.6427,
+          "city": "横滨",
+          "action": "Quick 45-min stop — skip to reach Chinatown earlier",
+          "cost": "¥500",
+          "short_name": "Noodle Museum"
+        },
+        {
+          "stop_id": "d2-s06",
+          "name": "Minato Mirai Twilight Promenade",
+          "local": "山下公園 · Yamashita Park",
+          "start": "16:10",
+          "end": "16:50",
+          "lat": 35.4459,
+          "lon": 139.6497,
+          "city": "横滨",
+          "optional": "非必去：海边散步，可跳过",
+          "priority": "p4",
+          "action": "Harbor Ferris wheel & Landmark Tower lights",
+          "cost": "Free",
+          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
+          "short_name": "Minato Mirai"
+        },
+        {
+          "stop_id": "d2-s07",
+          "name": "Yokohama Chinatown Dinner Walk",
+          "local": "横浜中華街 · Chinatown",
+          "start": "17:00",
+          "end": "18:30",
+          "lat": 35.4437,
+          "lon": 139.6455,
+          "city": "横滨",
+          "action": "Steamed buns, lantern alleys & direct train back",
+          "cost": "Free",
+          "short_name": "Chinatown"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d2-l01",
+          "from": "d2-s01",
+          "to": "d2-s02",
+          "mode": "metro",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 3,
+          "fare_minor": 180,
+          "currency": "JPY",
+          "line": "丸之内线（合成）",
+          "exit_card": {
+            "exit_local": "新宿駅 西口",
+            "landmark": "出站右手边的小田急百货",
+            "rejoin": "走错到东口就穿过西口地下通道回来",
+            "image": "assets/exits/shinjuku-west.webp"
+          }
+        },
+        {
+          "leg_id": "d2-l02",
+          "from": "d2-s02",
+          "to": "d2-s03",
+          "mode": "walk",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 2,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "exit_card": {
+            "exit_local": "新宿駅 西口（思出横丁侧）",
+            "landmark": "铁道桥下的红灯笼",
+            "rejoin": "看到大巴总站就往北走"
+          }
+        },
+        {
+          "leg_id": "d2-l03",
+          "from": "d2-s03",
+          "to": "d2-s04",
+          "mode": "train",
+          "duration_min": [
+            40,
+            45
+          ],
+          "buffer_min": 10,
+          "fare_minor": 580,
+          "currency": "JPY",
+          "line": "湘南新宿线 → 港未来线（合成）",
+          "exit_card": {
+            "exit_local": "みなとみらい駅 3番出口",
+            "landmark": "出口正前方的女王广场扶梯",
+            "rejoin": "走错到 2 号口就回到 B3 检票口"
+          }
+        },
+        {
+          "leg_id": "d2-l04",
+          "from": "d2-s04",
+          "to": "d2-s05",
+          "mode": "walk",
+          "duration_min": [
+            12,
+            15
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY",
+          "exit_card": {
+            "exit_local": "馬車道駅 6番出口",
+            "landmark": "红砖色站房",
+            "rejoin": "走错就沿海边步道往北",
+            "image": "assets/exits/bashamichi.webp"
+          }
+        },
+        {
+          "leg_id": "d2-l05",
+          "from": "d2-s05",
+          "to": "d2-s06",
+          "mode": "walk",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 0
+        },
+        {
+          "leg_id": "d2-l06",
+          "from": "d2-s06",
+          "to": "d2-s07",
+          "mode": "walk",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 0
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d2-m01",
+          "meal": "Lunch",
+          "time": "11:40–12:30",
+          "area": "Tokyo / Yokohama",
+          "after_stop": "d2-s03",
+          "picks": [
+            {
+              "cand_id": "d2-m01-c01",
+              "name": "Tokyo / Yokohama Local Favorite #1",
+              "local": "横丁焼き鳥",
+              "specialty": "Rich broth ramen & gyoza",
+              "price": "¥1,200",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d2-m01-c02",
+              "name": "Cozy Lunch Spot #2",
+              "local": "横丁そば",
+              "specialty": "Pour-over coffee & toast",
+              "price": "¥700",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        },
+        {
+          "meal_id": "d2-m02",
+          "meal": "Dinner",
+          "time": "17:00–18:30",
+          "area": "Tokyo / Yokohama",
+          "after_stop": "d2-s07",
+          "picks": [
+            {
+              "cand_id": "d2-m02-c01",
+              "name": "Tokyo / Yokohama Local Favorite #1",
+              "local": "中華街小籠包",
+              "specialty": "Rich broth ramen & gyoza",
+              "price": "¥800",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d2-m02-c02",
+              "name": "Cozy Dinner Spot #2",
+              "local": "中華街炒飯",
+              "specialty": "Pour-over coffee & toast",
+              "price": "¥1,000",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d2-m02-c03",
+              "name": "Tokyo / Yokohama Local Favorite #3",
+              "local": "中華街火鍋",
+              "specialty": "Fresh seasonal bento",
+              "price": "¥2,500",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d2-alt-rain",
+          "when": "Rainy day or low-energy swap",
+          "replace": "Outdoor garden & waterfront walk",
+          "plan": "Shift to underground galleries, museum & station observation decks."
+        }
+      ],
+      "weather": "Direct train to Yokohama · comfortable shoes"
+    },
+    {
+      "day_id": "d3",
+      "date": "2027-04-12",
+      "city": "Tokyo",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "stay_id": "stay-asakusa",
+      "tab_label": "Shibuya",
+      "title": "Meiji Shrine → SHIBUYA SKY → Roppongi → Tokyo Tower",
+      "summary": "Forest shrine, sunset observatory & city night lights",
+      "stops": [
+        {
+          "stop_id": "d3-s01",
+          "name": "Meiji Jingu Forest Shrine",
+          "local": "明治神宮 · Meiji Jingu",
+          "start": "09:00",
+          "end": "10:00",
+          "lat": 35.6764,
+          "lon": 139.6993,
+          "action": "Peaceful cedar forest path in the heart of Harajuku",
+          "cost": "Free",
+          "short_name": "Meiji Jingu"
+        },
+        {
+          "stop_id": "d3-s02",
+          "name": "Cat Street Coffee Stroll (Optional)",
+          "local": "竹下通り · Takeshita St",
+          "start": "10:15",
+          "end": "11:00",
+          "lat": 35.6716,
+          "lon": 139.7031,
+          "optional": "非必去：人多可跳过",
+          "priority": "p4",
+          "action": "Indie cafes & vintage shops linking Harajuku to Shibuya",
+          "cost": "Free",
+          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
+          "short_name": "Cat Street"
+        },
+        {
+          "stop_id": "d3-s03",
+          "name": "SHIBUYA SKY Sunset Deck",
+          "local": "SHIBUYA SKY",
+          "start": "15:40",
+          "end": "16:40",
+          "lat": 35.6584,
+          "lon": 139.7022,
+          "booking_ids": [
+            "bk-sky"
+          ],
+          "deadline": "15:40 sunset slot",
+          "action": "360° rooftop overlooking Shibuya Crossing at dusk",
+          "cost": "¥2,500",
+          "short_name": "SHIBUYA SKY"
+        },
+        {
+          "stop_id": "d3-s04",
+          "name": "Roppongi Hills Keyakizaka",
+          "local": "六本木ヒルズ · Roppongi Hills",
+          "start": "18:00",
+          "end": "19:30",
+          "lat": 35.6605,
+          "lon": 139.7292,
+          "action": "Framed Tokyo Tower boulevard view after dark",
+          "cost": "Free",
+          "short_name": "Roppongi"
+        },
+        {
+          "stop_id": "d3-s05",
+          "name": "Tokyo Tower Base Photo Spot",
+          "local": "東京タワー · Tokyo Tower",
+          "start": "20:00",
+          "end": "21:00",
+          "lat": 35.6586,
+          "lon": 139.7454,
+          "action": "Classic orange lattice tower from Shiba Park",
+          "cost": "Free",
+          "short_name": "Tokyo Tower"
+        },
+        {
+          "stop_id": "d3-s06",
+          "name": "Late-Night Ramen & Return",
+          "local": "深夜ラーメン · Late-night ramen",
+          "start": "23:50",
+          "end": "00:40+1",
+          "lat": 35.666,
+          "lon": 139.758,
+          "highlight": "跨午夜站：23:50 → 次日 00:40（Now 按钮跨页验收）",
+          "action": "Warm bowl before last Ginza Line train back",
+          "cost": "¥1,100",
+          "deadline": "23:20 last train",
+          "short_name": "Late Ramen"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d3-l01",
+          "from": "d3-s01",
+          "to": "d3-s02",
+          "mode": "walk",
+          "duration_min": [
+            8,
+            10
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l02",
+          "from": "d3-s02",
+          "to": "d3-s03",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 5,
+          "line": "副都心线（合成，票价未知）",
+          "arrive_by": "15:40",
+          "anchor_label": "Timed slot",
+          "anchor_kind": "booked",
+          "basis": "Verified transit schedule (demo)"
+        },
+        {
+          "leg_id": "d3-l03",
+          "from": "d3-s03",
+          "to": "d3-s04",
+          "mode": "metro",
+          "duration_min": [
+            15,
+            20
+          ],
+          "buffer_min": 5,
+          "fare_minor": 210,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l04",
+          "from": "d3-s04",
+          "to": "d3-s05",
+          "mode": "metro",
+          "duration_min": [
+            10,
+            12
+          ],
+          "buffer_min": 5,
+          "fare_minor": 180,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d3-l05",
+          "from": "d3-s05",
+          "to": "d3-s06",
+          "mode": "metro",
+          "duration_min": [
+            25,
+            30
+          ],
+          "buffer_min": 5,
+          "fare_minor": 210,
+          "currency": "JPY",
+          "last_departure": "23:30"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d3-m01",
+          "meal": "Lunch",
+          "time": "12:00–13:00",
+          "area": "Tokyo",
+          "after_stop": "d3-s02",
+          "picks": [
+            {
+              "cand_id": "d3-m01-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "渋谷バーガー",
+              "specialty": "Pour-over coffee & toast",
+              "price": "¥1,300",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d3-m01-c02",
+              "name": "Cozy Lunch Spot #2",
+              "local": "渋谷うどん",
+              "specialty": "Fresh seasonal bento",
+              "price": "¥900",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        },
+        {
+          "meal_id": "d3-m02",
+          "meal": "Dinner",
+          "time": "19:30–20:00",
+          "area": "Tokyo",
+          "after_stop": "d3-s04",
+          "picks": [
+            {
+              "cand_id": "d3-m02-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "六本木すし · Roppongi Sushi",
+              "specialty": "Pour-over coffee & toast",
+              "price": "¥2,000",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d3-m02-c02",
+              "name": "Cozy Dinner Spot #2",
+              "local": "六本木パスタ",
+              "specialty": "Fresh seasonal bento",
+              "price": "¥1,500",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d3-alt-rain",
+          "when": "Rainy day or low-energy swap",
+          "replace": "Outdoor garden & waterfront walk",
+          "plan": "Shift to underground galleries, museum & station observation decks."
+        }
+      ],
+      "weather": "Sunset slot locked at 15:40"
+    },
+    {
+      "day_id": "d4",
+      "date": "2027-04-13",
+      "city": "Tokyo",
+      "local": "Tokyo",
+      "zone": "Asia/Tokyo",
+      "tab_label": "Ginza",
+      "title": "Ginza Boutiques → Tokyo Station → Haneda T3",
+      "summary": "Relaxed shopping, souvenir pickup & smooth airport transfer",
+      "stops": [
+        {
+          "stop_id": "d4-s01",
+          "name": "Ginza Stationary & Flagship Walk",
+          "local": "伊東屋 · Itoya Ginza",
+          "start": "10:00",
+          "end": "11:00",
+          "lat": 35.6717,
+          "lon": 139.766,
+          "action": "Morning window-shopping & tax-free notebook pickup",
+          "cost": "Free",
+          "short_name": "Ginza Walk"
+        },
+        {
+          "stop_id": "d4-s02",
+          "name": "KITTE Roof Garden & Tokyo Station",
+          "local": "松屋銀座 · Matsuya Ginza",
+          "start": "11:00",
+          "end": "12:00",
+          "lat": 35.6722,
+          "lon": 139.767,
+          "action": "Free classic brick-station view from 6F terrace",
+          "cost": "Free",
+          "short_name": "KITTE Roof"
+        },
+        {
+          "stop_id": "d4-s03",
+          "name": "Tokyo Station Character Street (Optional)",
+          "local": "東京駅一番街 · Tokyo Station",
+          "start": "12:30",
+          "end": "13:30",
+          "lat": 35.68,
+          "lon": 139.769,
+          "action": "Quick gift hunt underground — skip if running tight",
+          "cost": "Free",
+          "short_name": "Character St"
+        },
+        {
+          "stop_id": "d4-s04",
+          "name": "Haneda T3 Check-In & Duty-Free",
+          "local": "羽田空港第3ターミナル · Haneda T3",
+          "start": "15:00",
+          "end": "17:00",
+          "lat": 35.5443,
+          "lon": 139.7686,
+          "hard_end": true,
+          "deadline": "20:00 bag drop / security",
+          "action": "Smooth Keikyu/Monorail ride + airside snack pickup",
+          "cost": "Free",
+          "short_name": "Haneda T3"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d4-l01",
+          "from": "d4-s01",
+          "to": "d4-s02",
+          "mode": "walk",
+          "duration_min": [
+            3,
+            5
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d4-l02",
+          "from": "d4-s02",
+          "to": "d4-s03",
+          "mode": "walk",
+          "duration_min": [
+            15,
+            18
+          ],
+          "buffer_min": 0,
+          "fare_minor": 0,
+          "currency": "JPY"
+        },
+        {
+          "leg_id": "d4-l03",
+          "from": "d4-s03",
+          "to": "d4-s04",
+          "mode": "train",
+          "duration_min": [
+            35,
+            40
+          ],
+          "buffer_min": 15,
+          "fare_minor": 520,
+          "currency": "JPY",
+          "line": "京急线（合成）",
+          "arrive_by": "15:00",
+          "anchor_label": "Timed slot",
+          "anchor_kind": "target"
+        }
+      ],
+      "meals": [
+        {
+          "meal_id": "d4-m01",
+          "meal": "Lunch",
+          "time": "12:30–13:20",
+          "area": "Tokyo",
+          "after_stop": "d4-s03",
+          "picks": [
+            {
+              "cand_id": "d4-m01-c01",
+              "name": "Tokyo Local Favorite #1",
+              "local": "東京ラーメンストリート",
+              "specialty": "Fresh seasonal bento",
+              "price": "¥1,100",
+              "pay": "Cash & IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            },
+            {
+              "cand_id": "d4-m01-c02",
+              "name": "Cozy Lunch Spot #2",
+              "local": "駅弁屋 祭",
+              "specialty": "Hand-rolled onigiri & miso soup",
+              "price": "¥1,400",
+              "pay": "Card / IC Card",
+              "note": "Zero detour · fast solo counter seating"
+            }
+          ]
+        }
+      ],
+      "alternatives": [
+        {
+          "option_id": "d4-alt-late",
+          "when": "Rainy day or low-energy swap",
+          "plan": "Shift to underground galleries, museum & station observation decks.",
+          "replace": "Outdoor garden & waterfront walk"
+        }
+      ],
+      "weather": "Check cabin weight before heading to T3",
+      "stay_id": ""
+    }
+  ],
+  "lang": "en",
+  "strategy": [
+    {
+      "label": "Pacing",
+      "text": "Zero-backtracking daily loops with optional stops clearly marked so you can slow down anytime."
+    },
+    {
+      "label": "Day 1",
+      "text": "Early Asakusa before crowds → Sumida River → Skytree → Ueno Park & Yanaka old town."
+    },
+    {
+      "label": "Day 2",
+      "text": "Shinjuku Gyoen garden & free 45F views → afternoon coastal train to Yokohama Minato Mirai."
+    }
+  ]
+}

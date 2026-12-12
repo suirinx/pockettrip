@@ -1,5 +1,5 @@
-# 旅行灵感清单模板（复制为 `wishlist.md` 后记录）
+# Travel Wishlist (Copy to `wishlist.md` Locally)
 
-- [ ] 京都红叶 3 日 · 岚山早班 + 东山夜枫
-- [ ] 曼谷清迈 5 日 · 廉航免托运 + 青旅低价过夜
-- [ ] 川西/重庆 3 日 · 高铁轻量单人线
+- [ ] Kyoto Autumn · 3 days (early Arashiyama bamboo grove + Higashiyama lantern walk)
+- [ ] Lisbon & Sintra · 4 days (historic trams, coastal viewpoints & slow bakery mornings)
+- [ ] Chiang Mai & Northern Thailand · 5 days (carry-on light, night markets & mountain cafes)

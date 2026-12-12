@@ -542,11 +542,12 @@
         bar.dataset.groupId = gid;
         bar.dataset.dayKey = dayKey;
         bar.dataset.expanded = String(isOpen);
+        const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
         bar.innerHTML =
           `<button type="button" class="done-group-btn" aria-expanded="${isOpen}">` +
-          `<span class="dgb-left"><span class="dgb-badge"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>已完成 ${run.items.length} 项</span></span>` +
+          `<span class="dgb-left"><span class="dgb-badge"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${_isEn ? `Done (${run.items.length})` : `已完成 ${run.items.length} 项`}</span></span>` +
           `<span class="dgb-range">${esc(firstLbl)} ～ ${esc(lastLbl)}</span></span>` +
-          `<span class="dgb-toggle"><span>${isOpen ? "收起" : "展开查看"}</span>` +
+          `<span class="dgb-toggle"><span>${isOpen ? (_isEn ? "Hide" : "收起") : (_isEn ? "Show" : "展开查看")}</span>` +
           `<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span>` +
           `</button>`;
         ol.insertBefore(bar, run.items[0].el);
@@ -588,7 +589,10 @@
         const txtEl = document.querySelector(`[data-day-prog-txt="${dk}"]`);
         const fillEl = document.querySelector(`[data-day-prog-fill="${dk}"]`);
         if (txtEl) {
-          txtEl.textContent = skippedCount > 0 ? `已完成 ${visitedCount} · 跳过 ${skippedCount} / ${total}` : `已完成 ${doneCount} / ${total}`;
+          const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+        txtEl.textContent = skippedCount > 0
+          ? (_isEn ? `Done ${visitedCount} · Skipped ${skippedCount} / ${total}` : `已完成 ${visitedCount} · 跳过 ${skippedCount} / ${total}`)
+          : (_isEn ? `Done ${doneCount} / ${total}` : `已完成 ${doneCount} / ${total}`);
         }
         if (fillEl) fillEl.style.transform = `scaleX(${pct / 100})`;
 
@@ -616,7 +620,8 @@
             nuTitle.textContent = "今日行程圆满收官";
           } else {
             bar.classList.remove("all-done");
-            nuStatus.textContent = `下一项 · ${nextItem.dataset.time || ""}`;
+            const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      nuStatus.textContent = `${_isEn ? "Next Up" : "下一项"} · ${nextItem.dataset.time || ""}`;
             nuTitle.textContent = nextItem.dataset.label || "";
             if (nuNav) {
               const rawUrl = nextItem.dataset.navUrl || "";
@@ -646,7 +651,10 @@
       const mainBtn = card.querySelector(".stop-done-btn");
       if (mainBtn) {
         const sp = mainBtn.querySelector("span");
-        if (sp) sp.textContent = st === "visited" ? (isMeal ? "已吃" : "已打卡") : (isMeal ? "已吃" : "打卡");
+        const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      if (sp) sp.textContent = _isEn
+        ? (st === "visited" ? (isMeal ? "Eaten" : "Done") : (isMeal ? "Eat" : "Done"))
+        : (st === "visited" ? (isMeal ? "已吃" : "已打卡") : (isMeal ? "已吃" : "打卡"));
         mainBtn.setAttribute("aria-pressed", String(st === "visited"));
       }
       const skipBtn = card.querySelector(".stop-skip-btn");
@@ -737,18 +745,19 @@
 
       card.classList.toggle("has-choice", st.hasChoice);
       if (!st.hasChoice) card.classList.remove("showing-alts");
+      const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
       rowEls.forEach((row, idx) => {
         const isChosen = st.hasChoice && idx === st.chosenIdx;
         row.classList.toggle("is-chosen", isChosen);
         const btn = row.querySelector(".meal-pick-btn");
         if (btn) {
-          if (isChosen) btn.textContent = "取消选定";
-          else if (st.hasChoice) btn.textContent = "改选这家";
-          else btn.textContent = "就吃这家";
+          if (isChosen) btn.textContent = _isEn ? "Unpick" : "取消选定";
+          else if (st.hasChoice) btn.textContent = _isEn ? "Switch" : "改选这家";
+          else btn.textContent = _isEn ? "Pick This" : "就吃这家";
         }
       });
 
-      if (hint) hint.textContent = st.hint;
+      if (hint) hint.textContent = _isEn ? String(st.hint || "").replace(/(\d+)\s*选\s*1/, "$1 Picks").replace("已选定", "Picked").replace("已选 1 家", "Picked") : st.hint;
       if (compactName) compactName.textContent = st.compactName;
       card.dataset.label = st.label;
       if (st.navUrl) card.dataset.navUrl = st.navUrl;
@@ -766,7 +775,8 @@
       const btn = document.querySelector(`[data-toggle-cards="${dk}"]`);
       if (!btn) return;
       const boxes = [...document.querySelectorAll(`#${dk} .stop-more`)];
-      btn.textContent = boxes.some((b) => b.open) ? "紧凑速览" : "展开详情";
+      const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
+      btn.textContent = boxes.some((b) => b.open) ? (_isEn ? "Compact" : "紧凑速览") : (_isEn ? "Details" : "展开详情");
     }
     if (window.matchMedia && window.matchMedia("(max-width: 1079px)").matches) {
       document.querySelectorAll(".hero-summary-fold, .stop-more, .shop-tips-fold").forEach((d) => d.removeAttribute("open"));

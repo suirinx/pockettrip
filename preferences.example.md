@@ -1,22 +1,23 @@
-# 个人旅行偏好模板（复制为 `preferences.md` 后按需修改）
+# Personal Travel Preferences (Copy to `preferences.md` Locally)
 
-> `preferences.md` 默认已被 `.gitignore` 忽略，仅供本机 AI 规划读取，不会被推送到 GitHub。
+> `preferences.md` is `.gitignore`d by default. It stays strictly on your machine so your AI planner knows how you like to travel without ever pushing personal details to GitHub. (Chinese or bilingual notes work equally well.)
 
-## 1. 出行画像
-- **人数与定位**：单人极限背包客（纯自用，无需多人 AA 分摊）
-- **行李策略**：默认免托运、仅随身登机包（廉航 7 kg / 常规航司 10 kg）
-- **节奏偏好**：高密度满配零回头路，同时把次要站点明确标记为 `optional`（非必去）便于现场删站
+## 1. Travel Style
+- **Traveler profile**: Independent / light traveler (single-person itinerary & personal budget, no group expense splitting needed)
+- **Luggage preference**: Carry-on only when possible (7 kg budget airline / 10 kg standard cabin bag — flag check-in baggage fees clearly when relevant)
+- **Pacing**: Rich, zero-backtracking daily loops with optional stops clearly tagged `optional` so I can slow down or skip stops effortlessly on the road
 
-## 2. 机票与住宿原则
-- **机酒分开比价**：永远分别计算真实总价（含税/城市税/行李政策），不捆绑
-- **住宿优先**：青旅床位 / 胶囊 / 平价干净宾馆优先，结合夜间到店与次晨交通费评估真实过夜成本与可睡时长
-- **免费退改**：优先标注最晚免费取消时间（`free_cancel_until`）
+## 2. Flights & Stays
+- **Compare separately**: Always compare flights and lodging independently using honest door-to-door totals (taxes, city fees, baggage rules) — never bundled packages
+- **Stay comfort vs value**: Clean, well-located budget hotels, boutique capsules, or quiet hostels — factor in late-night/early-morning transit fees, check-in cutoffs, and real sleepable hours
+- **Flexible cancellation**: Highlight free-cancellation deadlines (`free_cancel_until`) clearly
 
-## 3. 餐饮与带回国
-- **每餐 2–4 家候选**：按顺路程度与当地口碑排列，支持手机端「就吃这家」单选收起其余
-- **手信清单**：重点商品配官网包装图与含包装重量（`weight_g`），方便免税店/药妆店亮屏问店员与随身行李称重
+## 3. Food & Take-Home Picks
+- **2–4 curated picks per meal**: Right along the route so I can tap *"Pick This"* to hide the rest, or *"Swap"* if there's a long line
+- **Souvenirs & shopping**: Add real product packaging photos and approximate item weight (`weight_g`) so it's easy to spot items in-store and stay under carry-on limits
 
-## 4. 交付与导航
-- **单一交付物**：`trips/<slug>/定稿/行程总规划.html`（100% 离线单文件）
-- **导航习惯**：所有主导航按钮一律从「当前位置 → 目标地点」（`from_me_url`）
-- **离线兜底**：同步导出 `.kml` 点位包供 Organic Maps 断网导航
+## 4. Handbook & Navigation
+- **Handbook language**: `"en"` (set `"lang": "zh"` for Simplified Chinese UI)
+- **One portable file**: Deliver `trips/<slug>/定稿/行程总规划.html` (100% offline single-file HTML)
+- **Street-first navigation**: Every primary button routes from **my current location → destination** (`from_me_url`)
+- **Offline GPS backup**: Export a lightweight `.kml` pin pack for **Organic Maps**

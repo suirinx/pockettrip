@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧳 PocketTrip · Beginner's Guide (v5.0.1 · Solo Traveler Edition)
+# 🧳 PocketTrip · Beginner's Guide (v5.0.1)
 
 [English](BEGINNER_GUIDE.md) · [简体中文](旅行工作流小白指南.md) · [Main README](README.md) · [Security & Privacy](SECURITY.md)
 
@@ -104,7 +104,7 @@ Before delivery, `verify` opens the single HTML in a real headless Chromium brow
 5. **Dark mode, offline instant search (`Ctrl+K`), and "Now" jump**: Switch Light/Dark themes anytime, search every stop/meal/item offline, or tap **Now** to jump to your current slot in destination local time.
 6. **Offline Solo Ledger + FX / Tax-Free / Tip Calculator**: Record cash/card spends or refunds with zero signal, convert prices, calculate net tax-free refunds after handling fees, and export `trip-pack.json` when you get home.
 
-### 5 Opt-In Solo-Backpacker Field Tools *(Hidden Unless Data Is Filled)*
+### 5 Thoughtful On-Trip Helpers *(Hidden Unless Your Trip Uses Them)*
 1. **Live Queue Countdown**: When a stop sets `queue_service_min`, the green Next-Up bar shows how many minutes you can safely wait before risking the next booking or last train (honestly shows `"未知"` when leg data is missing).
 2. **Mega-Station Last-300m Exit Card**: Folded inside transit modals — oversized local exit name, first ground landmark, and wrong-exit recovery instructions.
 3. **Transit Pass Break-Even Line**: Compares full-plan vs core-only (optional stops skipped) single-ride totals against 24h/48h pass prices.

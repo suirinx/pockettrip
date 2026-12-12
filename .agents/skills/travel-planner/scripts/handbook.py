@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from handbook_day import merge_day_timeline as _merge_day_timeline, render_day_pages
+from handbook_i18n import localize_handbook_html
 from handbook_media import (
     _TRANSPARENT_GIF,
     _MediaStore,
@@ -504,7 +505,7 @@ def render_handbook(
             license_notice_parts.append(f"=== {_lic_name} ===\n{_lic_txt}")
     license_comment = "\n\n".join(license_notice_parts)
 
-    return f"""<!doctype html>
+    html = f"""<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -620,3 +621,4 @@ def render_handbook(
 </body>
 </html>
 """
+    return localize_handbook_html(html, str(trip.get("lang") or "zh"))
