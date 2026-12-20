@@ -367,7 +367,7 @@
       "day_id": "d1",
       "date": "2027-04-10",
       "city": "Tokyo",
-      "local": "Tokyo",
+      "local": "Asakusa, Skytree & Ueno",
       "zone": "Asia/Tokyo",
       "stay_id": "stay-asakusa",
       "tab_label": "Asakusa",
@@ -385,7 +385,8 @@
           "status": "免费",
           "action": "Arrive before tour buses; stroll Nakamise quiet shutters",
           "cost": "Free",
-          "short_name": "Senso-ji"
+          "short_name": "Senso-ji",
+          "art": "assets/art/asakusa.webp"
         },
         {
           "stop_id": "d1-s02",
@@ -415,7 +416,8 @@
           "cost": "¥2,100",
           "deadline": "10:00 reserved entry",
           "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Skytree"
+          "short_name": "Skytree",
+          "art": "assets/art/skytree.webp"
         },
         {
           "stop_id": "d1-s04",
@@ -448,7 +450,8 @@
           ],
           "action": "Leafy park stroll & Toshogu lantern avenue",
           "cost": "Free",
-          "short_name": "Ueno Park"
+          "short_name": "Ueno Park",
+          "art": "assets/art/ueno.webp"
         },
         {
           "stop_id": "d1-s06",
@@ -463,7 +466,7 @@
           "action": "Skip if legs feel tired — saves ~65 min",
           "cost": "¥1,000",
           "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Natl Museum"
+          "short_name": "Nat. Museum"
         },
         {
           "stop_id": "d1-s07",
@@ -480,7 +483,8 @@
           ],
           "action": "Nostalgic cat-town alley & croquette snacks at golden hour",
           "cost": "Free",
-          "short_name": "Yanaka Ginza"
+          "short_name": "Yanaka Ginza",
+          "art": "assets/art/yanaka.webp"
         },
         {
           "stop_id": "d1-s08",
@@ -522,7 +526,7 @@
           "buffer_min": 3,
           "fare_minor": 180,
           "currency": "JPY",
-          "line": "都营浅草线（合成）"
+          "line": "Asakusa Line"
         },
         {
           "leg_id": "d1-l03",
@@ -536,7 +540,7 @@
           "buffer_min": 5,
           "fare_minor": 180,
           "currency": "JPY",
-          "line": "东武线（合成）",
+          "line": "Tobu Line",
           "arrive_by": "10:00",
           "anchor_label": "Timed slot",
           "anchor_kind": "booked",
@@ -574,7 +578,7 @@
             25
           ],
           "buffer_min": 5,
-          "line": "JR（合成，票价未知）"
+          "line": "JR Line"
         },
         {
           "leg_id": "d1-l06",
@@ -728,7 +732,149 @@
       "notes": [
         "合成样板：所有时间均为虚构。"
       ],
-      "weather": "Easy flat walk · 16–22°C spring breeze"
+      "weather": "Easy flat walk · 16–22°C spring breeze",
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "Senso-ji Dawn → Sumida River → Tokyo Skytree & Aquarium → Ueno Park → Yanaka Sunset",
+      "bottom_groups": [
+        {
+          "title": "Morning · Asakusa & Skytree",
+          "short_title": "Asakusa · Skytree",
+          "points": [
+            "d1-s01",
+            "d1-s02",
+            "d1-s03"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s01",
+              "name": "Senso-ji",
+              "tag": "06:30 Quiet"
+            },
+            {
+              "stop": "d1-s02",
+              "name": "Sumida Walk",
+              "tag": "Riverside"
+            },
+            {
+              "stop": "d1-s03",
+              "name": "Skytree",
+              "tag": "Optional"
+            }
+          ],
+          "callout": "🍜 07:40 Asakusa Breakfast (Onigiri / Coffee, pick 1)",
+          "tips": [
+            {
+              "badge": "Skip Opt",
+              "text": "Drop #03 Skytree if running late to keep Aquarium slot",
+              "kind": "opt"
+            },
+            {
+              "badge": "Queue Tip",
+              "text": "Use mobile live queue timer before heading to Sumida",
+              "kind": "step"
+            },
+            {
+              "badge": "Exit Card",
+              "text": "Use Front Exit at Skytree Stn; B3 if exiting Oshiage",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "Midday · Aquarium & Ueno",
+          "short_title": "Aquarium · Ueno",
+          "points": [
+            "d1-s04",
+            "d1-s05"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s04",
+              "name": "Aquarium",
+              "tag": "10:00 Entry"
+            },
+            {
+              "stop": "d1-s05",
+              "name": "Ueno Park",
+              "tag": "Shrine Path"
+            }
+          ],
+          "callout": "⏰ 10:00 Timed Entry · Indoor link stays rain-proof",
+          "tips": [
+            {
+              "badge": "Timed Slot",
+              "text": "Book Sumida Aquarium entry slot in advance",
+              "kind": "warn"
+            },
+            {
+              "badge": "JR Hop",
+              "text": "Take JR 20–25 min from Solamachi across to Ueno",
+              "kind": "transit"
+            },
+            {
+              "badge": "Lunch",
+              "text": "3 curated lunch picks near Ueno Park entrance",
+              "kind": "step"
+            }
+          ]
+        },
+        {
+          "title": "Afternoon · Yanaka Sunset",
+          "short_title": "Museum · Yanaka",
+          "points": [
+            "d1-s06",
+            "d1-s07",
+            "d1-s08"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s06",
+              "name": "Nat. Museum",
+              "tag": "Optional"
+            },
+            {
+              "stop": "d1-s07",
+              "name": "Yanaka",
+              "tag": "Sunset Steps"
+            },
+            {
+              "stop": "d1-s08",
+              "name": "Asakusa",
+              "tag": "Lantern Walk"
+            }
+          ],
+          "callout": "🍜 17:40 Yanaka Dinner (Yakitori / Curry)",
+          "tips": [
+            {
+              "badge": "Close Time",
+              "text": "National Museum closes 16:30; allow 2h if visiting",
+              "kind": "warn"
+            },
+            {
+              "badge": "Flex Skip",
+              "text": "Skip #06 Museum on tight days and head to Yanaka",
+              "kind": "opt"
+            },
+            {
+              "badge": "Easy Walk",
+              "text": "12–15 min scenic stroll from Ueno into Yanaka Ginza",
+              "kind": "transit"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "3fb27d5701adf4b07e44": {
+          "art": "assets/basemaps/2027-04-10-01-1a38425a12a5.webp",
+          "bounds": [
+            139.755272,
+            35.696223,
+            139.821428,
+            35.741277
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d2",
@@ -754,7 +900,8 @@
           ],
           "action": "Quiet morning lawn & traditional greenhouse",
           "cost": "¥500",
-          "short_name": "Shinjuku Gyoen"
+          "short_name": "Shinjuku Gyoen",
+          "art": "assets/art/gyoen.webp"
         },
         {
           "stop_id": "d2-s02",
@@ -766,7 +913,8 @@
           "lon": 139.6917,
           "action": "Free sweeping city skyline view (North or South tower)",
           "cost": "Free",
-          "short_name": "45F View"
+          "short_name": "45F View",
+          "art": "assets/art/tocho.webp"
         },
         {
           "stop_id": "d2-s03",
@@ -849,7 +997,7 @@
           "buffer_min": 3,
           "fare_minor": 180,
           "currency": "JPY",
-          "line": "丸之内线（合成）",
+          "line": "Marunouchi Line",
           "exit_card": {
             "exit_local": "新宿駅 西口",
             "landmark": "出站右手边的小田急百货",
@@ -887,7 +1035,7 @@
           "buffer_min": 10,
           "fare_minor": 580,
           "currency": "JPY",
-          "line": "湘南新宿线 → 港未来线（合成）",
+          "line": "Minatomirai Line",
           "exit_card": {
             "exit_local": "みなとみらい駅 3番出口",
             "landmark": "出口正前方的女王广场扶梯",
@@ -1009,13 +1157,27 @@
           "plan": "Shift to underground galleries, museum & station observation decks."
         }
       ],
-      "weather": "Direct train to Yokohama · comfortable shoes"
+      "weather": "Direct train to Yokohama · comfortable shoes",
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "Shinjuku Gyoen → 45F Observatory → Yokohama Red Brick → Minato Mirai → Chinatown",
+      "atlas_basemaps": {
+        "678e2758611c89dd7f4e": {
+          "art": "assets/basemaps/2027-04-11-01-221e8688dcd7.webp",
+          "bounds": [
+            139.386157,
+            35.373896,
+            139.956143,
+            35.762804
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d3",
       "date": "2027-04-12",
       "city": "Tokyo",
-      "local": "Tokyo",
+      "local": "Harajuku, Shibuya & Tower",
       "zone": "Asia/Tokyo",
       "stay_id": "stay-asakusa",
       "tab_label": "Shibuya",
@@ -1032,12 +1194,13 @@
           "lon": 139.6993,
           "action": "Peaceful cedar forest path in the heart of Harajuku",
           "cost": "Free",
-          "short_name": "Meiji Jingu"
+          "short_name": "Meiji Jingu",
+          "art": "assets/art/meiji.webp"
         },
         {
           "stop_id": "d3-s02",
           "name": "Cat Street Coffee Stroll (Optional)",
-          "local": "竹下通り · Takeshita St",
+          "local": "キャットストリート · Cat St",
           "start": "10:15",
           "end": "11:00",
           "lat": 35.6716,
@@ -1047,7 +1210,8 @@
           "action": "Indie cafes & vintage shops linking Harajuku to Shibuya",
           "cost": "Free",
           "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Cat Street"
+          "short_name": "Cat Street",
+          "art": "assets/art/harakado.webp"
         },
         {
           "stop_id": "d3-s03",
@@ -1063,7 +1227,8 @@
           "deadline": "15:40 sunset slot",
           "action": "360° rooftop overlooking Shibuya Crossing at dusk",
           "cost": "¥2,500",
-          "short_name": "SHIBUYA SKY"
+          "short_name": "SHIBUYA SKY",
+          "art": "assets/art/shibuya-sky.webp"
         },
         {
           "stop_id": "d3-s04",
@@ -1075,7 +1240,8 @@
           "lon": 139.7292,
           "action": "Framed Tokyo Tower boulevard view after dark",
           "cost": "Free",
-          "short_name": "Roppongi"
+          "short_name": "Roppongi Hills",
+          "art": "assets/art/roppongi.webp"
         },
         {
           "stop_id": "d3-s05",
@@ -1087,7 +1253,8 @@
           "lon": 139.7454,
           "action": "Classic orange lattice tower from Shiba Park",
           "cost": "Free",
-          "short_name": "Tokyo Tower"
+          "short_name": "Tokyo Tower",
+          "art": "assets/art/tokyo-tower.webp"
         },
         {
           "stop_id": "d3-s06",
@@ -1101,7 +1268,8 @@
           "action": "Warm bowl before last Ginza Line train back",
           "cost": "¥1,100",
           "deadline": "23:20 last train",
-          "short_name": "Late Ramen"
+          "short_name": "Midnight Ramen",
+          "art": "assets/art/omoide.webp"
         }
       ],
       "route_legs": [
@@ -1128,7 +1296,7 @@
             12
           ],
           "buffer_min": 5,
-          "line": "副都心线（合成，票价未知）",
+          "line": "Fukutoshin Line",
           "arrive_by": "15:40",
           "anchor_label": "Timed slot",
           "anchor_kind": "booked",
@@ -1239,7 +1407,137 @@
           "plan": "Shift to underground galleries, museum & station observation decks."
         }
       ],
-      "weather": "Sunset slot locked at 15:40"
+      "weather": "Sunset slot locked at 15:40",
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "Meiji Jingu → Cat Street (Opt) → SHIBUYA SKY Sunset → Roppongi Hills → Tokyo Tower → Midnight Ramen",
+      "bottom_groups": [
+        {
+          "title": "Morning · Meiji Jingu & Harajuku",
+          "short_title": "Meiji Jingu · Harajuku",
+          "points": [
+            "d3-s01",
+            "d3-s02"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s01",
+              "name": "Meiji Jingu",
+              "tag": "Forest Walk"
+            },
+            {
+              "stop": "d3-s02",
+              "name": "Cat Street",
+              "tag": "Optional"
+            }
+          ],
+          "callout": "🍜 12:00 Shibuya Lunch (Craft Burger / Udon)",
+          "tips": [
+            {
+              "badge": "Walk Path",
+              "text": "8–10 min shaded walk from Shrine South Gate to Cat St",
+              "kind": "step"
+            },
+            {
+              "badge": "Optional",
+              "text": "Skip #02 Cat St if crowded; Fukutoshin Line direct",
+              "kind": "opt"
+            },
+            {
+              "badge": "Buffer",
+              "text": "Arrive at Shibuya Scramble Square 20 min before slot",
+              "kind": "warn"
+            }
+          ]
+        },
+        {
+          "title": "Sunset · SHIBUYA SKY & Roppongi",
+          "short_title": "Shibuya Sunset · Roppongi",
+          "points": [
+            "d3-s03",
+            "d3-s04"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s03",
+              "name": "SHIBUYA SKY",
+              "tag": "Sunset View"
+            },
+            {
+              "stop": "d3-s04",
+              "name": "Roppongi",
+              "tag": "City Lights"
+            }
+          ],
+          "callout": "⏰ 15:40 SHIBUYA SKY Sunset Slot (Booked Highlight)",
+          "tips": [
+            {
+              "badge": "Book Early",
+              "text": "Reserve golden-hour ticket online when window opens",
+              "kind": "warn"
+            },
+            {
+              "badge": "Metro Hop",
+              "text": "15–20 min metro hop from Shibuya to Roppongi Hills",
+              "kind": "transit"
+            },
+            {
+              "badge": "Smooth Link",
+              "text": "Quick 10 min transit hop to Tokyo Tower after dinner",
+              "kind": "step"
+            }
+          ]
+        },
+        {
+          "title": "Night · Tokyo Tower & Ramen",
+          "short_title": "Tokyo Tower · Late Ramen",
+          "points": [
+            "d3-s05",
+            "d3-s06"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s05",
+              "name": "Tokyo Tower",
+              "tag": "Night View"
+            },
+            {
+              "stop": "d3-s06",
+              "name": "Late Ramen",
+              "tag": "Midnight"
+            }
+          ],
+          "callout": "🍜 19:30 Roppongi Dinner · 23:50 Late-Night Ramen",
+          "tips": [
+            {
+              "badge": "Photo Spot",
+              "text": "20:00–21:00 avoids peak sunset lines at tower base",
+              "kind": "step"
+            },
+            {
+              "badge": "Last Train",
+              "text": "Check last metro back to Asakusa before midnight bowl",
+              "kind": "warn"
+            },
+            {
+              "badge": "Taxi Card",
+              "text": "Use topbar Hotel Rescue Card if taking a late taxi",
+              "kind": "transit"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "b9cef31b4c252eb58f3b": {
+          "art": "assets/basemaps/2027-04-12-01-e1df11f80c8e.webp",
+          "bounds": [
+            139.685212,
+            35.637798,
+            139.772088,
+            35.697002
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d4",
@@ -1261,7 +1559,8 @@
           "lon": 139.766,
           "action": "Morning window-shopping & tax-free notebook pickup",
           "cost": "Free",
-          "short_name": "Ginza Walk"
+          "short_name": "Ginza Walk",
+          "art": "assets/art/ginza.webp"
         },
         {
           "stop_id": "d4-s02",
@@ -1285,7 +1584,8 @@
           "lon": 139.769,
           "action": "Quick gift hunt underground — skip if running tight",
           "cost": "Free",
-          "short_name": "Character St"
+          "short_name": "Character St",
+          "art": "assets/art/character-street.webp"
         },
         {
           "stop_id": "d4-s04",
@@ -1341,7 +1641,7 @@
           "buffer_min": 15,
           "fare_minor": 520,
           "currency": "JPY",
-          "line": "京急线（合成）",
+          "line": "Keikyu Line",
           "arrive_by": "15:00",
           "anchor_label": "Timed slot",
           "anchor_kind": "target"
@@ -1385,7 +1685,21 @@
         }
       ],
       "weather": "Check cabin weight before heading to T3",
-      "stay_id": ""
+      "stay_id": "",
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "Ginza Flagships → KITTE Roof Garden → Tokyo Character St → Keikyu Direct to Haneda T3",
+      "atlas_basemaps": {
+        "8bd0e2edb065aa739412": {
+          "art": "assets/basemaps/2027-04-13-01-e20554d207f3.webp",
+          "bounds": [
+            139.612287,
+            35.506304,
+            139.922713,
+            35.717996
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     }
   ],
   "lang": "en",
@@ -1402,5 +1716,15 @@
       "label": "Day 2",
       "text": "Shinjuku Gyoen garden & free 45F views → afternoon coastal train to Yokohama Minato Mirai."
     }
-  ]
+  ],
+  "overview_basemap": {
+    "art": "assets/basemaps/overview-24b95d814205.webp",
+    "bounds": [
+      139.271149,
+      35.364236,
+      140.171851,
+      35.806964
+    ],
+    "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+  }
 }

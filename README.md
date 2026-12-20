@@ -29,14 +29,14 @@
 
 > Generated directly from [`trips/demo-tokyo-yokohama-4d-en/trip.json`](trips/demo-tokyo-yokohama-4d-en/trip.json) (`"lang": "en"`, with Simplified Chinese `"lang": "zh"` also built in) — self-hosted Figtree & JetBrains Mono fonts, embedded Leaflet 1.9.4 + deduplicated WebP maps, Light & Dark modes, verified offline across 4 viewports (`360 / 390 / 412 / 1440px`).
 
-### Editorial Route Poster & Shopping Guide Showcase (小红书一图流 · 标杆参考)
+### Editorial Route Poster & Shopping Guide Showcase
 
 <p align="center">
-  <img src="docs/screenshots/xhs-daily-poster-reference.png" alt="PocketTrip Xiaohongshu Editorial Daily Route Poster Reference" width="48%" />
-  <img src="docs/screenshots/xhs-shopping-poster-reference.png" alt="PocketTrip Editorial Souvenir Shopping Guide Poster Reference" width="48%" />
+  <img src="docs/screenshots/xhs-daily-poster-reference-en.png" alt="PocketTrip Editorial Daily Route Poster Reference (English)" width="48%" />
+  <img src="docs/screenshots/xhs-shopping-poster-reference-en.png" alt="PocketTrip Editorial Souvenir Shopping Guide Poster Reference (English)" width="48%" />
 </p>
 
-> Built directly by PocketTrip's deterministic 1280px poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). **Using Codex / Claude Code / Antigravity to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) (5-ingredient recipe, illustration prompts, `bottom_groups` character budgets & anti-pattern checklist) — never hand-code ad-hoc HTML/SVG posters from scratch.
+> Built directly by PocketTrip's deterministic 1280px bilingual (`"lang": "en"` / `"zh"`) poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). **Using Codex / Claude Code / Antigravity to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) (5-ingredient recipe, illustration prompts, `bottom_groups` character budgets & anti-pattern checklist) — never hand-code ad-hoc HTML/SVG posters from scratch. *(Chinese poster previews are shown in [`README.zh-CN.md`](README.zh-CN.md).)*
 
 ---
 
@@ -48,7 +48,7 @@ Most travel tools ask you to spin up a Docker stack, pay for a cloud subscriptio
 
 - **Zero Servers, Zero API Keys, One File in Your Pocket**: One clean `trip.json` compiles into a single self-contained offline HTML handbook. AirDrop it, USB-copy it, or drop it in Google Drive — open it in Safari or Chrome even in airplane mode.
 - **Designed for Real Streets, Not Spreadsheets**:
-  - **Navigate from where you stand**: Every primary CTA routes from **your current GPS location → that stop** (Google Maps / Amap / Apple Maps) — never confusing "previous stop → next stop" links.
+  - **Navigate from where you stand (Region-Smart Maps)**: Every primary CTA routes from **your current GPS location → that stop** — automatically prioritizing **Google Maps / Apple Maps** for overseas trips (including HK/MO/TW) and **Amap / Apple Maps** for Mainland China trips (set `"nav_provider": "apple"` to make Apple Maps primary).
   - **Check off and clear the clutter**: Mark a stop done and it folds neatly into a slim bar; 2+ consecutive done stops group together so your next highlight always stays at the top of your screen.
   - **Curated food choices without decision fatigue**: Each meal holds 2–4 nearby picks. Tap **Pick This** to hide the rest — or tap **Swap** if there's a 40-minute line.
 - **5 Thoughtful Field Tools** *(strictly opt-in — stay hidden until your trip uses them)*:

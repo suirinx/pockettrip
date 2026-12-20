@@ -812,6 +812,7 @@ def build_rescue_data(trip: dict[str, Any], region: str) -> dict[str, Any]:
             lat=st.get("lat"),
             lon=st.get("lon"),
             coord_system="wgs84",
+            nav_provider=str(st.get("nav_provider") or trip.get("nav_provider") or ""),
         )
         rec = {
             "id": sid,
@@ -1006,6 +1007,7 @@ def build_rescue_data(trip: dict[str, Any], region: str) -> dict[str, Any]:
                 lat=verified_lat,
                 lon=verified_lon,
                 coord_system="wgs84",
+                nav_provider=str(trip.get("nav_provider") or ""),
             )
             air_from_me_url = air_nav["from_me_url"]
 

@@ -22,7 +22,7 @@ Applies strictly inside this PocketTrip workspace. Full procedure and CLI refere
   2. **Derived renders**: `draft` / `final` / `export-extras` (only writes `初稿/`, `定稿/`, `扩展导出/`, `itinerary.md`, `.review/`, `.render-cache/`);
   3. **Fact-source / state mutations**: Default to `--dry-run` preview and require `--apply` to persist. Documented exceptions: `offers` writes volatile `quotes.json` (never edits `trip.json`), and `prepare-basemaps` (plus `draft` auto-basemap) patches basemap fields on `trip.json`.
 - **Delivery & privacy**:
-  - Primary navigation links always use `from_me_url` (**current location → destination**).
+  - Primary navigation links always use `from_me_url` (**current location → destination**) with strict region-based map routing: **Overseas (incl. HK/MO/TW)** prioritizes **Google Maps** (primary) and **Apple Maps** (secondary, or primary when `nav_provider: "apple"`); **Mainland China** prioritizes **Amap / 高德地图** (primary) and **Apple Maps** (secondary, or primary when `nav_provider: "apple"`, never Google Maps).
   - Always run `verify` (`360/390/412/1440px` 4-viewport offline QA + DIGEST v3 manifest integrity; exit code `5` on drift).
   - Never place orders or process payments on the user's behalf.
   - Raw vouchers, PNRs, passport numbers, and personal ledgers belong strictly inside `trips/<slug>/private/` (`.gitignore`d) — **never** inside HTML, PDF, PNG, KML, ICS, XLSX, or `library/`.

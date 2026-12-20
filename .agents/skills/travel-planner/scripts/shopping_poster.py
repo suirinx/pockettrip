@@ -17,11 +17,12 @@ def _e(v: Any) -> str:
 
 def _tag_class(tag: str) -> str:
     t = str(tag or "")
-    if any(k in t for k in ("必买", "核心", "首推", "硬核")):
+    low = t.lower()
+    if any(k in t for k in ("必买", "核心", "首推", "硬核")) or any(k in low for k in ("must-buy", "must buy", "core", "top pick", "hero")):
         return "tag-must"
-    if any(k in t for k in ("限定", "新开", "抢", "独家")):
+    if any(k in t for k in ("限定", "新开", "抢", "独家")) or any(k in low for k in ("limited", "exclusive", "tokyo only")):
         return "tag-ltd"
-    if any(k in t for k in ("伴手礼", "免提", "24h", "机场", "点心")):
+    if any(k in t for k in ("伴手礼", "免提", "24h", "机场", "点心")) or any(k in low for k in ("gift", "duty-free", "airport", "24h", "snack", "carry")):
         return "tag-gift"
     return "tag-pick"
 
@@ -32,6 +33,7 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
     if not groups:
         return ""
 
+    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
     pal = ctx.get("palette") or trip.get("_palette") or {}
     primary = pal.get("primary", "#1E3246")
     accent = pal.get("accent", "#B93B2C")
@@ -43,8 +45,14 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
     hairline = pal.get("hairline", "#E5DFD6")
 
     meta = trip.get("shopping_meta") if isinstance(trip.get("shopping_meta"), dict) else {}
-    title = str(meta.get("title") or f"{trip.get('title', '旅行')} · 值得购物清单").strip()
-    subtitle = str(meta.get("subtitle") or "按行程动线顺路分区 · 含当地店招对照、参考价与带货/退税要点").strip()
+    default_title = f"{trip.get('title', 'Trip')} · Shopping Guide" if is_en else f"{trip.get('title', '旅行')} · 值得购物清单"
+    default_sub = (
+        "Organized by route & stop timing · local packaging names, indicative prices & tax-free carry-on notes"
+        if is_en
+        else "按行程动线顺路分区 · 含当地店招对照、参考价与带货/退税要点"
+    )
+    title = str(meta.get("title") or default_title).strip()
+    subtitle = str(meta.get("subtitle") or default_sub).strip()
     local_script = str(meta.get("local") or "Shopping Picks").strip()
     tax_tip = str(meta.get("tax_free_tip") or "").strip()
     carry_tip = str(meta.get("carry_tip") or "").strip()
@@ -71,12 +79,14 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
 
     banner_parts: list[str] = []
     if tax_tip:
+        tax_pill = "🛂 Tax-Free" if is_en else "🛂 退税红线"
         banner_parts.append(
-            f'<div class="banner-box warn"><span class="b-pill warn">🛂 退税红线</span><p>{_e(tax_tip)}</p></div>'
+            f'<div class="banner-box warn"><span class="b-pill warn">{tax_pill}</span><p>{_e(tax_tip)}</p></div>'
         )
     if carry_tip:
+        carry_pill = "🎒 Carry-On" if is_en else "🎒 轻装带货"
         banner_parts.append(
-            f'<div class="banner-box carry"><span class="b-pill carry">🎒 轻装带货</span><p>{_e(carry_tip)}</p></div>'
+            f'<div class="banner-box carry"><span class="b-pill carry">{carry_pill}</span><p>{_e(carry_tip)}</p></div>'
         )
     banner_html = f'<section class="top-banners">{"".join(banner_parts)}</section>' if banner_parts else ""
 
@@ -109,12 +119,14 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
 
             tag_h = f'<span class="it-tag {_tag_class(tag)}">{_e(tag)}</span>' if tag else ""
             price_h = f'<span class="it-price">{_e(price)}</span>' if price else ""
+            local_lbl = "Local Sign" if is_en else "当地对照"
             loc_h = (
-                f'<div class="it-local"><em>当地对照</em>{_e(loc)}</div>'
+                f'<div class="it-local"><em>{local_lbl}</em>{_e(loc)}</div>'
                 if loc and loc != nm
                 else ""
             )
-            sub_parts = [x for x in (f"购买点：{store}" if store else "", note) if x]
+            where_prefix = f"Where: {store}" if (store and is_en) else (f"购买点：{store}" if store else "")
+            sub_parts = [x for x in (where_prefix, note) if x]
             sub_h = f'<p class="it-note">{" · ".join(_e(x) for x in sub_parts)}</p>' if sub_parts else ""
             thumb_h = f'<div class="it-thumb"><img src="{_e(img_uri)}" alt=""></div>' if img_uri else ""
             rows_html.append(f"""
@@ -149,8 +161,17 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
     if len(cards_html) > 2 and len(cards_html) % 2 == 1:
         cards_html[-1] = cards_html[-1].replace('<article class="area-card"', '<article class="area-card span-2"', 1)
 
+    html_lang = "en" if is_en else "zh-CN"
+    badge_sub = "Take-Home" if is_en else "值得买清单"
+    count_txt = f"{len(groups)} Categories · {total_items} Real Picks" if is_en else f"{len(groups)} 大品类 · {total_items} 款实拍单品"
+    footer_hint = (
+        "Offline checklist · 1-tap copy local name · tap photo for fullscreen Show-Staff card in Offline Handbook HTML"
+        if is_en
+        else "离线打勾记已买 / 一键复制日文名 / 点图全屏问店员，见 行程总规划.html「带回国」页签"
+    )
+
     return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -219,9 +240,9 @@ html, body {{ width: 1280px; min-height: 0; height: auto; background: {paper}; c
 <body>
   <div class="sheet">
     <header class="masthead">
-      <div class="badge-box"><b>SHOP</b><span>值得买清单</span></div>
+      <div class="badge-box"><b>SHOP</b><span>{badge_sub}</span></div>
       <div class="title-col">
-        <div class="title-row"><h1>{_e(title)}</h1><span class="count-pill">{len(groups)} 大品类 · {total_items} 款实拍单品</span></div>
+        <div class="title-row"><h1>{_e(title)}</h1><span class="count-pill">{count_txt}</span></div>
         <p>{_e(subtitle)}</p>
       </div>
       <div class="local-script">{_e(local_script)}</div>
@@ -229,7 +250,7 @@ html, body {{ width: 1280px; min-height: 0; height: auto; background: {paper}; c
     {banner_html}
     <section class="{grid_cls}">{"".join(cards_html)}</section>
     <footer class="footer-bar">
-      <span class="html-hint">离线打勾记已买 / 一键复制日文名 / 点图全屏问店员，见 行程总规划.html「带回国」页签</span>
+      <span class="html-hint">{footer_hint}</span>
       {sky_html}
     </footer>
   </div>

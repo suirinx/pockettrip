@@ -192,7 +192,14 @@ def place_nav_links(
 ) -> dict[str, str]:
     """Return primary & secondary key-free navigation URLs adapted for China vs Overseas."""
     valid_place = sanitize_public_url(place_url, allow_nav_query=True)
-    china = is_mainland_china(lat=lat, lon=lon, city=city, region=region, provider=nav_provider)
+    req_provider = (nav_provider or "").strip().lower()
+    china = is_mainland_china(
+        lat=lat,
+        lon=lon,
+        city=city,
+        region=region,
+        provider="" if req_provider == "apple" else nav_provider,
+    )
     city_clean = _clean_city_name(city)
     label = _primary_place_label(local, name, city_clean)
     query_text = f"{label} {city_clean}".strip() if city_clean and city_clean.lower() not in label.lower() else label
@@ -213,6 +220,7 @@ def place_nav_links(
         google_url = "https://www.google.com/maps/search/?" + urlencode({"api": "1", "query": coord_str})
         google_from_me = "https://www.google.com/maps/dir/?" + urlencode({"api": "1", "destination": coord_str, "travelmode": "transit"})
         apple_url = f"https://maps.apple.com/?ll={w_lat:.6f},{w_lon:.6f}&q={quote(label)}"
+        apple_from_me = f"https://maps.apple.com/?daddr={w_lat:.6f},{w_lon:.6f}&dirflg=r"
         amap_url = (
             f"https://uri.amap.com/marker?position={g_lon:.6f},{g_lat:.6f}"
             f"&name={quote(name or label)}&src=travel-workflow&coordinate=gaode&callnative=1"
@@ -225,14 +233,34 @@ def place_nav_links(
         google_url = "https://www.google.com/maps/search/?" + urlencode({"api": "1", "query": query_text})
         google_from_me = "https://www.google.com/maps/dir/?" + urlencode({"api": "1", "destination": query_text, "travelmode": "transit"})
         apple_url = "https://maps.apple.com/?q=" + quote(query_text)
+        apple_from_me = "https://maps.apple.com/?daddr=" + quote(query_text) + "&dirflg=r"
         amap_url = f"https://uri.amap.com/search?keyword={quote(query_text)}&src=travel-workflow&callnative=1"
         amap_from_me = f"https://uri.amap.com/navigation?to=,,{quote(query_text)}&mode=bus&src=travel-workflow&coordinate=gaode&callnative=1"
 
-    primary_url = amap_url if china else google_url
-    primary_label = "高德地图" if china else "Google 地图"
-    secondary_url = apple_url if not china else google_url
-    secondary_label = "Apple 地图" if not china else "Google 地图"
-    from_me_url = amap_from_me if china else google_from_me
+    # Routing rule:
+    # - Overseas (incl. HK/MO/TW): Google Maps (primary) / Apple Maps (secondary, or primary if nav_provider="apple")
+    # - Mainland China: Amap (primary) / Apple Maps (secondary, or primary if nav_provider="apple")
+    if req_provider == "apple":
+        resolved_provider = "apple"
+        primary_url = apple_url
+        primary_label = "Apple 地图"
+        secondary_url = amap_from_me if china else google_from_me
+        secondary_label = "高德地图" if china else "Google 地图"
+        from_me_url = apple_from_me
+    elif china:
+        resolved_provider = "amap"
+        primary_url = amap_url
+        primary_label = "高德地图"
+        secondary_url = apple_from_me
+        secondary_label = "Apple 地图"
+        from_me_url = amap_from_me
+    else:
+        resolved_provider = "google"
+        primary_url = google_url
+        primary_label = "Google 地图"
+        secondary_url = apple_from_me
+        secondary_label = "Apple 地图"
+        from_me_url = google_from_me
 
     # If user explicitly supplied a map link, honor it as primary.
     if valid_place:
@@ -243,7 +271,7 @@ def place_nav_links(
             primary_url = valid_place
 
     result = {
-        "provider": "amap" if china else "google",
+        "provider": resolved_provider,
         "primary_label": primary_label,
         "primary_url": primary_url,
         "from_me_url": from_me_url,
@@ -252,6 +280,7 @@ def place_nav_links(
         "google_url": google_url,
         "amap_url": amap_url,
         "apple_url": apple_url,
+        "apple_from_me_url": apple_from_me,
     }
     if valid_place and valid_place != primary_url:
         result["place_url"] = valid_place
@@ -309,6 +338,23 @@ def directions_url(
         return {"url": "", "label": "", "provider": ""}
     if not has_o and not has_d and origin_text == dest_text:
         return {"url": "", "label": "", "provider": ""}
+
+    req_provider = (nav_provider or "").strip().lower()
+    if req_provider == "apple":
+        apple_dirflg = {"walk": "w", "car": "d", "taxi": "d", "bike": "w"}.get(mode, "r")
+        params_apple: dict[str, str] = {"dirflg": apple_dirflg}
+        if has_o:
+            olat, olon = normalize_to_wgs84(float(origin_lat), float(origin_lon), coord_system)
+            params_apple["saddr"] = f"{olat:.6f},{olon:.6f}"
+        elif origin_text:
+            params_apple["saddr"] = origin_text
+        if has_d:
+            dlat, dlon = normalize_to_wgs84(float(dest_lat), float(dest_lon), coord_system)
+            params_apple["daddr"] = f"{dlat:.6f},{dlon:.6f}"
+        else:
+            params_apple["daddr"] = dest_text
+        url = "https://maps.apple.com/?" + urlencode(params_apple)
+        return {"url": url if len(url) <= 2048 else "", "label": "Apple 导航", "provider": "apple"}
 
     china = is_mainland_china(
         lat=dest_lat if dest_lat is not None else origin_lat,
@@ -432,7 +478,10 @@ def stop_to_next_nav(
         "url": nav["url"],
         "apple_url": apple_url,
         "provider": nav["provider"],
-        "label": "高德导航到下一站" if nav["provider"] == "amap" else "Google 导航到下一站",
+        "label": (
+            "高德导航到下一站" if nav["provider"] == "amap"
+            else ("Apple 导航到下一站" if nav["provider"] == "apple" else "Google 导航到下一站")
+        ),
         "mode_label": mode_label,
         "next_num": str(target_idx + 1).zfill(2),
         "next_name": _short_stop_title(str(nxt.get("name") or "")),

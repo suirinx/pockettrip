@@ -875,6 +875,43 @@ class TestHandbookV5(unittest.TestCase):
         self.assertGreater(last_route_stroke_idx, 0)
         self.assertGreater(pill_idx, last_route_stroke_idx)
 
+        # Bilingual English mode ("lang": "en") renders English poster chrome with zero Chinese UI chrome
+        import shopping_poster
+
+        trip_en = json.loads(json.dumps(trip))
+        trip_en["lang"] = "en"
+        day_en = trip_en["days"][0]
+        day_en["city"] = "Tokyo"
+        day_en["stops"][0]["name"] = "Senso-ji"
+        day_en["stops"][1]["name"] = "Skytree"
+        day_en["stops"][2]["name"] = "Ueno Park"
+        day_en["route_legs"][0]["line"] = "Tobu Line"
+        day_en["route_legs"][1]["line"] = "JR Yamanote"
+        day_en["bottom_groups"][0]["short_title"] = "Asakusa · Skytree"
+        day_en["bottom_groups"][0]["anchors"][0] = {"stop": "d1-s01", "name": "Senso-ji", "tag": "06:30"}
+        day_en["bottom_groups"][0]["callout"] = "⏰ 10:00 Skytree Slot"
+        day_en["bottom_groups"][0]["tips"] = [{"badge": "Tobu", "text": "Direct train", "kind": "transit"}]
+        day_en["bottom_groups"][1]["short_title"] = "Ueno Park"
+        day_en["bottom_groups"][1]["anchors"][0] = {"stop": "d1-s03", "name": "Ueno", "tag": "Walk"}
+        day_en["bottom_groups"][1]["callout"] = "🍜 12:30 Lunch"
+        day_en["bottom_groups"][1]["tips"] = [{"badge": "JR", "text": "Park Exit", "kind": "transit"}]
+        pages_en = atlas_data.atlas_pages_for(day_en)
+        html_en = xhs_poster.render_xhs_poster(trip_en, day_en, pages_en[0], {"art": lambda _: ""}, day_no=1, page_no=1, map_only=False)
+        self.assertIn('<html lang="en">', html_en)
+        self.assertIn("ROUTE ORDER", html_en)
+        self.assertIn("Arrows show route order", html_en)
+        self.assertNotIn("行程顺序", html_en)
+        self.assertNotIn("箭头表示游览顺序", html_en)
+
+        trip_en["shopping_meta"] = {"title": "Tokyo Souvenirs", "tax_free_tip": "Over ¥5,000", "carry_tip": "7 kg limit"}
+        trip_en["shopping"] = [{"area": "Sweets", "items": [{"name": "Cookie Box", "local": "白い恋人", "buy_at": "Airport"}]}]
+        shop_en = shopping_poster.render_shopping_poster(trip_en, {"art": lambda _: ""})
+        self.assertIn('<html lang="en">', shop_en)
+        self.assertIn("Take-Home", shop_en)
+        self.assertIn("Local Sign", shop_en)
+        self.assertNotIn("值得买清单", shop_en)
+        self.assertNotIn("当地对照", shop_en)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -268,6 +268,7 @@ def render_day_pages(
             day_stops,
             stop_by_id,
             region=region,
+            nav_provider=str(trip.get("nav_provider") or ""),
             pal=pal,
             art_fn=art_fn,
             media=media,
@@ -301,7 +302,7 @@ def render_day_pages(
                     lon=stop.get("lon"),
                     coord_system="wgs84",
                     place_url=str(stop.get("place_url") or ""),
-                    nav_provider=str(stop.get("nav_provider") or ""),
+                    nav_provider=str(stop.get("nav_provider") or trip.get("nav_provider") or ""),
                 )
                 leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
                 leg_txt = _sanitize_text_urls(
@@ -324,7 +325,10 @@ def render_day_pages(
                     if bks
                     else ""
                 )
-                nav_cta_label = "高德导航到此站" if nav["provider"] == "amap" else "Google 导航到此站"
+                nav_cta_label = (
+                    "高德导航到此站" if nav["provider"] == "amap"
+                    else ("Apple 导航到此站" if nav["provider"] == "apple" else "Google 导航到此站")
+                )
                 next_btn_html = (
                     f'<a class="nav-primary" href="{_e(nav["from_me_url"])}" target="_blank" rel="noopener">'
                     f'{_ic("nav", 13)}<span>{nav_cta_label}</span></a>'
@@ -493,6 +497,7 @@ def render_day_pages(
                         lon=pk.get("lon"),
                         coord_system="wgs84",
                         place_url=str(pk.get("place_url") or ""),
+                        nav_provider=str(pk.get("nav_provider") or trip.get("nav_provider") or ""),
                     )
                     if not first_pick_nav_url:
                         first_pick_nav_url = r_nav["from_me_url"]

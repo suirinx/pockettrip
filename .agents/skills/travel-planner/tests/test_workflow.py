@@ -224,13 +224,32 @@ class TestTravelWorkflow(unittest.TestCase):
         cd_nav = place_nav_links(name="宽窄巷子", city="成都", lat=30.6635, lon=104.0531)
         self.assertEqual(cd_nav["provider"], "amap")
         self.assertIn("uri.amap.com", cd_nav["primary_url"])
+        self.assertEqual(cd_nav["secondary_label"], "Apple 地图")
+        self.assertIn("maps.apple.com", cd_nav["secondary_url"])
+
+        cd_apple = place_nav_links(name="宽窄巷子", city="成都", lat=30.6635, lon=104.0531, nav_provider="apple")
+        self.assertEqual(cd_apple["provider"], "apple")
+        self.assertIn("maps.apple.com", cd_apple["from_me_url"])
+        self.assertEqual(cd_apple["secondary_label"], "高德地图")
+        self.assertIn("uri.amap.com", cd_apple["secondary_url"])
 
         tk_nav = place_nav_links(name="浅草寺", city="东京", lat=35.7148, lon=139.7967)
         self.assertEqual(tk_nav["provider"], "google")
         self.assertIn("google.com/maps", tk_nav["primary_url"])
+        self.assertEqual(tk_nav["secondary_label"], "Apple 地图")
+        self.assertIn("maps.apple.com", tk_nav["secondary_url"])
+
+        tk_apple = place_nav_links(name="浅草寺", city="东京", lat=35.7148, lon=139.7967, nav_provider="apple")
+        self.assertEqual(tk_apple["provider"], "apple")
+        self.assertIn("maps.apple.com", tk_apple["from_me_url"])
+        self.assertEqual(tk_apple["secondary_label"], "Google 地图")
+        self.assertIn("google.com/maps", tk_apple["secondary_url"])
 
         dir_cd = directions_url(origin_text="春熙路", dest_text="宽窄巷子", mode="metro", city="成都", dest_lat=30.6635, dest_lon=104.0531)
         self.assertEqual(dir_cd["provider"], "amap")
+        dir_ap = directions_url(origin_text="Shibuya", dest_text="Tokyo Tower", mode="metro", city="Tokyo", dest_lat=35.6586, dest_lon=139.7454, nav_provider="apple")
+        self.assertEqual(dir_ap["provider"], "apple")
+        self.assertIn("maps.apple.com", dir_ap["url"])
 
     def test_schema_tbd_dates_and_stable_ids(self):
         raw = _sample_trip()

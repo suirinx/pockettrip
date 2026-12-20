@@ -24,7 +24,7 @@ function Invoke-PocketTrip { uv run --frozen python -X utf8 .agents/skills/trave
 - **Routine planning**: Read `preferences.md` (or `preferences.example.md`) + this file only (skip `DESIGN.md`).
 - **Schema fields / advanced commands**: Read [references/schema-and-cli.md](references/schema-and-cli.md) on demand.
 - **Validation codes / QA rules**: Read [references/research-and-qa.md](references/research-and-qa.md) on demand.
-- **Xiaohongshu One-Image Route & Shopping Posters (小红书一图流 / 购物图鉴)**: Read [references/xhs-poster-guide.md](references/xhs-poster-guide.md) and inspect `docs/screenshots/xhs-daily-poster-reference.png` & `docs/screenshots/xhs-shopping-poster-reference.png` BEFORE authoring poster fields or generating art.
+- **Xiaohongshu One-Image Route & Shopping Posters (小红书一图流 / 购物图鉴)**: Read [references/xhs-poster-guide.md](references/xhs-poster-guide.md) and inspect the matching language visual references (`docs/screenshots/xhs-daily-poster-reference-en.png` & `xhs-shopping-poster-reference-en.png` for `"lang": "en"`, or `xhs-daily-poster-reference.png` & `xhs-shopping-poster-reference.png` for `"lang": "zh"`) BEFORE authoring poster fields or generating art.
 - **Styling / renderer edits only**: Read `DESIGN.md` + [references/editorial-design.md](references/editorial-design.md).
 - **Editing an existing trip**: Read only the relevant day/entity slice of `trip.json`; never re-read derived `itinerary.md` afterward.
 
@@ -55,7 +55,7 @@ pockettrip home         <trip> trip-pack.json --brief [--apply]      # 9. Merge 
 3. **Clean Hierarchy**: No eyebrows above headers; no nested cards; consistent `1.85px` stroke SVGs.
 4. **Screen-1 Ready & Zero Overflow**: Mobile `#day-1` keeps map collapsed so Stop #1 lands on Screen 1; 0 horizontal overflow across `360/390/412/1440px`.
 5. **Dark Mode Image Frames**: Product photos and illustrated map frames always stay on `#FFFFFF` in dark mode.
-6. **Current-Location Primary Nav**: Every stop, meal, hotspot, Next-Up, and rescue CTA uses `from_me_url` (current GPS → destination).
+6. **Current-Location Primary Nav (Region-Smart)**: Every stop, meal, hotspot, Next-Up, and rescue CTA uses `from_me_url` (current GPS → destination): **Overseas (incl. HK/MO/TW)** prioritizes **Google Maps / Apple Maps**; **Mainland China** prioritizes **Amap (高德地图) / Apple Maps** (set `"nav_provider": "apple"` on a trip or stop to make Apple Maps primary).
 7. **Meals & Check-Ins**: 2–4 picks per meal; picking one hides the rest with a quick Swap toggle; 2+ consecutive done items auto-fold.
 8. **Shopping & Cabin Weight**: `assets/shopping/*.webp` real packaging photos + fullscreen Show-Staff lightbox; `weight_g` + `return_flight_id` activates live weight bar.
 9. **Optional Skip Stop**: Shown only on optional stops; advances Next-Up, displays `bypass_legs`, exports `state:"skipped"`.
@@ -72,4 +72,4 @@ When the user wants shareable daily route posters (`定稿/插画路线图/*_完
    - Populate clean `mode` + short `line` (≤12 chars) on `day.route_legs[]` (zero gray `"交通待定"` pills).
    - Author balanced 2–3 column `day.bottom_groups[]` (`short_title` ≤10 CJK chars, 2–3 `anchors`, 1-line `callout`, equal count of 2–3 `tips` per column — zero `…` truncation).
    - For shopping posters, use real clean-background retail packaging photos (`assets/shopping/*.webp`, never AI fake packaging) plus `shopping_meta` tax-free & carry-on callouts.
-3. **Visual QA Gate**: Always inspect the rendered `定稿/插画路线图/*.png` visually against `docs/screenshots/xhs-daily-poster-reference.png` & `docs/screenshots/xhs-shopping-poster-reference.png` and verify zero PII/private stay details before sharing.
+3. **Visual QA Gate**: Always inspect the rendered `定稿/插画路线图/*.png` visually against the matching language references (`docs/screenshots/xhs-daily-poster-reference-en.png` / `xhs-shopping-poster-reference-en.png` for EN, or `xhs-daily-poster-reference.png` / `xhs-shopping-poster-reference.png` for ZH) and verify zero PII/private stay details before sharing.

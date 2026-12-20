@@ -23,7 +23,7 @@
 ## 3. `trip.json` 核心字段（v5.0.1 全可选，向下兼容 v2/v3/v4）
 | 层级 | 关键字段 | 规则 |
 |---|---|---|
-| 顶层身份 | `schema_version`(2/3), `trip_id`, `legacy_trip_ids[]`, `data_revision`, `legacy_key_map` | `migrate-ids` 固化；跨行程串账一律拒绝 |
+| 顶层身份 | `schema_version`(2/3), `trip_id`, `legacy_trip_ids[]`, `data_revision`, `legacy_key_map`, `lang`(`zh`\|`en`), `nav_provider`(`google`\|`apple`\|`amap`) | `migrate-ids` 固化；跨行程串账一律拒绝；导航默认**海外优先 Google/Apple Maps、中国大陆优先高德/Apple Maps**（设 `nav_provider:"apple"` 将 Apple 地图置首） |
 | `flights[]` | `flight_id`, `carrier`, `flight_no`, `dep/arr_iata`, `dep/arr_local/tz`, `dep/arr_terminal`, `baggage:{cabin_kg}`, `free_cancel_until`, `status`, `linked_day_ids[]` | 禁写 PNR/票号/查询参数；驱动顶栏「去机场」与 `#shopping` 称重 |
 | `stays[]`/`bookings[]` | `id`, `name`, `local`, `address`, `nights[]`, `late_checkin_until`, `status`; `bookings[].action_by` | 驱动顶栏「回酒店」大字地址卡；`late_checkin_until`/`action_by` 纳入 DIGEST v3 |
 | `transit_passes[]` | `pass_id`, `name`, `price_minor`, `currency`, `valid_from/until`(带偏移 ISO), `covered_legs:[{day_id,leg_id}]` | 对比满配线 vs 核心线回本；缺价/跨币种/缺桥接不虚报 |

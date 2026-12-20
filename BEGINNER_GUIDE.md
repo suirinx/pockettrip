@@ -97,7 +97,7 @@ Before delivery, `verify` opens the single HTML in a real headless Chromium brow
 ## 4. Best Features on the Street
 
 ### 6 Core Mobile Interactions
-1. **Tap any stop → navigate straight from where you stand**: Every card, meal option, map popup, and the top green **Next-Up** bar links directly from your live GPS location to that destination (Google Maps / Amap / Apple Maps), paired with local-script names and 1-tap **Copy Name**.
+1. **Tap any stop → navigate straight from where you stand (region-smart maps)**: Every card, meal option, map popup, and the top green **Next-Up** bar links directly from your live GPS location to that destination — prioritizing **Google Maps / Apple Maps** for overseas trips (incl. HK/MO/TW) and **Amap / Apple Maps** for Mainland China trips (set `"nav_provider": "apple"` to make Apple Maps primary), paired with local-script names and 1-tap **Copy Name**.
 2. **Check off stops → screen stays clean**: Tapping **Done** collapses a stop to a slim bar; 2+ consecutive done items auto-fold into a single expandable summary pill.
 3. **Single-select meal recommendations**: Each breakfast/lunch/dinner lists 2–4 nearby picks. Tap **Pick This One** to hide the rest; if there's a huge line, tap **Swap** to switch instantly.
 4. **Shopping photos + fullscreen "Show Clerk" card**: Real product packaging photos on the **Take-Home (`带回国`)** tab. Tap any photo to open a fullscreen lightbox with large local-language helper text you can show directly to store staff.

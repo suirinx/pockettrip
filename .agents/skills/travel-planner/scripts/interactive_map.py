@@ -83,14 +83,14 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
                 lon=stop.get("lon"),
                 coord_system="wgs84",
                 place_url=str(stop.get("place_url") or ""),
-                nav_provider=str(stop.get("nav_provider") or ""),
+                nav_provider=str(stop.get("nav_provider") or trip.get("nav_provider") or ""),
             )
             next_nav = stop_to_next_nav(
                 day_stops,
                 s_idx - 1,
                 city=str(day.get("city") or ""),
                 region=region,
-                nav_provider=str(stop.get("nav_provider") or ""),
+                nav_provider=str(stop.get("nav_provider") or trip.get("nav_provider") or ""),
             )
             leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
             stops_out.append({

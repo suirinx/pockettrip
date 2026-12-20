@@ -21,7 +21,7 @@ import re
 from typing import Any
 from unicodedata import east_asian_width
 
-from atlas import MODE_COLORS, atlas_svg
+from atlas import MODE_COLORS, MODES_EN, atlas_svg
 from atlas_data import MODES, atlas_pages_for, layout_groups, route_edges
 from boundary import sanitize_public_text
 from schema_model import parse_day_date
@@ -130,25 +130,26 @@ def _pick_anchors(points: list[dict[str, Any]], nums: list[int], limit: int, dec
     return [(n, "", "") for n in chosen]
 
 
-def _auto_verb_tag(p: dict[str, Any]) -> str:
+def _auto_verb_tag(p: dict[str, Any], *, is_en: bool = False) -> str:
     if p.get("optional"):
-        return "非必去"
+        return "Optional" if is_en else "非必去"
     dl = str(p.get("deadline") or "")
     name = str(p.get("name") or "")
-    if "烟花" in name or "烟花" in dl:
-        return "夜景活动"
-    if "日出" in name:
-        return "看日出"
+    low_all = f"{name} {dl} {p.get('status') or ''}".lower()
+    if "烟花" in name or "烟花" in dl or "firework" in low_all:
+        return "Fireworks" if is_en else "夜景活动"
+    if "日出" in name or "sunrise" in low_all:
+        return "Sunrise" if is_en else "看日出"
     if "头排" in name or "头排" in dl:
-        return "抢头排"
-    if "机场" in name or "羽田" in name or "成田" in name or "起飞" in dl:
-        return "赴机场"
-    if "回" in name and ("店" in name or "酒店" in name or "青旅" in name):
-        return "夜景回店"
-    if "闭" in dl or "关" in dl:
-        return "注意闭店"
-    if "预约" in dl or "预约" in str(p.get("status") or ""):
-        return "预约"
+        return "Front Row" if is_en else "抢头排"
+    if "机场" in name or "羽田" in name or "成田" in name or "起飞" in dl or "airport" in low_all or "haneda" in low_all:
+        return "Airport" if is_en else "赴机场"
+    if ("回" in name and ("店" in name or "酒店" in name or "青旅" in name)) or "return" in low_all:
+        return "Return" if is_en else "夜景回店"
+    if "闭" in dl or "关" in dl or "close" in low_all or "cutoff" in low_all:
+        return "Closing" if is_en else "注意闭店"
+    if "预约" in dl or "预约" in str(p.get("status") or "") or "booked" in low_all or "timed" in low_all or "entry" in low_all:
+        return "Booked" if is_en else "预约"
     return ""
 
 
@@ -248,14 +249,26 @@ def _format_callout_html(text: str) -> str:
 def _badge_kind_class(badge: str, kind: str = "") -> str:
     if kind in ("warn", "opt", "transit", "step"):
         return kind
-    if any(k in badge for k in ("早闭", "红线", "避坑", "注意", "抢", "烟花", "赴机场", "航班", "回店", "免税")):
+    low = badge.lower()
+    if any(k in badge for k in ("早闭", "红线", "避坑", "注意", "抢", "烟花", "赴机场", "航班", "回店", "免税")) or any(
+        k in low for k in ("book", "cutoff", "close", "last train", "alert", "flight", "ticket", "redline")
+    ):
         return "warn"
-    if any(k in badge for k in ("非必去", "可选", "弹性", "雨天", "备选", "提速")):
+    if any(k in badge for k in ("非必去", "可选", "弹性", "雨天", "备选", "提速")) or any(
+        k in low for k in ("opt", "flex", "skip", "rain", "backup")
+    ):
         return "opt"
     return "tone"
 
 
-def _render_paris_quick_guide(day: dict[str, Any], page: dict[str, Any], ctx: dict[str, Any], pal: dict[str, Any]) -> str:
+def _render_paris_quick_guide(
+    day: dict[str, Any],
+    page: dict[str, Any],
+    ctx: dict[str, Any],
+    pal: dict[str, Any],
+    *,
+    is_en: bool = False,
+) -> str:
     """Render compact Paris-style Xiaohongshu bottom guide: Full-Order Ribbon + 3-Column Visual Strip."""
     points = page.get("points") or []
     groups = layout_groups(page)
@@ -269,19 +282,21 @@ def _render_paris_quick_guide(day: dict[str, Any], page: dict[str, Any], ctx: di
     for idx, p in enumerate(points, 1):
         is_opt = bool(p.get("optional"))
         t0 = str(p.get("start") or (p.get("time") or "").split("–")[0] or "").strip()
-        short_nm = str(p.get("short_name") or "").strip() or _short_stop_name(p.get("name") or p.get("local") or "", 14)
+        short_nm = str(p.get("short_name") or "").strip() or _short_stop_name(p.get("name") or p.get("local") or "", 18 if is_en else 14)
         pin_cls = "ord-pin is-opt" if is_opt else "ord-pin"
         item_cls = "ord-item is-opt" if is_opt else "ord-item"
-        opt_tag = '<em class="ord-opt">选</em>' if is_opt else ""
+        opt_tag = f'<em class="ord-opt">{"Opt" if is_en else "选"}</em>' if is_opt else ""
         time_tag = f'<small>{_e(t0)}</small>' if t0 else ""
         order_items.append(
             f'<span class="{item_cls}"><b class="{pin_cls}">{idx}</b>'
             f'<span class="ord-txt">{_e(short_nm)}{opt_tag}{time_tag}</span></span>'
         )
+    ribbon_aria = "Daily stop order" if is_en else "全天行程顺序"
+    ribbon_title = "ROUTE ORDER" if is_en else "行程顺序"
+    ribbon_sub = f"{len(points)} Stops" if is_en else f"全天 {len(points)} 站"
     order_ribbon_html = (
-        '<section class="order-ribbon" aria-label="全天行程顺序">'
-        '<div class="ord-lead"><strong>行程顺序</strong><small>全天 '
-        f'{len(points)} 站</small></div>'
+        f'<section class="order-ribbon" aria-label="{ribbon_aria}">'
+        f'<div class="ord-lead"><strong>{ribbon_title}</strong><small>{ribbon_sub}</small></div>'
         f'<div class="ord-flow">{"<span class=\"ord-arr\">›</span>".join(order_items)}</div>'
         '</section>'
     )
@@ -316,26 +331,28 @@ def _render_paris_quick_guide(day: dict[str, Any], page: dict[str, Any], ctx: di
                 if pic
                 else f'<span class="ps-thumb-fb{" is-opt" if is_opt else ""}">{s_num:02d}</span>'
             )
-            nm = custom_nm or _short_stop_name(p.get("name") or p.get("local") or "", 10 if len(anchors) == 3 else 14)
+            nm = custom_nm or _short_stop_name(p.get("name") or p.get("local") or "", (14 if is_en else 10) if len(anchors) == 3 else (18 if is_en else 14))
             t0 = str(p.get("start") or (p.get("time") or "").split("–")[0] or "").strip()
-            tag = custom_tag or _auto_verb_tag(p)
+            tag = custom_tag or _auto_verb_tag(p, is_en=is_en)
             pin_cls = "ps-pin is-opt" if is_opt else "ps-pin"
+            flex_lbl = "Flex" if is_en else "弹性"
             nodes_html.append(f"""
             <figure class="ps-node">
               <div class="ps-thumb">{thumb}</div>
               <figcaption class="ps-name"><span class="{pin_cls}">{s_num}</span><span>{_e(nm)}</span></figcaption>
-              <div class="ps-time"><b>{_e(t0 or "弹性")}</b>{f'<small>{_e(tag)}</small>' if tag else ''}</div>
+              <div class="ps-time"><b>{_e(t0 or flex_lbl)}</b>{f'<small>{_e(tag)}</small>' if tag else ''}</div>
             </figure>
             """)
 
         callout = str(spec.get("callout") or "").strip() or _auto_callout(day, points, nums)
         raw_tips = spec.get("tips") if isinstance(spec.get("tips"), list) and spec.get("tips") else _auto_tips(day, points, nums, g_idx == len(groups) - 1)
         tips_html: list[str] = []
+        default_badge = "Tip" if is_en else "提示"
         for tp in raw_tips[:3]:
             if isinstance(tp, str):
-                tips_html.append(f'<p class="ps-tip"><span class="ps-badge tone">提示</span><span>{_e(tp)}</span></p>')
+                tips_html.append(f'<p class="ps-tip"><span class="ps-badge tone">{default_badge}</span><span>{_e(tp)}</span></p>')
             elif isinstance(tp, dict) and (tp.get("text") or tp.get("badge")):
-                b_txt = str(tp.get("badge") or "提示").strip()
+                b_txt = str(tp.get("badge") or default_badge).strip()
                 t_txt = str(tp.get("text") or "").strip()
                 b_cls = _badge_kind_class(b_txt, str(tp.get("kind") or ""))
                 tips_html.append(f'<p class="ps-tip"><span class="ps-badge {b_cls}">{_e(b_txt)}</span><span>{_e(t_txt)}</span></p>')
@@ -383,13 +400,18 @@ def render_xhs_poster(
     muted = pal.get("muted", "#767A82")
     hairline = pal.get("hairline", "#E5DFD6")
 
+    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
+    mode_labels = MODES_EN if is_en else MODES
     parsed = parse_day_date(day.get("date"))
     if parsed:
         cal_big = f"{parsed.month:02d}.{parsed.day:02d}"
-        cal_sub = f"DAY {day_no:02d} · 周{'一二三四五六日'[parsed.weekday()]}"
+        if is_en:
+            cal_sub = f"DAY {day_no:02d} · {('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')[parsed.weekday()]}"
+        else:
+            cal_sub = f"DAY {day_no:02d} · 周{'一二三四五六日'[parsed.weekday()]}"
     else:
         cal_big = f"D{day_no:02d}"
-        cal_sub = "待定日期"
+        cal_sub = "DATE TBD" if is_en else "待定日期"
 
     city = str(page.get("city") or day.get("city") or f"Day {day_no}").strip()
     local_city = str(page.get("local") or day.get("local") or "").strip()
@@ -401,14 +423,14 @@ def render_xhs_poster(
     modes_present = []
     for a, _ in route_edges(points):
         m = points[a - 1].get("mode") or "walk"
-        if m not in modes_present and m in MODES:
+        if m not in modes_present and m in MODES and m != "unknown":
             modes_present.append(m)
     if any(p.get("optional") for p in points):
         modes_present.append("optional")
 
     legend_items = []
     for m in modes_present[:6]:
-        label = "非必去 · 备选" if m == "optional" else MODES.get(m, m)
+        label = ("Optional" if is_en else "非必去 · 备选") if m == "optional" else mode_labels.get(m, m)
         legend_items.append(f'<span class="leg-item">{_mode_dot(m)}{_e(label)}</span>')
 
     skyline_uri = ""
@@ -421,21 +443,23 @@ def render_xhs_poster(
         f'<span class="edition-tag">{_e(trip.get("title", ""))} · {_e(trip.get("revision", "v1"))}</span>'
     )
     html_hint = (
-        '<span class="html-hint">📱 详细图文 / 餐饮 / 一键导航见 行程总规划.html</span>'
-        if not map_only
-        else ""
+        '<span class="html-hint">📱 Full guide, dining &amp; 1-tap nav in Offline Handbook HTML</span>'
+        if (not map_only and is_en)
+        else ('<span class="html-hint">📱 详细图文 / 餐饮 / 一键导航见 行程总规划.html</span>' if not map_only else "")
     )
 
     map_svg = atlas_svg(trip, day, page, ctx)
-    detail_html = "" if map_only else _render_paris_quick_guide(day, page, ctx, pal)
+    detail_html = "" if map_only else _render_paris_quick_guide(day, page, ctx, pal, is_en=is_en)
     title_fs = 32 if len(city) <= 14 else (27 if len(city) <= 22 else 23)
     local_fs = 32 if len(local_city) <= 16 else (25 if len(local_city) <= 28 else 21)
     min_h_css = "0" if map_only else "1600px"
     poster_pad_css = "16px 32px 20px" if map_only else "16px 32px 22px"
     footer_mt_css = "14px" if map_only else "14px"
+    html_lang = "en" if is_en else "zh-CN"
+    legend_title = "LEGEND" if is_en else "LEGEND · 图例"
 
     return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -534,7 +558,7 @@ html, body {{ width: 1280px; min-height: {min_h_css}; height: auto; background: 
     <div class="map-frame">{map_svg}</div>
     {detail_html}
     <footer class="footer-bar">
-      <span class="legend-label">LEGEND · 图例</span>
+      <span class="legend-label">{legend_title}</span>
       {"".join(legend_items)}
       {html_hint}
       {sky_html}

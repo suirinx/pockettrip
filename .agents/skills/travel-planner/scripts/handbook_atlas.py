@@ -69,6 +69,7 @@ def build_day_posters_and_stage(
     xhs_map_rel_map: dict[int, list[str]],
     trip_dir: Path | None = None,
     allow_cache: bool = False,
+    nav_provider: str = "",
 ) -> tuple[list[dict[str, Any]], str]:
     """Build interactive poster leg payloads (P0-B safe) and the collapsible poster stage HTML."""
     sheets_for_day: list[dict[str, Any]] = []
@@ -79,7 +80,7 @@ def build_day_posters_and_stage(
         p_path = png_map.get((idx, p_idx))
         if not p_path or not p_path.is_file():
             continue
-        legs = build_legs(day, page, p_idx, region=region)
+        legs = build_legs(day, page, p_idx, region=region, nav_provider=nav_provider)
         spots = hotspots_for(day, page, legs, region=region)
         leg_records: list[dict[str, Any]] = []
 
@@ -152,7 +153,7 @@ def build_day_posters_and_stage(
                     lon=ts.get("lon"),
                     coord_system="wgs84",
                     place_url=str(ts.get("place_url") or ""),
-                    nav_provider=str(ts.get("nav_provider") or ""),
+                    nav_provider=str(ts.get("nav_provider") or nav_provider or ""),
                 )["from_me_url"]
 
             clean_steps = []

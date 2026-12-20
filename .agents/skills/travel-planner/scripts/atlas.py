@@ -42,6 +42,21 @@ MODE_COLORS = {
     "optional": "#B44777",
 }
 
+MODES_EN = {
+    "walk": "Walk",
+    "metro": "Metro",
+    "train": "Train",
+    "bus": "Bus",
+    "flight": "Flight",
+    "taxi": "Taxi",
+    "transit": "Transit",
+    "car": "Drive",
+    "ferry": "Ferry",
+    "bike": "Bike",
+    "other": "Transit",
+    "unknown": "",
+}
+
 
 def _e(v: Any) -> str:
     s = str(v if v is not None else "")
@@ -308,7 +323,9 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     ]
 
     # Basemap layer
-    credit = "站序路线示意 · 虚线为可选支线"
+    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
+    mode_labels = MODES_EN if is_en else MODES
+    credit = "Route Order Schematic · Dashed = Optional" if is_en else "站序路线示意 · 虚线为可选支线"
     basemap_uri = ""
     if isinstance(basemap_art, dict) and basemap_art.get("art"):
         try:
@@ -318,11 +335,11 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     if basemap_uri:
         parts.append(f'<image href="{_e(basemap_uri)}" x="0" y="0" width="{MAP_W}" height="{MAP_H}" preserveAspectRatio="none"/>')
         if basemap_art.get("credit"):
-            credit = f"{basemap_art['credit']} · 站序路线示意"
+            credit = f"{basemap_art['credit']} · {'Route Schematic' if is_en else '站序路线示意'}"
     elif isinstance(day.get("basemap"), dict):
         parts.append(_render_geojson_basemap(day["basemap"], proj))
         if day["basemap"].get("credit"):
-            credit = f"{day['basemap']['credit']} · 站序路线示意"
+            credit = f"{day['basemap']['credit']} · {'Route Schematic' if is_en else '站序路线示意'}"
     else:
         # Clean editorial grid fallback when offline without basemap
         for s in range(1, 8):
@@ -342,7 +359,7 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
         parts.append(
             f'<g filter="url(#card-shadow)">'
             f'<rect x="{tx0}" y="18" width="{tray_w}" height="114" rx="14" fill="#FFFFFF" fill-opacity="0.95" stroke="#E2DCD2" stroke-width="1.2"/>'
-            f'<text x="{tx0 + 16}" y="39" font-size="11" font-weight="700" letter-spacing="1.2" fill="{muted}">REMOTE HUB · 远郊接驳</text>'
+            f'<text x="{tx0 + 16}" y="39" font-size="11" font-weight="700" letter-spacing="1.2" fill="{muted}">{"REMOTE HUB" if is_en else "REMOTE HUB · 远郊接驳"}</text>'
             "</g>"
         )
 
@@ -384,7 +401,7 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
                 )
             # Crisp transit pill at midpoint on long non-walk segments (skip gray "交通待定" when mode is unknown)
             if dist >= 145 and (src_p.get("line") or mode not in ("walk", "unknown")):
-                badge_txt = _clean_transit_pill(src_p.get("line") or MODES.get(mode, ""))
+                badge_txt = _clean_transit_pill(src_p.get("line") or mode_labels.get(mode, ""))
                 if badge_txt:
                     mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
                     bw = _width_of(badge_txt, 11.5) + 22
@@ -537,13 +554,15 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     px_bar = km_target * px_per_km
     scale_lbl = f"{int(km_target)} km" if km_target >= 1 else f"{int(round(km_target * 1000))} m"
     by = MAP_H - 12
+    north_lbl = "N↑" if is_en else "北↑"
+    arrow_lbl = "Arrows show route order" if is_en else "箭头表示游览顺序"
     parts.append(
-        f'<text x="16" y="{by}" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="12" font-weight="700" fill="#415D71">北↑</text>'
+        f'<text x="16" y="{by}" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="12" font-weight="700" fill="#415D71">{north_lbl}</text>'
         f'<line x1="56" y1="{by - 1}" x2="{56 + px_bar:.1f}" y2="{by - 1}" stroke="#415D71" stroke-width="1.8"/>'
         f'<line x1="56" y1="{by - 7}" x2="56" y2="{by - 1}" stroke="#415D71" stroke-width="1.5"/>'
         f'<line x1="{56 + px_bar:.1f}" y1="{by - 7}" x2="{56 + px_bar:.1f}" y2="{by - 1}" stroke="#415D71" stroke-width="1.5"/>'
         f'<text x="{56 + px_bar + 10:.1f}" y="{by}" font-family="Arial,sans-serif" font-size="12" font-weight="600" fill="#415D71">{scale_lbl}</text>'
-        f'<text x="{56 + px_bar + 64:.1f}" y="{by}" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="11.5" fill="#647785">箭头表示游览顺序</text>'
+        f'<text x="{56 + px_bar + 64:.1f}" y="{by}" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="11.5" fill="#647785">{arrow_lbl}</text>'
         f'<text x="{MAP_W - 16}" y="{by}" text-anchor="end" font-family="PingFang SC,Microsoft YaHei,sans-serif" font-size="11" fill="#647785">{_e(credit)}</text>'
     )
     parts.append("</svg>")

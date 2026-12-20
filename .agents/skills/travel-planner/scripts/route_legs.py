@@ -80,6 +80,7 @@ def _steps(
     src: dict[str, Any],
     dst: dict[str, Any],
     region: str = "",
+    nav_provider: str = "",
 ) -> list[dict[str, Any]]:
     steps = []
     previous = queries[0]
@@ -122,7 +123,7 @@ def _steps(
             dest_lon=d_lon,
             city=str(cities[1] or cities[0]).split("·")[0].strip(),
             region=region,
-            nav_provider=item.get("nav_provider") or dst.get("nav_provider") or src.get("nav_provider") or "",
+            nav_provider=item.get("nav_provider") or dst.get("nav_provider") or src.get("nav_provider") or nav_provider or "",
         )
         if nav["url"]:
             step["url"] = nav["url"]
@@ -320,7 +321,7 @@ def effective_day_legs(day: dict[str, Any]) -> list[dict[str, Any]]:
     return merged
 
 
-def build_legs(day: dict[str, Any], page: dict[str, Any], page_no: int | None = None, *, region: str = "") -> list[dict[str, Any]]:
+def build_legs(day: dict[str, Any], page: dict[str, Any], page_no: int | None = None, *, region: str = "", nav_provider: str = "") -> list[dict[str, Any]]:
     sources = day.get("stops") or []
     pages = atlas_pages_for(day) if sources or day.get("atlas_pages") else [page]
     authored = day.get("atlas_pages") or []
@@ -439,9 +440,9 @@ def build_legs(day: dict[str, Any], page: dict[str, Any], page_no: int | None = 
             dest_lon=dst.get("lon"),
             city=city_b or city_a,
             region=region,
-            nav_provider=data.get("nav_provider") or dst.get("nav_provider") or src.get("nav_provider") or "",
+            nav_provider=data.get("nav_provider") or dst.get("nav_provider") or src.get("nav_provider") or nav_provider or "",
         )
-        steps = _steps(raw_steps, places, (city_a, city_b), mode, src=src, dst=dst, region=region)
+        steps = _steps(raw_steps, places, (city_a, city_b), mode, src=src, dst=dst, region=region, nav_provider=nav_provider)
         note = "" if nav["url"] else ("航班请按航司与航站楼信息乘机" if mode == "flight" else "导航起终点待核实")
         src_gid, dst_gid = global_id.get(start), global_id.get(end)
         # P0-B: on multi-page maps with day stops, every leg endpoint MUST map uniquely to a day stop

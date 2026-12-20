@@ -45,6 +45,16 @@
     "region": {
       "type": "string"
     },
+    "nav_provider": {
+      "type": "string",
+      "enum": [
+        "",
+        "amap",
+        "google",
+        "apple"
+      ],
+      "description": "Optional trip-wide navigation provider override. Defaults by region: Overseas (incl. HK/MO/TW) -> Google Maps primary + Apple Maps secondary; Mainland China -> Amap primary + Apple Maps secondary. Set \"apple\" to prioritize Apple Maps."
+    },
     "theme": {
       "type": "string",
       "enum": [

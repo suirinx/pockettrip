@@ -20,10 +20,10 @@
 
 首次出图或跨 Agent 复用前，请先查看仓库内置的 100% 脱敏视觉标杆：
 
-| 海报类型 | 仓库参考图 | 规格 | 核心观感标准 |
+| 海报类型 | 中文版标杆（`"lang": "zh"`） | 英文版标杆（`"lang": "en"`） | 规格与观感标准 |
 | :--- | :--- | :--- | :--- |
-| **每日小红书一图流** | [`docs/screenshots/xhs-daily-poster-reference.png`](../../../../docs/screenshots/xhs-daily-poster-reference.png) | `1280px` 宽（`1216×1020` 锁像素地图 + 行程顺序条 + 三栏视觉步骤卡） | 暖米纸静音水彩底图、白底无字地标水粉小图、清晰交通色线与短胶囊、三栏等高无 `…` 截断、右下角城市天际线 |
-| **回国必买好物图鉴** | [`docs/screenshots/xhs-shopping-poster-reference.png`](../../../../docs/screenshots/xhs-shopping-poster-reference.png) | `1280px` 宽（顶部退税/带货双提示条 + 2 列均衡分类卡片） | 官方实拍白底包装图（非 AI 假图）、双语当地店名/商品名对照、清晰价格区间与购买点提示 |
+| **每日路线一图流** | [`docs/screenshots/xhs-daily-poster-reference.png`](../../../../docs/screenshots/xhs-daily-poster-reference.png) | [`docs/screenshots/xhs-daily-poster-reference-en.png`](../../../../docs/screenshots/xhs-daily-poster-reference-en.png) | `1280px` 宽（`1216×1020` 锁像素地图 + 行程顺序条 + 三栏视觉步骤卡）；暖米纸静音水彩底图、白底无字地标水粉小图、清晰交通色线与短胶囊、三栏等高无 `…` 截断、右下角城市天际线 |
+| **回国必买好物图鉴** | [`docs/screenshots/xhs-shopping-poster-reference.png`](../../../../docs/screenshots/xhs-shopping-poster-reference.png) | [`docs/screenshots/xhs-shopping-poster-reference-en.png`](../../../../docs/screenshots/xhs-shopping-poster-reference-en.png) | `1280px` 宽（顶部退税/带货双提示条 + 2 列均衡分类卡片）；官方实拍白底包装图（非 AI 假图）、双语当地店名/商品名对照、清晰价格区间与购买点提示 |
 
 ---
 
