@@ -27,6 +27,15 @@
 
 > 由 [`trips/demo-tokyo-yokohama-4d/trip.json`](trips/demo-tokyo-yokohama-4d/trip.json) 生成（同步原生支持英文界面 `"lang": "en"`，见 [`trips/demo-tokyo-yokohama-4d-en/trip.json`](trips/demo-tokyo-yokohama-4d-en/trip.json)）——100% 离线单文件、内嵌字体与 Leaflet 1.9.4 地图、WebP 同图去重、浅色/深色双模式，通过 `360 / 390 / 412 / 1440px` 四档视口断网验收。
 
+### 小红书一图流与回国好物图鉴（1280px 标杆效果）
+
+<p align="center">
+  <img src="docs/screenshots/xhs-daily-poster-reference.png" alt="PocketTrip 小红书每日一图流路线海报标杆" width="48%" />
+  <img src="docs/screenshots/xhs-shopping-poster-reference.png" alt="PocketTrip 回国必买好物图鉴海报标杆" width="48%" />
+</p>
+
+> 由内置 `xhs_poster.py` + `atlas.py` + `shopping_poster.py` 确定性渲染（`prepare-basemaps` → `final`），绝非手写拼图。**使用 Codex / Claude Code / Antigravity 复用出图时**，请先让 Agent 阅读 [小红书一图流出图指南（含提示词、字数预算与 6 大翻车避坑）](.agents/skills/travel-planner/references/xhs-poster-guide.md) 并对照上方两张参考图。
+
 ---
 
 ## 核心亮点
@@ -93,11 +102,12 @@ pockettrip() {
   uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"
 }
 
-pockettrip validate      trips/demo-tokyo-yokohama-4d/trip.json
-pockettrip draft         trips/demo-tokyo-yokohama-4d/trip.json --no-basemaps
-pockettrip final         trips/demo-tokyo-yokohama-4d/trip.json --confirmed --decision "Demo confirmed"
-pockettrip verify        trips/demo-tokyo-yokohama-4d/trip.json
-pockettrip export-extras trips/demo-tokyo-yokohama-4d/trip.json --formats kml,ics,xlsx
+pockettrip validate         trips/demo-tokyo-yokohama-4d/trip.json
+pockettrip prepare-basemaps trips/demo-tokyo-yokohama-4d/trip.json   # 拉取静音水彩地理底图（出精美一图流必跑）
+pockettrip draft            trips/demo-tokyo-yokohama-4d/trip.json --no-basemaps
+pockettrip final            trips/demo-tokyo-yokohama-4d/trip.json --confirmed --decision "Demo confirmed"
+pockettrip verify           trips/demo-tokyo-yokohama-4d/trip.json
+pockettrip export-extras    trips/demo-tokyo-yokohama-4d/trip.json --formats kml,ics,xlsx
 ```
 
 Windows PowerShell：

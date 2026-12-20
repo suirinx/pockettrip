@@ -358,7 +358,8 @@
           "end": "07:30",
           "lat": 35.7148,
           "lon": 139.7967,
-          "status": "免费"
+          "status": "免费",
+          "art": "assets/art/asakusa.webp"
         },
         {
           "stop_id": "d1-s02",
@@ -395,7 +396,8 @@
           ],
           "hard_end": true,
           "min_dwell_min": 45,
-          "deadline": "10:00 预约入场"
+          "deadline": "10:00 预约入场",
+          "art": "assets/art/skytree.webp"
         },
         {
           "stop_id": "d1-s05",
@@ -419,7 +421,8 @@
           "lat": 35.7101,
           "lon": 139.7745,
           "optional": "非必去：锚点之后的低优先级站（无桥接 → 节省未知）",
-          "priority": "p5"
+          "priority": "p5",
+          "art": "assets/art/ueno.webp"
         },
         {
           "stop_id": "d1-s07",
@@ -443,7 +446,8 @@
           "start": "16:45",
           "end": "17:30",
           "lat": 35.7275,
-          "lon": 139.766
+          "lon": 139.766,
+          "art": "assets/art/yanaka.webp"
         }
       ],
       "route_legs": [
@@ -678,7 +682,149 @@
       ],
       "notes": [
         "合成样板：所有时间均为虚构。"
-      ]
+      ],
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "浅草寺晨光 → 浅草名店 → 待乳山圣天(选) → 晴空塔 & 墨田水族馆 → 上野博物馆 → 谷中银座夕阳",
+      "bottom_groups": [
+        {
+          "title": "清晨 · 浅草寺晨光与周边名店",
+          "short_title": "浅草晨光 · 名店巡礼",
+          "points": [
+            "d1-s01",
+            "d1-s02",
+            "d1-s03"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s01",
+              "name": "浅草寺",
+              "tag": "06:30避人潮"
+            },
+            {
+              "stop": "d1-s02",
+              "name": "浅草名店",
+              "tag": "排队余量"
+            },
+            {
+              "stop": "d1-s03",
+              "name": "待乳山圣天",
+              "tag": "非必去"
+            }
+          ],
+          "callout": "🍜 07:40 浅草早餐（浅草饭团 / 浅草咖啡，二选一）",
+          "tips": [
+            {
+              "badge": "浅草线",
+              "text": "起晚可跳过 #03 待乳山圣天，直赴晴空塔",
+              "kind": "opt"
+            },
+            {
+              "badge": "排队余量",
+              "text": "手机端看实时排队倒计时，守住 10:00 预约",
+              "kind": "step"
+            },
+            {
+              "badge": "大站出口",
+              "text": "晴空塔站正面口直出，走错押上站走 B3",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "上午 · 晴空塔高空与墨田水族馆",
+          "short_title": "晴空塔 · 墨田水族馆",
+          "points": [
+            "d1-s04",
+            "d1-s05"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s04",
+              "name": "晴空塔",
+              "tag": "10:00预约"
+            },
+            {
+              "stop": "d1-s05",
+              "name": "墨田水族馆",
+              "tag": "11:10入场"
+            }
+          ],
+          "callout": "⏰ 10:00 天望甲板预约场 · 11:10 同楼无缝入馆",
+          "tips": [
+            {
+              "badge": "提前预约",
+              "text": "晴空塔天望甲板须提前锁定 10:00 场次",
+              "kind": "warn"
+            },
+            {
+              "badge": "同楼动线",
+              "text": "两站步行 5 分钟衔接，雨天零折腾",
+              "kind": "step"
+            },
+            {
+              "badge": "JR转上野",
+              "text": "离馆后乘 JR 20–25 分转场至上野用午餐",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "午后 · 上野文博与谷中夕阳",
+          "short_title": "上野文博 · 谷中夕阳",
+          "points": [
+            "d1-s06",
+            "d1-s07",
+            "d1-s08"
+          ],
+          "anchors": [
+            {
+              "stop": "d1-s06",
+              "name": "阿美横町",
+              "tag": "非必去"
+            },
+            {
+              "stop": "d1-s07",
+              "name": "国立博物馆",
+              "tag": "16:30闭馆"
+            },
+            {
+              "stop": "d1-s08",
+              "name": "谷中银座",
+              "tag": "夕阳阶梯"
+            }
+          ],
+          "callout": "🍜 12:15 上野午餐 / 17:40 谷中烤鸡串晚餐",
+          "tips": [
+            {
+              "badge": "闭馆红线",
+              "text": "国立博物馆 16:30 闭馆，至少预留 2 小时",
+              "kind": "warn"
+            },
+            {
+              "badge": "弹性减压",
+              "text": "时间紧可跳过 #06 阿美横町直奔博物馆",
+              "kind": "opt"
+            },
+            {
+              "badge": "步行衔接",
+              "text": "闭馆后步行 12–15 分赴谷中银座看日落",
+              "kind": "transit"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "3fb27d5701adf4b07e44": {
+          "art": "assets/basemaps/2027-04-10-01-1a38425a12a5.webp",
+          "bounds": [
+            139.755272,
+            35.696223,
+            139.821428,
+            35.741277
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d2",
@@ -701,7 +847,8 @@
           "lon": 139.71,
           "closed_days": [
             "Mon"
-          ]
+          ],
+          "art": "assets/art/gyoen.webp"
         },
         {
           "stop_id": "d2-s02",
@@ -710,7 +857,8 @@
           "start": "10:50",
           "end": "11:30",
           "lat": 35.6896,
-          "lon": 139.6917
+          "lon": 139.6917,
+          "art": "assets/art/tocho.webp"
         },
         {
           "stop_id": "d2-s03",
@@ -719,7 +867,8 @@
           "start": "11:40",
           "end": "12:30",
           "lat": 35.693,
-          "lon": 139.6995
+          "lon": 139.6995,
+          "art": "assets/art/omoide.webp"
         },
         {
           "stop_id": "d2-s04",
@@ -936,7 +1085,112 @@
           "replace": "山下公园",
           "plan": "改逛红砖仓库室内（合成）"
         }
-      ]
+      ],
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "新宿御苑 → 都厅免费全景 → 思出横丁午餐 → 横滨港未来 21 → 红砖仓库 → 山下公园(选) → 中华街",
+      "bottom_groups": [
+        {
+          "title": "上午 · 新宿御苑与西新宿全景",
+          "short_title": "新宿御苑 · 都厅全景",
+          "points": [
+            "d2-s01",
+            "d2-s02",
+            "d2-s03"
+          ],
+          "anchors": [
+            {
+              "stop": "d2-s01",
+              "name": "新宿御苑",
+              "tag": "09:00开园"
+            },
+            {
+              "stop": "d2-s02",
+              "name": "都厅展望",
+              "tag": "免费俯瞰"
+            },
+            {
+              "stop": "d2-s03",
+              "name": "思出横丁",
+              "tag": "昭和午餐"
+            }
+          ],
+          "callout": "🍜 11:40 思出横丁午餐（横丁烤串 / 横丁荞麦）",
+          "tips": [
+            {
+              "badge": "丸之内线",
+              "text": "新宿御苑乘地铁 12 分赴都厅展望台",
+              "kind": "transit"
+            },
+            {
+              "badge": "顺路省力",
+              "text": "都厅步行 10 分抵思出横丁解决午餐",
+              "kind": "step"
+            },
+            {
+              "badge": "城际换乘",
+              "text": "午后乘湘南新宿线→港未来线 40 分赴横滨",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "午后 · 横滨港未来与中华街",
+          "short_title": "横滨港未来 · 中华街",
+          "points": [
+            "d2-s04",
+            "d2-s05",
+            "d2-s06",
+            "d2-s07"
+          ],
+          "anchors": [
+            {
+              "stop": "d2-s04",
+              "name": "港未来21",
+              "tag": "海滨地标"
+            },
+            {
+              "stop": "d2-s05",
+              "name": "红砖仓库",
+              "tag": "复古市集"
+            },
+            {
+              "stop": "d2-s07",
+              "name": "中华街",
+              "tag": "晚餐收尾"
+            }
+          ],
+          "callout": "🍜 17:00 中华街晚餐（小笼包 / 炒饭 / 火锅）",
+          "tips": [
+            {
+              "badge": "全程步行",
+              "text": "港未来→红砖→山下公园→中华街顺路不回头",
+              "kind": "step"
+            },
+            {
+              "badge": "非必去",
+              "text": "海风大或腿累可跳过 #06 山下公园直达晚餐",
+              "kind": "opt"
+            },
+            {
+              "badge": "出口卡",
+              "text": "港未来站出口卡内置手机交通弹窗，防迷路",
+              "kind": "transit"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "678e2758611c89dd7f4e": {
+          "art": "assets/basemaps/2027-04-11-01-221e8688dcd7.webp",
+          "bounds": [
+            139.386157,
+            35.373896,
+            139.956143,
+            35.762804
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d3",
@@ -956,7 +1210,8 @@
           "start": "09:00",
           "end": "10:00",
           "lat": 35.6764,
-          "lon": 139.6993
+          "lon": 139.6993,
+          "art": "assets/art/meiji.webp"
         },
         {
           "stop_id": "d3-s02",
@@ -967,7 +1222,8 @@
           "lat": 35.6716,
           "lon": 139.7031,
           "optional": "非必去：人多可跳过",
-          "priority": "p4"
+          "priority": "p4",
+          "art": "assets/art/harakado.webp"
         },
         {
           "stop_id": "d3-s03",
@@ -980,7 +1236,9 @@
           "booking_ids": [
             "bk-sky"
           ],
-          "deadline": "15:40 预约入场"
+          "deadline": "15:40 预约入场",
+          "art": "assets/art/shibuya-sky.webp",
+          "short_name": "涩谷 SKY"
         },
         {
           "stop_id": "d3-s04",
@@ -989,7 +1247,8 @@
           "start": "18:00",
           "end": "19:30",
           "lat": 35.6605,
-          "lon": 139.7292
+          "lon": 139.7292,
+          "art": "assets/art/roppongi.webp"
         },
         {
           "stop_id": "d3-s05",
@@ -998,7 +1257,8 @@
           "start": "20:00",
           "end": "21:00",
           "lat": 35.6586,
-          "lon": 139.7454
+          "lon": 139.7454,
+          "art": "assets/art/tokyo-tower.webp"
         },
         {
           "stop_id": "d3-s06",
@@ -1008,7 +1268,8 @@
           "end": "00:40+1",
           "lat": 35.666,
           "lon": 139.758,
-          "highlight": "跨午夜站：23:50 → 次日 00:40（Now 按钮跨页验收）"
+          "highlight": "跨午夜站：23:50 → 次日 00:40（Now 按钮跨页验收）",
+          "art": "assets/art/omoide.webp"
         }
       ],
       "route_legs": [
@@ -1145,7 +1406,137 @@
           "replace": "竹下通",
           "plan": "改去涩谷室内商场（合成）"
         }
-      ]
+      ],
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "明治神宫 → 原宿竹下通(选) → SHIBUYA SKY 日落场 → 六本木之丘 → 东京塔夜景 → 深夜拉面",
+      "bottom_groups": [
+        {
+          "title": "上午 · 明治神宫与原宿慢逛",
+          "short_title": "明治神宫 · 原宿表参道",
+          "points": [
+            "d3-s01",
+            "d3-s02"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s01",
+              "name": "明治神宫",
+              "tag": "森林参道"
+            },
+            {
+              "stop": "d3-s02",
+              "name": "竹下通",
+              "tag": "非必去"
+            }
+          ],
+          "callout": "🍜 12:00 涩谷午餐（涩谷汉堡 / 涩谷乌冬）",
+          "tips": [
+            {
+              "badge": "步穿路线",
+              "text": "神宫出站步行 8–10 分即达原宿街区",
+              "kind": "step"
+            },
+            {
+              "badge": "非必去",
+              "text": "#02 竹下通拥挤可跳过，副都心线直奔涩谷",
+              "kind": "opt"
+            },
+            {
+              "badge": "留足余量",
+              "text": "午后控制逛街节奏，提前 20 分抵涩谷 SKY",
+              "kind": "warn"
+            }
+          ]
+        },
+        {
+          "title": "傍晚 · 涩谷 SKY 日落与六本木",
+          "short_title": "涩谷日落 · 六本木灯海",
+          "points": [
+            "d3-s03",
+            "d3-s04"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s03",
+              "name": "涩谷SKY",
+              "tag": "15:40日落"
+            },
+            {
+              "stop": "d3-s04",
+              "name": "六本木之丘",
+              "tag": "城市夜景"
+            }
+          ],
+          "callout": "⏰ 15:40 SHIBUYA SKY 日落预约场（核心高光）",
+          "tips": [
+            {
+              "badge": "提前抢票",
+              "text": "日落黄金场须提前官网抢票，严禁迟到",
+              "kind": "warn"
+            },
+            {
+              "badge": "地铁直达",
+              "text": "下塔后乘地铁 15–20 分直赴六本木之丘",
+              "kind": "transit"
+            },
+            {
+              "badge": "晚间衔接",
+              "text": "六本木晚餐后 10 分地铁抵达东京塔夜景",
+              "kind": "step"
+            }
+          ]
+        },
+        {
+          "title": "夜游 · 东京塔与深夜拉面",
+          "short_title": "东京塔 · 深夜拉面",
+          "points": [
+            "d3-s05",
+            "d3-s06"
+          ],
+          "anchors": [
+            {
+              "stop": "d3-s05",
+              "name": "东京塔",
+              "tag": "20:00夜景"
+            },
+            {
+              "stop": "d3-s06",
+              "name": "深夜拉面",
+              "tag": "宵夜收官"
+            }
+          ],
+          "callout": "🍜 19:30 六本木晚餐 · 23:50 跨日深夜拉面",
+          "tips": [
+            {
+              "badge": "夜拍机位",
+              "text": "20:00–21:00 避开早高峰，从容拍红塔全景",
+              "kind": "step"
+            },
+            {
+              "badge": "末班提醒",
+              "text": "吃宵夜前核对回浅草青旅末班地铁时刻",
+              "kind": "warn"
+            },
+            {
+              "badge": "回酒店卡",
+              "text": "若赶不上末班车，顶栏亮出日文地址卡打车",
+              "kind": "transit"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "b9cef31b4c252eb58f3b": {
+          "art": "assets/basemaps/2027-04-12-01-e1df11f80c8e.webp",
+          "bounds": [
+            139.685212,
+            35.637798,
+            139.772088,
+            35.697002
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     },
     {
       "day_id": "d4",
@@ -1164,7 +1555,8 @@
           "start": "10:00",
           "end": "11:00",
           "lat": 35.6717,
-          "lon": 139.766
+          "lon": 139.766,
+          "art": "assets/art/ginza.webp"
         },
         {
           "stop_id": "d4-s02",
@@ -1182,7 +1574,8 @@
           "start": "12:30",
           "end": "13:30",
           "lat": 35.68,
-          "lon": 139.769
+          "lon": 139.769,
+          "art": "assets/art/character-street.webp"
         },
         {
           "stop_id": "d4-s04",
@@ -1276,7 +1669,99 @@
           "when": "航班提前",
           "plan": "跳过东京站直奔羽田（合成）"
         }
-      ]
+      ],
+      "skyline_art": "assets/art/skyline-tokyo.webp",
+      "route_caption": "银座伊东屋 → 松屋银座 → 东京站一番街伴手礼 → 京急线直达羽田机场 T3 返程",
+      "bottom_groups": [
+        {
+          "title": "上午 · 银座扫货与文具朝圣",
+          "short_title": "银座文具 · 百货扫货",
+          "points": [
+            "d4-s01",
+            "d4-s02"
+          ],
+          "anchors": [
+            {
+              "stop": "d4-s01",
+              "name": "银座伊东屋",
+              "tag": "文具控"
+            },
+            {
+              "stop": "d4-s02",
+              "name": "松屋银座",
+              "tag": "满额免税"
+            }
+          ],
+          "callout": "🛍️ 市内单店满 ¥5,000 凭护照免税 · 盯紧 7kg 称重条",
+          "tips": [
+            {
+              "badge": "顺路步行",
+              "text": "伊东屋步行 3–5 分即达松屋银座，零绕路",
+              "kind": "step"
+            },
+            {
+              "badge": "随身称重",
+              "text": "随身 7kg 无托运，沉重礼盒留羽田安检后买",
+              "kind": "warn"
+            }
+          ]
+        },
+        {
+          "title": "午后 · 东京站补货与赴羽田 T3",
+          "short_title": "东京站补货 · 羽田返程",
+          "points": [
+            "d4-s03",
+            "d4-s04"
+          ],
+          "anchors": [
+            {
+              "stop": "d4-s03",
+              "name": "东京站一番街",
+              "tag": "伴手礼"
+            },
+            {
+              "stop": "d4-s04",
+              "name": "羽田 T3",
+              "tag": "17:00截载"
+            }
+          ],
+          "callout": "⏰ 17:30 返程航班 · 15:00 前抵羽田 T3 安检免税",
+          "tips": [
+            {
+              "badge": "京急直达",
+              "text": "东京站预留 35–40 分乘京急线直赴羽田 T3",
+              "kind": "transit"
+            },
+            {
+              "badge": "登机红线",
+              "text": "17:00 登机口关闭，伴手礼安检后免提直接上机",
+              "kind": "warn"
+            }
+          ]
+        }
+      ],
+      "atlas_basemaps": {
+        "8bd0e2edb065aa739412": {
+          "art": "assets/basemaps/2027-04-13-01-e20554d207f3.webp",
+          "bounds": [
+            139.612287,
+            35.506304,
+            139.922713,
+            35.717996
+          ],
+          "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+        }
+      }
     }
-  ]
+  ],
+  "overview_basemap": {
+    "art": "assets/basemaps/overview-24b95d814205.webp",
+    "bounds": [
+      139.271149,
+      35.364236,
+      140.171851,
+      35.806964
+    ],
+    "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
+  }
 }

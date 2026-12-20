@@ -819,6 +819,62 @@ class TestHandbookV5(unittest.TestCase):
         self.assertIsNotNone(m_air)
         self.assertNotIn("origin=", m_air.group(1))
 
+    def test_v5_route_legs_hydrate_atlas_and_stop_id_bottom_groups(self):
+        """Ensure v5 day.route_legs hydrate transit modes/lines (zero '交通待定') and stop_id bottom_groups resolve."""
+        import atlas_data
+        import xhs_poster
+
+        trip = _base_trip()
+        day = trip["days"][0]
+        day.pop("atlas_pages", None)
+        day["stops"] = [
+            {"stop_id": "d1-s01", "name": "浅草寺", "start": "06:30", "end": "07:30", "lat": 35.7148, "lon": 139.7967},
+            {"stop_id": "d1-s02", "name": "晴空塔", "start": "10:00", "end": "11:00", "lat": 35.7101, "lon": 139.8107},
+            {"stop_id": "d1-s03", "name": "上野公园", "start": "13:00", "end": "14:30", "lat": 35.7140, "lon": 139.7741},
+        ]
+        day["route_legs"] = [
+            {"leg_id": "l1", "from": "d1-s01", "to": "d1-s02", "mode": "metro", "line": "东武线", "duration_min": [10, 12]},
+            {"leg_id": "l2", "from": "d1-s02", "to": "d1-s03", "mode": "train", "line": "JR山手线", "duration_min": [18, 22]},
+        ]
+        day["bottom_groups"] = [
+            {
+                "title": "上午段",
+                "short_title": "浅草 · 晴空塔",
+                "points": ["d1-s01", "d1-s02"],
+                "anchors": [{"stop": "d1-s01", "name": "浅草寺", "tag": "06:30避人潮"}],
+                "callout": "⏰ 10:00 晴空塔预约场",
+                "tips": [{"badge": "东武线", "text": "浅草直达晴空塔", "kind": "transit"}],
+            },
+            {
+                "title": "午后段",
+                "short_title": "上野文博",
+                "points": ["d1-s03"],
+                "anchors": [{"stop": "d1-s03", "name": "上野公园", "tag": "午后慢逛"}],
+                "callout": "🍜 12:30 上野午餐",
+                "tips": [{"badge": "JR山手线", "text": "直达上野站公园口", "kind": "transit"}],
+            },
+        ]
+        pages = atlas_data.atlas_pages_for(day)
+        self.assertEqual(len(pages), 1)
+        pts = pages[0]["points"]
+        self.assertEqual(pts[0]["mode"], "metro")
+        self.assertEqual(pts[0]["line"], "东武线")
+        self.assertEqual(pts[1]["mode"], "train")
+        self.assertEqual(pts[1]["line"], "JR山手线")
+        self.assertEqual(pages[0]["bottom_groups"][0]["points"], [1, 2])
+        self.assertEqual(pages[0]["bottom_groups"][0]["anchors"][0]["stop"], 1)
+
+        html = xhs_poster.render_xhs_poster(trip, day, pages[0], {"art": lambda _: ""}, day_no=1, page_no=1, map_only=False)
+        self.assertNotIn("交通待定", html)
+        self.assertIn("东武线", html)
+        self.assertIn("JR山手线", html)
+        self.assertIn("浅草 · 晴空塔", html)
+        # Transit badge pills must be emitted after all route stroke lines so lines never slice across badges
+        last_route_stroke_idx = html.rfind('stroke="#FFFDF8" stroke-width="10.2"')
+        pill_idx = html.find(">JR山手线</text>")
+        self.assertGreater(last_route_stroke_idx, 0)
+        self.assertGreater(pill_idx, last_route_stroke_idx)
+
 
 if __name__ == "__main__":
     unittest.main()

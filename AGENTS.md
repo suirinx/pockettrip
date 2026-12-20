@@ -12,6 +12,7 @@ Applies strictly inside this PocketTrip workspace. Full procedure and CLI refere
 | **Editing an existing trip** | Audit for a better route first → read only the relevant day slice of `trip.json` (never re-read derived `itinerary.md` after reading `trip.json`) → apply targeted edit → re-run `verify`. |
 
 - **Design docs on demand**: Routine trip planning only needs `SKILL.md`. Do not load full [`DESIGN.md`](DESIGN.md) or `editorial-design.md` unless editing visual styles or render scripts.
+- **Xiaohongshu one-image route & shopping posters (小红书一图流 / 值得购物清单)**: **NEVER** hand-code ad-hoc HTML/SVG/Canvas posters from scratch. Always read [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md), inspect the visual reference PNGs in `docs/screenshots/`, populate `art` / `skyline_art` / `bottom_groups` / `route_legs` in `trip.json`, run `prepare-basemaps` + `final`, and visually inspect the rendered `定稿/插画路线图/*.png` before delivery.
 
 ## 2. Hard Guardrails & Three Write-Boundary Classes
 - **Local-first personal workflow**: Follow [`preferences.example.md`](preferences.example.md) (or your local `preferences.md`): zero-backtracking routes with `optional` stops tagged, flights and stays compared separately on honest door-to-door totals, single portable offline HTML handbook (`定稿/行程总规划.html`).

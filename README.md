@@ -29,6 +29,15 @@
 
 > Generated directly from [`trips/demo-tokyo-yokohama-4d-en/trip.json`](trips/demo-tokyo-yokohama-4d-en/trip.json) (`"lang": "en"`, with Simplified Chinese `"lang": "zh"` also built in) — self-hosted Figtree & JetBrains Mono fonts, embedded Leaflet 1.9.4 + deduplicated WebP maps, Light & Dark modes, verified offline across 4 viewports (`360 / 390 / 412 / 1440px`).
 
+### Editorial Route Poster & Shopping Guide Showcase (小红书一图流 · 标杆参考)
+
+<p align="center">
+  <img src="docs/screenshots/xhs-daily-poster-reference.png" alt="PocketTrip Xiaohongshu Editorial Daily Route Poster Reference" width="48%" />
+  <img src="docs/screenshots/xhs-shopping-poster-reference.png" alt="PocketTrip Editorial Souvenir Shopping Guide Poster Reference" width="48%" />
+</p>
+
+> Built directly by PocketTrip's deterministic 1280px poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). **Using Codex / Claude Code / Antigravity to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) (5-ingredient recipe, illustration prompts, `bottom_groups` character budgets & anti-pattern checklist) — never hand-code ad-hoc HTML/SVG posters from scratch.
+
 ---
 
 ## Why PocketTrip?
@@ -141,16 +150,19 @@ pockettrip() {
 # 1. Validate schema & route logic
 pockettrip validate trips/demo-tokyo-yokohama-4d-en/trip.json
 
-# 2. Generate V1 review bundle (PDF + route map + interactive map + DIGEST v3 receipt)
+# 2. Fetch muted watercolor basemaps (recommended for magazine-grade posters; omit only when offline)
+pockettrip prepare-basemaps trips/demo-tokyo-yokohama-4d-en/trip.json
+
+# 3. Generate V1 review bundle (PDF + route map + interactive map + DIGEST v3 receipt)
 pockettrip draft trips/demo-tokyo-yokohama-4d-en/trip.json --no-basemaps
 
-# 3. Build Final single-file offline handbook (English UI via "lang": "en")
+# 4. Build Final single-file offline handbook + 1280px editorial route/shopping posters
 pockettrip final trips/demo-tokyo-yokohama-4d-en/trip.json --confirmed --decision "Demo verified"
 
-# 4. Run 4-viewport offline Playwright QA (360 / 390 / 412 / 1440px, 32/32 tab checks)
+# 5. Run 4-viewport offline Playwright QA (360 / 390 / 412 / 1440px, 32/32 tab checks)
 pockettrip verify trips/demo-tokyo-yokohama-4d-en/trip.json
 
-# 5. Export offline KML 2.2 pin pack for Organic Maps (plus .ics / .xlsx)
+# 6. Export offline KML 2.2 pin pack for Organic Maps (plus .ics / .xlsx)
 pockettrip export-extras trips/demo-tokyo-yokohama-4d-en/trip.json --formats kml,ics,xlsx
 ```
 

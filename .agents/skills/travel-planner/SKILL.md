@@ -24,6 +24,7 @@ function Invoke-PocketTrip { uv run --frozen python -X utf8 .agents/skills/trave
 - **Routine planning**: Read `preferences.md` (or `preferences.example.md`) + this file only (skip `DESIGN.md`).
 - **Schema fields / advanced commands**: Read [references/schema-and-cli.md](references/schema-and-cli.md) on demand.
 - **Validation codes / QA rules**: Read [references/research-and-qa.md](references/research-and-qa.md) on demand.
+- **Xiaohongshu One-Image Route & Shopping Posters (小红书一图流 / 购物图鉴)**: Read [references/xhs-poster-guide.md](references/xhs-poster-guide.md) and inspect `docs/screenshots/xhs-daily-poster-reference.png` & `docs/screenshots/xhs-shopping-poster-reference.png` BEFORE authoring poster fields or generating art.
 - **Styling / renderer edits only**: Read `DESIGN.md` + [references/editorial-design.md](references/editorial-design.md).
 - **Editing an existing trip**: Read only the relevant day/entity slice of `trip.json`; never re-read derived `itinerary.md` afterward.
 
@@ -61,3 +62,14 @@ pockettrip home         <trip> trip-pack.json --brief [--apply]      # 9. Merge 
 10. **Hotel & Airport Rescue Card**: Topbar button opens oversized local-language stay address card + return terminal & cutoff.
 11. **Opt-In Silence**: Queue timer, exit cards, pass break-even, and weight bar stay hidden whenever data is absent.
 12. **Zero Keys & Fail-Closed Privacy**: Fonts, Leaflet, and JS are embedded offline; all public outputs scrub private URLs, query tokens, PNR/order IDs, and raster image EXIF/GPS metadata.
+
+## 5. Xiaohongshu One-Image Route & Shopping Posters (小红书一图流出图规范)
+When the user wants shareable daily route posters (`定稿/插画路线图/*_完整长图.png`, `*_纯地图.png`) or a souvenir visual sheet (`定稿/插画路线图/值得购物清单.png`):
+1. **NEVER hand-code custom HTML/SVG/Pillow posters** — always use PocketTrip's built-in `xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`.
+2. **Follow the 5-ingredient recipe in [references/xhs-poster-guide.md](references/xhs-poster-guide.md)**:
+   - Run `prepare-basemaps` (never ship `--no-basemaps` blank grids in final posters).
+   - Provide pure `#FFFFFF` white-background, zero-text/zero-border gouache landmark miniatures (`assets/art/*.webp`, 3–5 key stops/day under `curated` tier) + `day.skyline_art`.
+   - Populate clean `mode` + short `line` (≤12 chars) on `day.route_legs[]` (zero gray `"交通待定"` pills).
+   - Author balanced 2–3 column `day.bottom_groups[]` (`short_title` ≤10 CJK chars, 2–3 `anchors`, 1-line `callout`, equal count of 2–3 `tips` per column — zero `…` truncation).
+   - For shopping posters, use real clean-background retail packaging photos (`assets/shopping/*.webp`, never AI fake packaging) plus `shopping_meta` tax-free & carry-on callouts.
+3. **Visual QA Gate**: Always inspect the rendered `定稿/插画路线图/*.png` visually against `docs/screenshots/xhs-daily-poster-reference.png` & `docs/screenshots/xhs-shopping-poster-reference.png` and verify zero PII/private stay details before sharing.

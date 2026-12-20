@@ -202,15 +202,45 @@ def _chunks(points: list[dict[str, Any]], city: str | None) -> list[tuple[int, i
     return parts
 
 
-def _groups(groups: list[dict[str, Any]], start: int, end: int, size: int) -> list[dict[str, Any]]:
+def _resolve_ref(value: Any, size: int, owner: Any, key: str, id_map: dict[str, int] | None = None) -> int | None:
+    if isinstance(value, str) and id_map and value.strip() in id_map:
+        return id_map[value.strip()]
+    return _index(value, size, owner, key)
+
+
+def _groups(
+    groups: list[dict[str, Any]],
+    start: int,
+    end: int,
+    size: int,
+    id_map: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
     result = []
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("points"), list):
             raise ValueError("bottom_groups 每组需要 title 和从 1 开始的 points 站号。")
-        ids = [_index(i, size, group.get("title", "底栏分区"), "points") for i in group["points"]]
+        ids = [_resolve_ref(i, size, group.get("title", "底栏分区"), "points", id_map) for i in group["points"]]
         selected = [i - start for i in ids if i and start < i <= end]
         if selected:
-            result.append(dict(group, points=selected))
+            cloned = dict(group, points=selected)
+            if isinstance(group.get("anchors"), list):
+                remapped_anchors: list[Any] = []
+                for anc in group["anchors"]:
+                    if isinstance(anc, dict):
+                        raw_ref = anc.get("num") if anc.get("num") not in (None, "") else anc.get("stop")
+                        idx = _resolve_ref(raw_ref, size, group.get("title", "底栏分区"), "anchors", id_map) if raw_ref not in (None, "") else None
+                        if idx and start < idx <= end:
+                            item = dict(anc)
+                            item["stop"] = idx - start
+                            if "num" in item:
+                                item["num"] = idx - start
+                            remapped_anchors.append(item)
+                    else:
+                        idx = _resolve_ref(anc, size, group.get("title", "底栏分区"), "anchors", id_map)
+                        if idx and start < idx <= end:
+                            remapped_anchors.append(idx - start)
+                cloned["anchors"] = remapped_anchors
+            result.append(cloned)
     return result
 
 
@@ -262,8 +292,65 @@ def focus_regions_for(page: dict[str, Any], strip_top: int = 1136, strip_height:
     ]
 
 
+def _hydrate_stops_from_route_legs(day: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Fill missing stop mode/line/leg fields from v5 day.route_legs so atlas maps never show gray '交通待定'."""
+    raw_stops = [dict(s) for s in (day.get("stops") or []) if isinstance(s, dict)]
+    id_map: dict[str, int] = {}
+    for idx, stop in enumerate(raw_stops, 1):
+        sid = str(stop.get("stop_id") or "").strip()
+        if sid:
+            id_map[sid] = idx
+    n = len(raw_stops)
+    outgoing: dict[int, list[tuple[int | None, dict[str, Any]]]] = {}
+    for leg in day.get("route_legs") or []:
+        if not isinstance(leg, dict):
+            continue
+        raw_from = leg.get("from_stop_id") if leg.get("from_stop_id") not in (None, "") else leg.get("from")
+        raw_to = leg.get("to_stop_id") if leg.get("to_stop_id") not in (None, "") else leg.get("to")
+        try:
+            src = _resolve_ref(raw_from, n, "route_legs", "from", id_map)
+        except ValueError:
+            src = None
+        try:
+            dst = _resolve_ref(raw_to, n, "route_legs", "to", id_map) if raw_to not in (None, "") else None
+        except ValueError:
+            dst = None
+        if src:
+            outgoing.setdefault(src, []).append((dst, leg))
+
+    for idx, stop in enumerate(raw_stops, 1):
+        cands = outgoing.get(idx)
+        if not cands:
+            continue
+        # Prefer direct sequential edge (idx -> idx + 1), otherwise first outgoing leg from idx
+        chosen = next((lg for dst, lg in cands if dst == idx + 1), cands[0][1])
+        leg_obj = dict(stop.get("leg")) if isinstance(stop.get("leg"), dict) else {}
+        if not stop.get("mode") and not leg_obj.get("mode") and chosen.get("mode"):
+            stop["mode"] = chosen["mode"]
+            leg_obj["mode"] = chosen["mode"]
+        if not stop.get("line") and not leg_obj.get("line") and chosen.get("line"):
+            stop["line"] = chosen["line"]
+            leg_obj["line"] = chosen["line"]
+        if not leg_obj.get("detail"):
+            dur = chosen.get("duration_min")
+            dur_txt = ""
+            if isinstance(dur, list) and len(dur) == 2:
+                dur_txt = f"{dur[0]}–{dur[1]} 分"
+            elif isinstance(dur, (int, float)) and not isinstance(dur, bool):
+                dur_txt = f"{int(dur)} 分"
+            basis = str(chosen.get("basis") or chosen.get("detail") or "").strip()
+            if basis and not any(k in basis for k in ("合成", "测试")):
+                leg_obj["detail"] = basis
+            elif dur_txt:
+                leg_obj["duration"] = dur_txt
+        if leg_obj and not stop.get("leg"):
+            stop["leg"] = leg_obj
+    return raw_stops, id_map
+
+
 def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
-    points = [_prepare(s) for s in day.get("stops", [])]
+    hydrated_stops, id_map = _hydrate_stops_from_route_legs(day)
+    points = [_prepare(s) for s in hydrated_stops]
     if not points:
         raise ValueError(f"{day.get('date', '')} 需要至少一个行程节点才能制作每日地图。")
     _mainline(points)
@@ -276,7 +363,7 @@ def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
         for i, row in enumerate(rows, start + 1):
             row["source_stop"] = i
             for key in ("link_from", "rejoin"):
-                ref = _index(row.get(key), len(points), row["name"], key)
+                ref = _resolve_ref(row.get(key), len(points), row["name"], key, id_map)
                 if ref and start < ref <= end:
                     row[key] = ref - start
                 elif ref:
@@ -303,6 +390,8 @@ def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
         }
         if len(parts) == 1 or city == day.get("city"):
             page["local"] = day.get("local")
+            if "skyline_art" in day:
+                page["skyline_art"] = day["skyline_art"]
         if len(parts) == 1:
             for key in ("focus_regions", "bottom_notes", "geo_labels", "basemap_art", "map_height", "route_caption", "skyline_art"):
                 if key in day:
@@ -310,7 +399,7 @@ def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
         else:
             page["subtitle"] = f"{day.get('title') or city} · 全日第 {start + 1}–{end} 站"
         if day.get("bottom_groups"):
-            page["bottom_groups"] = _groups(day["bottom_groups"], start, end, len(points))
+            page["bottom_groups"] = _groups(day["bottom_groups"], start, end, len(points), id_map=id_map)
         if day.get("atlas_basemaps"):
             from atlas_basemap_key import footprint_key
 

@@ -349,6 +349,7 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     # Route strokes with crisp cream halo + solid filled directional arrowheads (Paris-Atlas polish)
     segments_for_layout: list[tuple[tuple[float, float], tuple[float, float]]] = []
     transit_pill_rects: list[tuple[float, float, float, float]] = []
+    pill_parts: list[str] = []
     for a, b in edges:
         if a not in centers or b not in centers:
             continue
@@ -381,21 +382,22 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
                 parts.append(
                     f'<path d="M{p1x:.1f},{p1y:.1f} L{ax + 4 * vx:.1f},{ay + 4 * vy:.1f} L{p2x:.1f},{p2y:.1f} Z" fill="{col}"/>'
                 )
-            # Crisp transit pill at midpoint on long non-walk segments
-            if dist >= 145 and (src_p.get("line") or mode != "walk"):
+            # Crisp transit pill at midpoint on long non-walk segments (skip gray "交通待定" when mode is unknown)
+            if dist >= 145 and (src_p.get("line") or mode not in ("walk", "unknown")):
                 badge_txt = _clean_transit_pill(src_p.get("line") or MODES.get(mode, ""))
                 if badge_txt:
                     mx, my = (x1 + x2) / 2.0, (y1 + y2) / 2.0
                     bw = _width_of(badge_txt, 11.5) + 22
                     rx0, ry0, rx1, ry1 = mx - bw / 2, my - 11.5, mx + bw / 2, my + 11.5
                     transit_pill_rects.append((rx0 - 8, ry0 - 8, rx1 + 8, ry1 + 8))
-                    parts.append(
+                    pill_parts.append(
                         f'<rect x="{rx0:.1f}" y="{ry0:.1f}" width="{bw:.1f}" height="23" rx="6" '
                         f'fill="{col}" stroke="#FFFDF8" stroke-width="2" opacity="0.96"/>'
                         f'<text x="{mx:.1f}" y="{my + 4:.1f}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#FFFFFF">{_e(badge_txt)}</text>'
                     )
         if hit:
             hit((a, b), "line", x1, y1, x2, y2)
+    parts.extend(pill_parts)
 
     # Use atlas_layout.place_labels(items, anchors, segments, bounds, reserved)
     layout_items: list[tuple[int, float, float]] = []
