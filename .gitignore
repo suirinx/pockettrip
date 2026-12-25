@@ -14,6 +14,13 @@ __pycache__/
 .pytest_cache/
 .preferences.lock
 library/
+_site/
+dist/
+dist-release/
+build/
+*.egg-info/
+.impeccable/
+docs/v5/ASTRA_*
 
 # Personal user profile & private notes (copy from *.example.md locally)
 preferences.md
@@ -32,6 +39,9 @@ trips/demo-tokyo-yokohama-4d/*
 trips/demo-tokyo-yokohama-4d-en/*
 !trips/demo-tokyo-yokohama-4d-en/trip.json
 !trips/demo-tokyo-yokohama-4d-en/assets/
+!trips/demo-minimal-1d/
+trips/demo-minimal-1d/*
+!trips/demo-minimal-1d/trip.json
 
 # Trip build outputs, caches, review receipts & private vouchers
 trips/**/.review/
@@ -44,14 +54,19 @@ trips/**/.quotes.lock
 trips/**/notes.md
 trips/**/quotes.json
 trips/**/intake_draft.json
+trips/**/itinerary.md
 trips/**/初稿/
 trips/**/定稿/
 trips/**/扩展导出/
+trips/**/draft/
+trips/**/final/
+trips/**/exports/
 
 # Local secrets, environment variables & keys (case-safe for Linux/macOS/Windows)
-.env
-.env.*
+.[Ee][Nn][Vv]
+.[Ee][Nn][Vv].*
 !.env.example
+!.ENV.example
 credentials*.json
 *client_secret*.json
 token*.json
@@ -59,6 +74,14 @@ id_rsa*
 id_ed25519*
 *.pem
 *.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
 
 # Sensitive booking, voucher, ledger & identity files anywhere in workspace
 *.[Ee][Mm][Ll]

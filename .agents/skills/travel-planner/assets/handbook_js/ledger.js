@@ -448,7 +448,10 @@
         return Object.assign({}, res, { state: fresh });
       }
       try {
-        storage.setItem(key, JSON.stringify(res.state));
+        const wr = storage.setItem(key, JSON.stringify(res.state));
+        if (wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false)) {
+          throw wr.error || new Error(wr.status || "storage_write_failed");
+        }
         return Object.assign({}, res, { storageError: false });
       } catch (e) {
         return {
@@ -625,20 +628,32 @@
 
   /**
    * Build `trip-pack/v1` home-coming bundle per ASTRA_V5_CONTRACTS §6.
-   * Refuses blocked/corrupt ledger states so fake empty packs are NEVER exported.
+   * Refuses genuinely corrupt ledger states so fake empty packs are NEVER exported.
+   * When `allowOmittedLedger: true` and ledger storage is strictly unreadable (`storage_unreadable`),
+   * explicitly emits `ledger: null` + `ledger_omitted_reason: "storage_unreadable"` instead of
+   * misrepresenting an unreadable ledger as `events: []`.
    */
   function buildTripPack(params) {
     const p = params || {};
-    assertStateExportable(p.ledgerState);
     const tripId = String(p.tripId || "").trim();
     const exportedAt = p.exportedAt || new Date().toISOString();
     const baseCurrency = String(p.baseCurrency || "CNY");
-    const ledger = exportLedgerDraft(p.ledgerState, {
-      tripId,
-      baseCurrency,
-      draftSchema: p.draftSchema || "solo-ledger-draft/v1",
-    }, exportedAt);
-    delete ledger.exported_at; // inner ledger follows contract §6 shape
+    const isUnreadable = Boolean(
+      p.allowOmittedLedger &&
+        p.ledgerState &&
+        p.ledgerState._corrupt &&
+        p.ledgerState._corruptCode === "storage_unreadable"
+    );
+    let ledger = null;
+    if (!isUnreadable) {
+      assertStateExportable(p.ledgerState);
+      ledger = exportLedgerDraft(p.ledgerState, {
+        tripId,
+        baseCurrency,
+        draftSchema: p.draftSchema || "solo-ledger-draft/v1",
+      }, exportedAt);
+      delete ledger.exported_at; // inner ledger follows contract §6 shape
+    }
 
     const checkins = [];
     for (const c of Array.isArray(p.checkins) ? p.checkins : []) {
@@ -706,6 +721,10 @@
       flown_flight_ids: flownFlightIds,
       flown_flights: flownFlights,
     };
+    if (isUnreadable) {
+      pack.base_currency = baseCurrency;
+      pack.ledger_omitted_reason = "storage_unreadable";
+    }
     return pack;
   }
 

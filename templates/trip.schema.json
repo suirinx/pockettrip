@@ -35,6 +35,12 @@
       "default": "zh",
       "description": "Handbook UI language (\"en\" for English, \"zh\" for Simplified Chinese)"
     },
+    "output_layout": {
+      "type": "string",
+      "enum": ["", "zh", "portable"],
+      "default": "",
+      "description": "Optional output directory/file naming layout: default/\"zh\" uses 初稿/定稿/扩展导出; \"portable\" uses ASCII draft/final/exports paths."
+    },
     "revision": {
       "type": "string",
       "minLength": 1
@@ -168,11 +174,20 @@
           "requirement": {
             "type": "string",
             "enum": [
+              "required_advance",
+              "recommended_advance",
+              "same_day",
+              "pending_verify",
               "必须提前",
               "建议提前",
               "当天办理",
-              "待核实"
-            ]
+              "待核实",
+              "Book ahead",
+              "Recommended",
+              "Same day",
+              "Verify"
+            ],
+            "description": "Canonical language-neutral booking requirement (required_advance / recommended_advance / same_day / pending_verify) or localized ZH/EN alias."
           },
           "status": {
             "type": "string"

@@ -204,9 +204,11 @@ class TestV5Gate(unittest.TestCase):
         html_path.write_text("<html><body>v2 final handbook</body></html>", encoding="utf-8")
         html_sha = file_sha256(html_path)
 
+        src_snap = freeze_source_digest(self.trip_path)
         manifest = {
             "schema": 1,
             "kind": "build_manifest",
+            "digest_version": LEGACY_DIGEST_VERSION,
             "trip_id": trip.get("trip_id", ""),
             "plan_digest": v2_digest,
             "build_input_digest": legacy_build_input_digest_v2(trip),
@@ -214,6 +216,7 @@ class TestV5Gate(unittest.TestCase):
             "revision": str(trip.get("revision") or ""),
             "variant": "full",
             "created_at": "2027-04-16T10:06:00+00:00",
+            "source": src_snap,
             "files": {
                 "handbook_html": {
                     "path": "定稿/行程总规划.html",
@@ -226,6 +229,16 @@ class TestV5Gate(unittest.TestCase):
         m_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         m_sha = file_sha256(m_path)
 
+        full_hist_codes = {
+            "viewport_sweep": "PASS",
+            "nav_from_current_location": "PASS",
+            "mobile_day1_screen1": "PASS",
+            "meal_single_select": "NA",
+            "done_auto_group": "PASS",
+            "dark_mode_toggle": "PASS",
+            "offline_map": "PASS",
+            "source_digest": "PASS",
+        }
         verify_rec = {
             "schema": 1,
             "kind": "verify_receipt",
@@ -239,15 +252,16 @@ class TestV5Gate(unittest.TestCase):
             "manifest_rel": ".review/build-manifest-full.json",
             "manifest_sha256": m_sha,
             "manifest_matched": True,
-            "summary": {"failure_count": 0, "check_codes": {"viewport_sweep": "PASS"}, "counts": {}},
+            "source_matched": True,
+            "summary": {"failure_count": 0, "check_codes": full_hist_codes, "counts": {}},
         }
         v_path = verify_receipt_path(self.test_dir, "full")
         v_path.write_text(json.dumps(verify_rec, ensure_ascii=False, indent=2), encoding="utf-8")
         return trip, old_receipt_path, m_path, v_path, html_path
 
-    # 1. DIGEST_VERSION=3 covers reminder-driving booking/flight/stay hard moments
+    # 1. DIGEST_VERSION=4 covers v3 reminder fields + v4 effective optionality & bypass_legs
     def test_digest_v3_covers_action_by_and_reminder_hard_moments(self) -> None:
-        self.assertEqual(DIGEST_VERSION, 3)
+        self.assertEqual(DIGEST_VERSION, 4)
         raw = _make_raw_trip()
         base = normalize_trip(copy.deepcopy(raw))
         base_d = plan_digest(base)
@@ -305,7 +319,7 @@ class TestV5Gate(unittest.TestCase):
         self.assertTrue(ok, reason)
         self.assertIsNotNone(rec)
         assert rec is not None
-        self.assertEqual(rec["digest_version"], 3)
+        self.assertEqual(rec["digest_version"], DIGEST_VERSION)
         self.assertEqual(rec["plan_digest"], v3_d)
         prov = rec["upgraded_from"]
         self.assertEqual(prov["digest_version"], 2)
@@ -388,6 +402,46 @@ class TestV5Gate(unittest.TestCase):
         ok, msg, _ = verify_draft_receipt(self.test_dir, trip)
         self.assertFalse(ok)
         self.assertFalse(receipt_path(self.test_dir, plan_digest(trip)).exists())
+
+        # (c4) Astra R2 P0 #8: empty check_codes, source_matched=False, missing manifest.source, missing/tampered HTML -> ALL REJECT!
+        shutil.rmtree(self.test_dir / ".review")
+        trip, old_path, m_path, v_path, html_path = self._setup_v2_bundle(raw)
+        vdoc = json.loads(v_path.read_text(encoding="utf-8"))
+        vdoc["summary"]["check_codes"] = {}
+        v_path.write_text(json.dumps(vdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+        ok, _, _ = check_v2_upgrade(self.test_dir, trip)
+        self.assertFalse(ok, "Empty historical check_codes must not upgrade v2")
+
+        shutil.rmtree(self.test_dir / ".review")
+        trip, old_path, m_path, v_path, html_path = self._setup_v2_bundle(raw)
+        vdoc = json.loads(v_path.read_text(encoding="utf-8"))
+        vdoc["source_matched"] = False
+        v_path.write_text(json.dumps(vdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+        ok, _, _ = check_v2_upgrade(self.test_dir, trip)
+        self.assertFalse(ok, "source_matched=False must not upgrade v2")
+
+        shutil.rmtree(self.test_dir / ".review")
+        trip, old_path, m_path, v_path, html_path = self._setup_v2_bundle(raw)
+        mdoc = json.loads(m_path.read_text(encoding="utf-8"))
+        mdoc.pop("source", None)
+        m_path.write_text(json.dumps(mdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+        vdoc = json.loads(v_path.read_text(encoding="utf-8"))
+        vdoc["manifest_sha256"] = file_sha256(m_path)
+        v_path.write_text(json.dumps(vdoc, ensure_ascii=False, indent=2), encoding="utf-8")
+        ok, _, _ = check_v2_upgrade(self.test_dir, trip)
+        self.assertFalse(ok, "Missing manifest.source must not upgrade v2")
+
+        shutil.rmtree(self.test_dir / ".review")
+        trip, old_path, m_path, v_path, html_path = self._setup_v2_bundle(raw)
+        html_path.write_text("<html>tampered</html>", encoding="utf-8")
+        ok, _, _ = check_v2_upgrade(self.test_dir, trip)
+        self.assertFalse(ok, "Tampered on-disk HTML must not upgrade v2")
+
+        shutil.rmtree(self.test_dir / ".review")
+        trip, old_path, m_path, v_path, html_path = self._setup_v2_bundle(raw)
+        html_path.unlink()
+        ok, _, _ = check_v2_upgrade(self.test_dir, trip)
+        self.assertFalse(ok, "Missing on-disk HTML must not upgrade v2")
 
     # 4. Strict --option membership
     def test_strict_option_membership(self) -> None:
@@ -486,6 +540,8 @@ class TestV5Gate(unittest.TestCase):
                 "doneAutoGroup": {"groupBarCount": 1, "groupedHiddenCount": 2},
                 "darkModeToggle": "dark",
                 "offlineMap": {"hasLeaflet": True, "markers": 2, "polylines": 1, "badMapCardNav": []},
+                "privacy": {"ok": True, "leakCount": 0, "leaks": []},
+                "hashRouting": {"ok": True, "day1Active": ["day-1"], "skipActive": ["day-1"], "overviewActive": ["overview"]},
             },
             "failures": [],
         }
@@ -630,6 +686,8 @@ class TestV5Gate(unittest.TestCase):
                     "doneAutoGroup": {"groupBarCount": 1, "groupedHiddenCount": 2},
                     "darkModeToggle": "dark",
                     "offlineMap": {"hasLeaflet": True, "markers": 2, "polylines": 1, "badMapCardNav": []},
+                    "privacy": {"ok": True, "leakCount": 0, "leaks": []},
+                    "hashRouting": {"ok": True, "day1Active": ["day-1"], "skipActive": ["day-1"], "overviewActive": ["overview"]},
                 }
             },
             expected_source=frozen,
@@ -804,6 +862,8 @@ class TestV5Gate(unittest.TestCase):
                     "doneAutoGroup": {"groupBarCount": 1, "groupedHiddenCount": 2},
                     "darkModeToggle": "dark",
                     "offlineMap": {"hasLeaflet": True, "markers": 2, "polylines": 1, "badMapCardNav": []},
+                    "privacy": {"ok": True, "leakCount": 0, "leaks": []},
+                    "hashRouting": {"ok": True, "day1Active": ["day-1"], "skipActive": ["day-1"], "overviewActive": ["overview"]},
                 },
             },
             expected_source=frozen,

@@ -11,62 +11,109 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { PROJECT_ROOT, playwrightRuntime, browserLocation } = require("./playwright_env.cjs");
 
-const PROJECT_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
+const _CN_SECRET_LABELS =
+  "订单编号|订单号|预订编号|预订号|预定编号|预定号|预约编号|预约号|" +
+  "确认编号|确认码|确认号|电子客票号|电子客票|机票号|客票号|票号|" +
+  "取票码|凭证号|凭据号|护照编号|护照号码|护照号|" +
+  "身份证编号|身份证号码|身份证号|证件编号|证件号码|证件号";
+const _EN_STRICT_SECRET_LABELS =
+  "Record\\s+Locator|" +
+  "Booking\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
+  "Reservation\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
+  "Confirmation\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
+  "Order\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
+  "E-?ticket\\s+(?:Number|No|Code|ID)|" +
+  "Ticket\\s+(?:Number|No|Code|ID)|" +
+  "Passport\\s+(?:Number|No|ID)|" +
+  "Voucher\\s+(?:Number|No|Code|ID)|" +
+  "PNR";
+const _EN_BROAD_SECRET_LABELS = "Reservation|Confirmation|Passport|E-?ticket";
+const _LABELED_SECRET_RE = new RegExp(
+  "(?:" +
+    `(?<cn_label>${_CN_SECRET_LABELS})` +
+    "(?:\\s*[\\(（](?:PNR|Ref\\.?|Code|No\\.?|ID|编号|号)[\\)）])?" +
+    "(?<cn_sep>[ \\t]*(?:[:：#=][ \\t]*(?:#[ \\t]*)?|[ \\t]*))" +
+    "|" +
+    "(?<![A-Za-z0-9_])(?:" +
+    `(?<en_strict>${_EN_STRICT_SECRET_LABELS})|(?<en_broad>${_EN_BROAD_SECRET_LABELS})` +
+    ")\\.?" +
+    "(?:\\s*[\\(（](?:PNR|Ref\\.?|Code|No\\.?|ID|编号|号)[\\)）])?" +
+    "(?<en_sep>[ \\t]*[:：#=][ \\t]*(?:#[ \\t]*)?|[ \\t]+)" +
+  ")" +
+  "(?<val>[A-Za-z0-9][A-Za-z0-9_\\-/]{2,62}[A-Za-z0-9])" +
+  "(?![A-Za-z0-9])",
+  "gi"
+);
+const _ETICKET_13_RE = /(?<![+\dA-Za-z])\d{3}[ \t-]?\d{10}(?![\dA-Za-z])/g;
+const _DATE_LIKE_VAL_RE = /^(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?$/;
+const _YEAR_4_RE = /^(?:19|20)\d{2}$/;
+const _PROSE_STOPWORDS = new Set([
+  "REQUIRED", "CONFIRMED", "RECOMMENDED", "AVAILABLE", "OPTIONAL", "CONTROL", "CHECK",
+  "EMAIL", "ONLINE", "OFFLINE", "VALID", "NEEDED", "PENDING", "CANCELLED", "CANCELED",
+  "INCLUDED", "EXCLUDED", "NUMBER", "REFERENCE", "TICKET", "PASSPORT", "BOOKING",
+  "RESERVATION", "CONFIRMATION", "COUNTER", "OFFICE", "HOLDER", "PHOTO", "POLICY",
+  "STATUS", "DETAIL", "DETAILS", "PORTAL", "RECEIPT", "VOUCHER",
+]);
 
-function playwrightRuntime() {
-  const candidates = [
-    path.join(PROJECT_ROOT, "node_modules"),
-    process.env.TRAVEL_NODE_MODULES,
-  ].filter(Boolean);
-
-  for (const root of [...candidates, undefined]) {
-    for (const moduleName of ["playwright-core", "playwright"]) {
-      try {
-        const opts = root ? { paths: [root, path.dirname(root)] } : undefined;
-        return require(require.resolve(moduleName, opts)).chromium;
-      } catch (err) {
-        if (err.code !== "MODULE_NOT_FOUND") throw err;
-      }
+function _isSensitiveSecretMatch(m, fullText) {
+  const g = m.groups || {};
+  const val = String(g.val || "");
+  if (!val || _DATE_LIKE_VAL_RE.test(val)) return false;
+  const endIdx = m.index + m[0].length;
+  const after = fullText.slice(endIdx, endIdx + 3);
+  if (after.startsWith(":") && after.length >= 2 && /\d/.test(after[1])) return false;
+  if (/^\d+$/.test(val) && val.length <= 4 && after.length && "年月日元円块%".includes(after[0])) return false;
+  const sep = g.cn_label ? String(g.cn_sep || "") : String(g.en_sep || "");
+  const hasExplicitSep = /[:：#=]/.test(sep);
+  const digitCount = (val.match(/\d/g) || []).length;
+  const hasDigit = digitCount > 0;
+  const alphaOnly = val.replace(/[_\-/]/g, "");
+  const isAlphaOnly = /^[A-Za-z]+$/.test(alphaOnly);
+  const isUpperAlpha = /^[A-Z]+$/.test(alphaOnly);
+  if (g.en_broad) {
+    const lowLabel = String(g.en_broad).toLowerCase().replace(/-/g, "");
+    if (_YEAR_4_RE.test(val)) return false;
+    if (lowLabel === "eticket") return digitCount >= 6;
+    if (hasDigit) return val.length >= (hasExplicitSep ? 4 : 5);
+    if (isUpperAlpha && alphaOnly.length >= 5 && alphaOnly.length <= 12 && !_PROSE_STOPWORDS.has(alphaOnly)) {
+      return hasExplicitSep || alphaOnly.length === 6;
     }
+    return false;
   }
-  throw new Error("找不到项目本地 playwright-core。请在项目根目录执行 `npm install`。");
+  if (hasDigit) {
+    if (_YEAR_4_RE.test(val) && !hasExplicitSep) return false;
+    return val.length >= 4;
+  }
+  if (isAlphaOnly) {
+    if (_PROSE_STOPWORDS.has(alphaOnly.toUpperCase())) return false;
+    if (isUpperAlpha && alphaOnly.length >= 5) return true;
+    if (hasExplicitSep && alphaOnly.length >= 5) return true;
+  }
+  return false;
 }
 
-function browserLocation(chromium) {
-  let bundled = "";
-  try {
-    bundled = chromium.executablePath() || "";
-  } catch {
-    bundled = "";
+/**
+ * Redacted secret scanner aligned 1:1 with Python boundary.sanitize_public_text.
+ * NEVER includes raw secret values in returned findings.
+ */
+function scanPublicTextSecrets(field, text) {
+  const out = [];
+  if (!text || typeof text !== "string") return out;
+  let m;
+  _LABELED_SECRET_RE.lastIndex = 0;
+  while ((m = _LABELED_SECRET_RE.exec(text)) !== null) {
+    if (!_isSensitiveSecretMatch(m, text)) continue;
+    const g = m.groups || {};
+    const lbl = String(g.cn_label || g.en_strict || g.en_broad || "secret").replace(/\s+/g, "_");
+    out.push(`${field}:labeled-secret(${lbl})`);
   }
-  const candidates = [];
-  for (const envVar of [process.env.POCKETTRIP_CHROMIUM, process.env.TRAVEL_CHROMIUM, process.env.CHROME_PATH]) {
-    if (envVar && path.isAbsolute(envVar)) candidates.push(envVar);
+  _ETICKET_13_RE.lastIndex = 0;
+  while ((m = _ETICKET_13_RE.exec(text)) !== null) {
+    out.push(`${field}:labeled-secret(eticket_13)`);
   }
-  if (process.platform === "win32") {
-    const pf = process.env.ProgramFiles;
-    const pf86 = process.env["ProgramFiles(x86)"];
-    if (pf) {
-      candidates.push(path.join(pf, "Google", "Chrome", "Application", "chrome.exe"));
-      candidates.push(path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"));
-    }
-    if (pf86) {
-      candidates.push(path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"));
-      candidates.push(path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"));
-    }
-  } else if (process.platform === "darwin") {
-    candidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-    candidates.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
-  } else {
-    candidates.push("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser");
-  }
-  if (bundled && path.isAbsolute(bundled)) candidates.push(bundled);
-  const found = candidates.find((p) => p && path.isAbsolute(p) && fs.existsSync(p));
-  if (!found) {
-    throw new Error("未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 POCKETTRIP_CHROMIUM 环境变量指向浏览器绝对路径。");
-  }
-  return found;
+  return out;
 }
 
 async function waitPageReady(page) {
@@ -121,8 +168,13 @@ async function runViewportSweep(browser, url, vp, { keepOpen = false } = {}) {
   });
   const page = await ctx.newPage();
   const pageErrors = [];
+  const externalRequests = [];
   page.on("pageerror", (e) => pageErrors.push(e.message));
-  await page.route(/^https?:\/\//i, (route) => route.abort());
+  await page.route(/^https?:\/\//i, (route) => {
+    const u = String(route.request().url() || "");
+    externalRequests.push({ vp: vp.name, url: u.split("?")[0] });
+    return route.abort();
+  });
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await waitPageReady(page);
 
@@ -320,9 +372,9 @@ async function runViewportSweep(browser, url, vp, { keepOpen = false } = {}) {
 
   if (!keepOpen) {
     await ctx.close();
-    return { tabs, sweepResults, vpFailures, overviewAudit, desktopShoppingFold, rescueCheck };
+    return { tabs, sweepResults, vpFailures, overviewAudit, desktopShoppingFold, rescueCheck, externalRequests };
   }
-  return { tabs, sweepResults, vpFailures, overviewAudit, desktopShoppingFold, rescueCheck, ctx, page, pageErrors };
+  return { tabs, sweepResults, vpFailures, overviewAudit, desktopShoppingFold, rescueCheck, externalRequests, ctx, page, pageErrors };
 }
 
 async function run() {
@@ -757,16 +809,52 @@ async function run() {
       if (multiMealSel.dayId !== "day-1") {
         await switchTabAndWait(mPage, "day-1");
       }
+    } else {
+      checks.mealSingleSelect = {
+        status: "NA",
+        applicable: false,
+        multiPickMealCount: 0,
+        reason: "no_multi_pick_meal",
+      };
     }
 
-    // Optional 「跳过此站」 check when optional stops exist (0 optional stops on Tokyo => skipped cleanly)
+    // Optional 「跳过此站」 check when optional stops exist (handles locked-stop confirm dialog)
     const firstOpt = await mPage.evaluate(() => {
       const card = document.querySelector('.tl-item[data-optional="1"]');
       if (!card) return null;
-      return { id: card.id, dayKey: card.dataset.dayKey, stopId: card.dataset.stopId };
+      const btn = card.querySelector(".stop-skip-btn");
+      return {
+        id: card.id,
+        dayKey: card.dataset.dayKey,
+        stopId: card.dataset.stopId,
+        hasLockWarn: Boolean(btn && btn.dataset.lockWarn),
+      };
     });
     if (firstOpt) {
       if (firstOpt.dayKey !== "day-1") await switchTabAndWait(mPage, firstOpt.dayKey);
+      let lockConfirmTested = false;
+      let dismissedPreservedState = true;
+      if (firstOpt.hasLockWarn) {
+        lockConfirmTested = true;
+        let sawDismissDialog = false;
+        mPage.once("dialog", async (d) => {
+          sawDismissDialog = true;
+          await d.dismiss();
+        });
+        await mPage.click(`#${firstOpt.id} .stop-skip-btn`);
+        await nextFrames(mPage);
+        const stillUnskipped = await mPage.evaluate(({ id }) => {
+          const c = document.getElementById(id);
+          return Boolean(c && !c.classList.contains("is-skipped"));
+        }, firstOpt);
+        dismissedPreservedState = sawDismissDialog && stillUnskipped;
+        if (!dismissedPreservedState) {
+          failures.push(`锁定时段可选站取消确认弹窗后状态被误改（sawDialog=${sawDismissDialog}, stillUnskipped=${stillUnskipped}）`);
+        }
+        mPage.once("dialog", async (d) => {
+          await d.accept();
+        });
+      }
       await mPage.click(`#${firstOpt.id} .stop-skip-btn`);
       await nextFrames(mPage);
       const skipRes = await mPage.evaluate(({ id, stopId }) => {
@@ -781,7 +869,12 @@ async function run() {
           hasVisitedAt: Boolean(rec && "visited_at" in rec),
         };
       }, firstOpt);
-      checks.optionalSkipStop = skipRes;
+      checks.optionalSkipStop = {
+        ...skipRes,
+        hasLockWarn: firstOpt.hasLockWarn,
+        lockConfirmTested,
+        dismissedPreservedState,
+      };
       if (!skipRes.isSkipped || !skipRes.bridgeVisible || skipRes.exportedState !== "skipped" || skipRes.hasVisitedAt) {
         failures.push(`可选站「跳过此站」校验未通过：${JSON.stringify(skipRes)}`);
       }
@@ -809,6 +902,42 @@ async function run() {
       if (doneRes.groupBarCount < 1 || doneRes.groupedHiddenCount < 2) {
         failures.push(`连续打卡自动归组未生效：${JSON.stringify(doneRes)}`);
       }
+    } else {
+      checks.doneAutoGroup = {
+        status: "NA",
+        applicable: false,
+        day1ItemCount: d1Screen1.itemCount,
+        reason: "fewer_than_2_day1_items",
+      };
+    }
+
+    // Hash deep-link & accessibility skip-link check (#day-1 must not route to overview; #main-content must not blank page)
+    const hashRes = await mPage.evaluate(() => {
+      const checkHash = (h) => {
+        location.hash = h;
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        const activeIds = [...document.querySelectorAll(".page.active")].map((p) => p.id);
+        return activeIds;
+      };
+      const aDay1 = checkHash("#day-1");
+      const aSkip = checkHash("#main-content");
+      const aOv = checkHash("#overview");
+      return {
+        day1Active: aDay1,
+        skipActive: aSkip,
+        overviewActive: aOv,
+        ok:
+          aDay1.length === 1 &&
+          aDay1[0] === "day-1" &&
+          aSkip.length === 1 &&
+          aSkip[0] === "day-1" &&
+          aOv.length === 1 &&
+          aOv[0] === "overview",
+      };
+    });
+    checks.hashRouting = hashRes;
+    if (!hashRes.ok) {
+      failures.push(`Hash 深链接或跳到正文路由异常：${JSON.stringify(hashRes)}`);
     }
 
     // Dark mode toggle check
@@ -818,7 +947,7 @@ async function run() {
     checks.darkModeToggle = themeAfter;
     if (themeAfter !== "dark") failures.push(`深色模式切换失败（data-theme=${themeAfter}）`);
 
-    // Offline Leaflet map check (require non-empty markers/polylines when geo data exists + verify map cards & popup nav)
+    // Offline Leaflet map check (require non-empty markers/polylines + ZERO unsolicited external traffic from page.goto through every viewport & map open)
     await switchTabAndWait(mPage, "map-view");
     if (navOriginCheck.imapGeoStopCount > 0) {
       await mPage.waitForFunction(
@@ -872,8 +1001,13 @@ async function run() {
         failures.push(`互动地图标记弹窗导航链接异常：${JSON.stringify(popupNav)}`);
       }
     }
+    const allExternalReqs = allVpRuns.flatMap((r) => r.externalRequests || []);
+    mapRes.unsolicitedExternalRequests = allExternalReqs.length;
     checks.offlineMap = mapRes;
     if (!mapRes.hasLeaflet) failures.push("离线 Leaflet 未加载");
+    if (allExternalReqs.length > 0) {
+      failures.push(`离线加载或首访互动地图时未经用户切换即发起 ${allExternalReqs.length} 次外部网络请求（违背离线隐私承诺）`);
+    }
     if (navOriginCheck.imapGeoStopCount > 0 && mapRes.markers < navOriginCheck.imapGeoStopCount) {
       failures.push(`互动地图存在 ${navOriginCheck.imapGeoStopCount} 个坐标站点，但实际仅渲染 ${mapRes.markers} 个标记（拒绝空地图假通过）`);
     }
@@ -1006,8 +1140,9 @@ async function run() {
         return null;
       }
 
-      // P2 redaction: NEVER record raw URL strings; only field, host, reason!
+      // P2 redaction: NEVER record raw URL or secret strings; only field, label/host, reason!
       const badQueryLinks = [];
+      const textEntries = [];
       const recordIssue = (field, issue) => {
         if (!issue) return;
         badQueryLinks.push(`${field}:${issue.host}(${issue.reason})`);
@@ -1022,23 +1157,50 @@ async function run() {
         recordIssue("dom.a", classifyPublicUrlIssue(href));
       }
 
-      // 2) P0-E: Scan ALL visible & hidden body text nodes (excluding script/style) for plain-text leaked URLs!
+      // 2) P0-E: Collect ALL visible & hidden body text nodes (excluding script/style) for plain-text URL & secret scan!
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       let node;
       while ((node = walker.nextNode())) {
         const pTag = node.parentElement ? node.parentElement.tagName.toLowerCase() : "";
         if (pTag === "script" || pTag === "style") continue;
         const txt = node.nodeValue || "";
+        if (!txt.trim()) continue;
+        const secId = node.parentElement?.closest("[id]")?.id || pTag || "body";
+        textEntries.push([`bodyText#${secId}`, txt]);
         if (!/https?:\/\//i.test(txt)) continue;
         const ms = txt.match(urlRe);
         if (!ms) continue;
-        const secId = node.parentElement?.closest("[id]")?.id || pTag || "body";
         for (const m of ms) {
           recordIssue(`bodyText#${secId}`, classifyPublicUrlIssue(m));
         }
       }
 
-      // 3) Scan #trip-data for any leaky URLs
+      // 2b) Scan relevant DOM attributes across all elements for sensitive IDs / labeled secrets / leaky URLs
+      const _SCAN_ATTR_NAMES = new Set(["aria-label", "title", "alt", "placeholder", "value"]);
+      const _SKIP_DATA_ATTRS = new Set(["data-media-id", "data-media-href", "data-media-src"]);
+      for (const el of document.querySelectorAll("*")) {
+        const tag = el.tagName ? el.tagName.toLowerCase() : "";
+        if (tag === "script" || tag === "style") continue;
+        const secId = el.id || el.closest("[id]")?.id || tag || "dom";
+        for (const attr of el.attributes || []) {
+          const name = String(attr.name || "").toLowerCase();
+          if (!name) continue;
+          if (_SKIP_DATA_ATTRS.has(name)) continue;
+          if (!(name.startsWith("data-") || _SCAN_ATTR_NAMES.has(name))) continue;
+          const val = String(attr.value || "").trim();
+          if (!val || val.startsWith("data:image/")) continue;
+          textEntries.push([`domAttr#${secId}[${name}]`, val]);
+          if (/https?:\/\//i.test(val)) {
+            const ms = val.match(urlRe) || [];
+            for (const m of ms) {
+              recordIssue(`domAttr#${secId}[${name}]`, classifyPublicUrlIssue(m));
+            }
+          }
+        }
+      }
+
+      // 3) Collect #trip-data for URL & secret scan
+      textEntries.push(["tripData", tripDataText]);
       const tdUrls = tripDataText.match(urlRe) || [];
       let tripDataHasLeakyUrl = false;
       for (const m of tdUrls) {
@@ -1049,10 +1211,11 @@ async function run() {
         }
       }
 
-      // 4) Recursively scan every string in #app-data (excluding media data URIs)
+      // 4) Recursively collect every string in #app-data (excluding media data URIs)
       const walkApp = (val, p) => {
         if (p === "media") return;
         if (typeof val === "string") {
+          if (val.trim()) textEntries.push([`appData.${p}`, val]);
           const ms = val.match(urlRe);
           if (ms) {
             for (const m of ms) {
@@ -1090,6 +1253,7 @@ async function run() {
         tripDataHasQueryUrl: tripDataHasLeakyUrl,
         appDataHasManageUrl,
         badQueryLinks,
+        textEntries,
         telCount: telLinks.length,
         badTelLinks,
         unhydratedDownloads,
@@ -1100,7 +1264,31 @@ async function run() {
         hasQueueData,
       };
     });
+    const labeledSecrets = [];
+    const attributeLeaks = [];
+    for (const [field, txt] of v5Audit.textEntries || []) {
+      const hits = scanPublicTextSecrets(field, txt);
+      if (hits.length) {
+        labeledSecrets.push(...hits);
+        if (field.startsWith("domAttr#")) attributeLeaks.push(...hits);
+      }
+    }
+    delete v5Audit.textEntries;
+    v5Audit.labeledSecrets = labeledSecrets;
+    v5Audit.attributeLeaks = attributeLeaks;
     checks.v5PrivacyAndComponents = v5Audit;
+    const privLeaks = [
+      ...(v5Audit.badQueryLinks || []),
+      ...(v5Audit.labeledSecrets || []),
+      ...(v5Audit.tripDataHasQueryUrl ? ["tripData:queryUrl"] : []),
+      ...(v5Audit.appDataHasManageUrl ? ["appData:official_manage_url"] : []),
+      ...(v5Audit.tripDataKeys.filter((k) => k !== "search_index").map((k) => `tripData:${k}`)),
+    ];
+    checks.privacy = {
+      ok: privLeaks.length === 0,
+      leakCount: privLeaks.length,
+      leaks: privLeaks,
+    };
     if (v5Audit.tripDataKeys.some((k) => k !== "search_index") || v5Audit.tripDataHasQueryUrl) {
       failures.push(`隐藏 trip-data 未最小化或含敏感链接：keys=${v5Audit.tripDataKeys.join(",")}`);
     }
@@ -1109,6 +1297,9 @@ async function run() {
     }
     if (v5Audit.badQueryLinks.length) {
       failures.push(`检测到敏感或非公开外链（已脱敏）：${v5Audit.badQueryLinks.slice(0, 5).join(", ")}`);
+    }
+    if (v5Audit.labeledSecrets.length) {
+      failures.push(`检测到正文或数据中残留敏感编号标签（已脱敏）：${v5Audit.labeledSecrets.slice(0, 5).join(", ")}`);
     }
     if (v5Audit.badTelLinks.length) {
       failures.push(`存在畸形或拼接的 tel: 拨号链接：${v5Audit.badTelLinks.join(", ")}`);
@@ -1159,7 +1350,11 @@ async function run() {
   if (!out.ok) process.exitCode = 1;
 }
 
-run().catch((err) => {
-  console.error(err.message || err);
-  process.exitCode = 1;
-});
+module.exports = { scanPublicTextSecrets };
+
+if (require.main === module) {
+  run().catch((err) => {
+    console.error(err.message || err);
+    process.exitCode = 1;
+  });
+}

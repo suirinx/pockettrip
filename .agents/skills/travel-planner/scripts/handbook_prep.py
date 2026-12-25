@@ -20,7 +20,9 @@ from handbook_media import (
     _strip_url_query,
 )
 from schema_model import day_stay
+from stop_policy import normalize_budget_items, safe_public_entity_token, safe_public_trip_token
 from time_calc import parse_iso_date
+from trip_identity import resolve_trip_identity
 
 _PHONE_EXTRACT_RE = re.compile(r"(?:\+\d{1,3}[\s\-]?)?(?:\(?\d{1,4}\)?[\s\-]?){1,4}\d{2,4}|\b\d{3,4}\b")
 _PHONE_SPLIT_RE = re.compile(r"\s*(?:/|／|、|,|，|;|；|\||或|\bor\b)\s*", re.I)
@@ -446,21 +448,23 @@ def render_prep_flights(trip: dict[str, Any]) -> str:
     if not flights:
         return ""
 
+    pub_tid = resolve_trip_identity(trip).public_trip_id
     rows: list[str] = []
     for f_idx, f in enumerate(flights, 1):
-        fid = str(f.get("flight_id") or f.get("id") or f"flt-{f_idx:02d}").strip()
-        fno = str(f.get("flight_no") or "").strip().upper()
-        carrier = str(f.get("carrier") or "").strip()
+        raw_fid = str(f.get("flight_id") or f.get("id") or f"flt-{f_idx:02d}").strip()
+        fid = safe_public_entity_token(pub_tid, raw_fid, fallback=f"flt-{f_idx:02d}", prefix="flt")
+        fno = _sanitize_text_urls(str(f.get("flight_no") or "")).strip().upper()
+        carrier = _sanitize_text_urls(str(f.get("carrier") or "")).strip()
         dep_iata = str(f.get("dep_iata") or "").strip().upper()
         arr_iata = str(f.get("arr_iata") or "").strip().upper()
         dep_local = str(f.get("dep_local") or "").strip()
         arr_local = str(f.get("arr_local") or "").strip()
-        dep_t = str(f.get("dep_terminal") or "").strip()
-        arr_t = str(f.get("arr_terminal") or "").strip()
+        dep_t = _sanitize_text_urls(f.get("dep_terminal") or "").strip()
+        arr_t = _sanitize_text_urls(f.get("arr_terminal") or "").strip()
         bag = _sanitize_text_urls(f.get("baggage_summary") or "").strip()
         if not bag and isinstance(f.get("baggage"), dict) and f["baggage"].get("cabin_kg"):
             bag = f"随身行李限重 {f['baggage']['cabin_kg']} kg"
-        status = str(f.get("status") or "").strip()
+        status = _sanitize_text_urls(f.get("status") or "").strip()
 
         route_str = f"{dep_iata}{(' ' + dep_t) if dep_t else ''} → {arr_iata}{(' ' + arr_t) if arr_t else ''}".strip(" →")
         time_str = " → ".join(filter(None, (dep_local, arr_local)))
@@ -478,7 +482,7 @@ def render_prep_flights(trip: dict[str, Any]) -> str:
             links.append(f'<a class="chip-btn" href="{_e(pub["variflight"])}" target="_blank" rel="noopener">飞常准 ↗</a>')
 
         sub_bits = [b for b in (route_str, time_str, bag) if b]
-        status_chip = f'<span class="flt-status">{_e(status)}</span>' if status else ""
+        status_chip = f'<span class="flt-status">{_e_safe(status)}</span>' if status else ""
         dep_date = _flight_dep_date(f)
         flown_chk = (
             f'<label class="flt-flown-lbl no-print" title="仅勾选已实际乘飞的航段，导出旅途回家包时计入实飞记录">'
@@ -582,15 +586,15 @@ def render_prep_page(
     """Render #prep page (brief, flights, passes, packing, countdown, bookings, budget, sources)."""
     budget = trip.get("budget")
     budget_rows = ""
-    if isinstance(budget, dict) and budget.get("items"):
+    norm_budget_items = normalize_budget_items(budget)
+    if isinstance(budget, dict) and norm_budget_items:
         cur = budget.get("currency", "CNY")
         trs = "".join(
-            f'<tr><td>{_e_safe(i.get("category", ""))}</td><td class="num">{_e(i.get("estimate", ""))}</td><td>{_e_safe(i.get("note", ""))}</td></tr>'
-            for i in budget["items"]
-            if isinstance(i, dict)
+            f'<tr><td>{_e_safe(i.get("category", ""))}</td><td class="num">{_e_safe(i.get("estimate", ""))}</td><td>{_e_safe(i.get("note", ""))}</td></tr>'
+            for i in norm_budget_items
         )
         budget_rows = (
-            f'<section class="sec-block" id="prep-budget"><h2 class="sec-h">分项预算（{_e(cur)} · {_e_safe(budget.get("scope", ""))}）</h2>'
+            f'<section class="sec-block" id="prep-budget"><h2 class="sec-h">分项预算（{_e_safe(cur)} · {_e_safe(budget.get("scope", ""))}）</h2>'
             f'<div class="table-card"><table><thead><tr><th>项目</th><th class="num">预估</th><th>备注</th></tr></thead><tbody>{trs}</tbody></table></div></section>'
         )
 
@@ -607,7 +611,7 @@ def render_prep_page(
             rows.append(
                 f'<label class="chk-row" data-prio="{_e(prio)}"><input type="checkbox" data-chk="c-{i}">'
                 f'<div><strong><span class="prio-tag prio-{_e(prio.lower())}">{_e(prio)}</span>{_e_safe(c.get("task", ""))}</strong>'
-                f'<small>{_e(c.get("due", ""))}{note_bit}</small></div></label>'
+                f'<small>{_e_safe(c.get("due", ""))}{note_bit}</small></div></label>'
             )
         chk_html = f'<section class="sec-block" id="prep-timeline"><h2 class="sec-h">行前倒计时办理</h2><div class="surface-list chk-list">{"".join(rows)}</div></section>'
 
@@ -636,7 +640,7 @@ def render_prep_page(
             if p_rows:
                 g_cards.append(
                     f'<article class="pack-card" data-pack-group="g-{gi}">'
-                    f'<div class="pack-head"><h3>{_e(cat)}</h3><span class="pack-stat" data-stat="g-{gi}">0/{len(p_rows)}</span></div>'
+                    f'<div class="pack-head"><h3>{_e_safe(cat)}</h3><span class="pack-stat" data-stat="g-{gi}">0/{len(p_rows)}</span></div>'
                     f'<div class="pack-list">{"".join(p_rows)}</div></article>'
                 )
         if g_cards:
@@ -647,12 +651,21 @@ def render_prep_page(
     if bookings_list:
         bcards = []
         for b in bookings_list:
-            meta = " · ".join(filter(None, (b.get("when"), b.get("scope"), b.get("status"))))
+            meta = " · ".join(
+                filter(
+                    None,
+                    (
+                        _sanitize_text_urls(b.get("when") or "").strip(),
+                        _sanitize_text_urls(b.get("scope") or "").strip(),
+                        _sanitize_text_urls(b.get("status") or "").strip(),
+                    ),
+                )
+            )
             b_clean_url = _strip_url_query(b.get("url"))
             url_btn = f'<div class="card-foot-acts"><a href="{_e(b_clean_url)}" target="_blank" rel="noopener" class="inline-link">官方预约/购票入口 ↗</a></div>' if b_clean_url else ""
             bcards.append(
                 f'<article class="info-card">'
-                f'<div class="info-meta"><span class="prio-tag prio-p0">{_e(b.get("requirement", "待核实"))}</span><em>{_e(b.get("checked", ""))}</em></div>'
+                f'<div class="info-meta"><span class="prio-tag prio-p0">{_e_safe(b.get("requirement", "待核实"))}</span><em>{_e_safe(b.get("checked", ""))}</em></div>'
                 f'<h3>{_e_safe(b.get("name", ""))}</h3>'
                 f'<div class="meta-chip">{_e(meta)}</div>'
                 f'<p>{_e_safe(b.get("action", ""))}</p>'
@@ -916,7 +929,7 @@ def build_rescue_data(trip: dict[str, Any], region: str) -> dict[str, Any]:
         catalog = _load_airports_catalog()
         dep_iata = flight_dep_iata
         arr_iata = str((dep_flight or {}).get("arr_iata") or "").strip().upper()
-        dep_term = str((dep_flight or {}).get("dep_terminal") or "").strip()
+        dep_term = _sanitize_text_urls((dep_flight or {}).get("dep_terminal") or "").strip()
         fno = str((dep_flight or {}).get("flight_no") or "").strip().upper()
         dep_local_time = str((dep_flight or {}).get("dep_local") or "").strip()
 
@@ -1014,7 +1027,7 @@ def build_rescue_data(trip: dict[str, Any], region: str) -> dict[str, Any]:
         airport_rec = {
             "name": _sanitize_text_urls(air_name).strip(),
             "local": _sanitize_text_urls(air_local).strip(),
-            "flight_summary": " · ".join(flight_summary_bits),
+            "flight_summary": _sanitize_text_urls(" · ".join(flight_summary_bits)).strip(),
             "cutoff": cutoff_text,
             "route_note": route_note,
             "from_me_url": air_from_me_url,
@@ -1061,7 +1074,7 @@ def render_rescue_dialog(rescue_data: dict[str, Any]) -> str:
         <section class="rescue-sec" id="rescue-stay-sec">
           <div class="rescue-sec-head">
             <span class="rescue-tag is-hotel">{_ic("bed", 13)}<span id="rescue-stay-badge">今晚住宿 · 回酒店</span></span>
-            {f'<span class="rescue-status" id="rescue-stay-status">{_e(default_stay["status"])}</span>' if default_stay.get("status") else '<span class="rescue-status" id="rescue-stay-status" hidden></span>'}
+            {f'<span class="rescue-status" id="rescue-stay-status">{_e_safe(default_stay["status"])}</span>' if default_stay.get("status") else '<span class="rescue-status" id="rescue-stay-status" hidden></span>'}
           </div>
           <h3 class="rescue-name" id="rescue-stay-name">{_e(default_stay["name"])}</h3>
           {loc_h}

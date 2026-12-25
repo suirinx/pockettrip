@@ -936,3 +936,103 @@ def evaluate_flight(flight: dict[str, Any]) -> dict[str, Any]:
         "dep_airport": dep_ap,
         "arr_airport": arr_ap,
     }
+
+
+_BOOKING_DL_TIMED_RE = re.compile(
+    r"(?<!\d)(\d{4}-\d{2}-\d{2})[T\s]+(\d{1,2}:\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?"
+    r"(?:\s*(Z|[+-]\d{2}:?\d{2}))?"
+    r"(?=$|\s|[,，；;。!！?？/／、|（(）)\[\]~〜—–\-]|\.(?!\d)|前|之前|以前|截止|整|起|左右)",
+    re.IGNORECASE,
+)
+_BOOKING_DL_MALFORMED_T_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[Tt](?=$|\s|\S)|\s+\d{1,2}:|\s*[+-]\d{2}:?\d{2})",
+    re.IGNORECASE,
+)
+_BOOKING_DL_DATE_RE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
+
+
+def parse_booking_deadline(
+    raw_value: Any,
+    *,
+    zone: Any = None,
+    fallback_zone: Any = None,
+) -> dict[str, Any]:
+    """Offset-aware parser for booking action_by / deadline shared by calendar_sync and extras_export.
+
+    Returns dict with `kind` in `{"timed", "all_day", "invalid", "none"}`:
+    - `timed`: preserves full ISO timestamps (including fractional seconds, seconds, and explicit UTC offsets)
+      and localized suffixes (e.g. `2027-04-01 18:00前`, `2027-04-01 18:00.`), resolves named IANA zones,
+      and rejects invalid UTC offsets (e.g. `+05:75`, `+25:00`).
+    - `all_day`: returned ONLY for genuinely date-only inputs (malformed timed inputs like `2027-04-01T` or
+      `2027-04-01Tinvalid` return `invalid`, never silently degrading to all-day).
+    """
+    text = str(raw_value or "").strip()
+    if not text or is_tbd_date(text):
+        return {"kind": "none"}
+
+    m_timed = _BOOKING_DL_TIMED_RE.search(text)
+    if m_timed:
+        d_str, hm_str, sec_str, frac_str, off_raw = (
+            m_timed.group(1),
+            m_timed.group(2),
+            m_timed.group(3),
+            m_timed.group(4),
+            m_timed.group(5),
+        )
+        d = parse_iso_date(d_str)
+        if d is None:
+            return {"kind": "invalid"}
+        hh_s, mm_s = hm_str.split(":")
+        hh, mm = int(hh_s), int(mm_s)
+        ss = int(sec_str) if sec_str else 0
+        if not (0 <= hh <= 23 and 0 <= mm <= 59 and 0 <= ss <= 59):
+            return {"kind": "invalid"}
+        us = int(frac_str[:6].ljust(6, "0")) if frac_str else 0
+        if off_raw:
+            off_clean = off_raw.strip()
+            if off_clean.upper() == "Z":
+                off_tz: timezone | None = timezone.utc
+            else:
+                m_off = re.fullmatch(r"([+-])(\d{2}):?(\d{2})", off_clean)
+                if not m_off:
+                    return {"kind": "invalid"}
+                oh, om = int(m_off.group(2)), int(m_off.group(3))
+                if not (0 <= oh <= 14 and 0 <= om <= 59 and (oh < 14 or om == 0)):
+                    return {"kind": "invalid"}
+                sign = 1 if m_off.group(1) == "+" else -1
+                off_tz = timezone(timedelta(minutes=(oh * 60 + om) * sign))
+            try:
+                aware_dt = datetime(d.year, d.month, d.day, hh, mm, ss, us, tzinfo=off_tz)
+            except ValueError:
+                return {"kind": "invalid"}
+            utc_dt = aware_dt.astimezone(timezone.utc)
+            tz_name = ""
+            tz_val = zone or fallback_zone
+            if tz_val:
+                tz_obj, resolved_name = resolve_tz_info(tz_val)
+                if tz_obj is not None and resolved_name:
+                    cand = utc_dt.astimezone(tz_obj)
+                    if cand.utcoffset() == aware_dt.utcoffset():
+                        aware_dt = cand
+                        tz_name = resolved_name
+            return {"kind": "timed", "local_dt": aware_dt, "utc_dt": utc_dt, "tz_name": tz_name}
+
+        tz_val = zone or fallback_zone
+        tz_obj, _ = resolve_tz_info(tz_val) if tz_val else (None, "")
+        res = parse_local_datetime(f"{d_str} {hh:02d}:{mm:02d}", tz_obj)
+        if not res.ok or res.local_dt is None:
+            return {"kind": "invalid"}
+        local_dt = res.local_dt.replace(second=ss, microsecond=us)
+        utc_dt = res.utc_dt.replace(second=ss, microsecond=us) if res.utc_dt is not None else None
+        return {"kind": "timed", "local_dt": local_dt, "utc_dt": utc_dt, "tz_name": res.tz_name}
+
+    if _BOOKING_DL_MALFORMED_T_RE.search(text):
+        return {"kind": "invalid"}
+
+    m_date = _BOOKING_DL_DATE_RE.search(text)
+    if not m_date:
+        return {"kind": "none"}
+    d = parse_iso_date(m_date.group(1))
+    if d is None:
+        return {"kind": "invalid"}
+    return {"kind": "all_day", "date": d}

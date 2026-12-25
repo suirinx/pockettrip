@@ -6,6 +6,8 @@ from math import ceil, cos, hypot, isfinite, radians
 import re
 from typing import Any
 
+from stop_policy import is_en_lang, is_optional_stop
+
 MODES = {
     "walk": "步行",
     "metro": "地铁",
@@ -100,9 +102,13 @@ def route_edges(points: list[dict[str, Any]]) -> list[tuple[int, int]]:
 
 def _prepare(point: dict[str, Any], source: dict[str, Any] | None = None) -> dict[str, Any]:
     p = dict(point)
+    # Inherit policy fields by key presence so explicit `optional: false` / `must_go: false` / `required: false` are never lost
+    for key in ("optional", "must_go", "required", "tier", "tags", "status"):
+        if source and key not in p and key in source:
+            p[key] = source[key]
     for key in (
         "stop_id", "name", "short_name", "subtitle", "local", "art", "start", "end", "action",
-        "highlight", "deadline", "leg", "status", "optional", "coord_system", "nav_provider", "place_url",
+        "highlight", "deadline", "leg", "coord_system", "nav_provider", "place_url",
     ):
         if source and not p.get(key) and source.get(key):
             p[key] = source[key]
@@ -134,9 +140,10 @@ def _prepare(point: dict[str, Any], source: dict[str, Any] | None = None) -> dic
             p["via"] = str(via)
     if not p.get("time"):
         p["time"] = "–".join(str(p[key]) for key in ("start", "end") if p.get(key))
-    status = str(p.get("status") or "").strip()
-    if not p.get("optional") and re.match(r"^(非必去|备选|可选|选做|虚线|optional)(?:$|[ （(：:/／，、·-])", status, re.I):
-        p["optional"] = status
+    if p.get("optional") is False:
+        p["optional"] = False
+    elif is_optional_stop(p) and not p.get("optional"):
+        p["optional"] = str(p.get("status") or "optional").strip() or True
     return p
 
 
@@ -292,7 +299,7 @@ def focus_regions_for(page: dict[str, Any], strip_top: int = 1136, strip_height:
     ]
 
 
-def _hydrate_stops_from_route_legs(day: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+def _hydrate_stops_from_route_legs(day: dict[str, Any], *, is_en: bool = False) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Fill missing stop mode/line/leg fields from v5 day.route_legs so atlas maps never show gray '交通待定'."""
     raw_stops = [dict(s) for s in (day.get("stops") or []) if isinstance(s, dict)]
     id_map: dict[str, int] = {}
@@ -335,9 +342,9 @@ def _hydrate_stops_from_route_legs(day: dict[str, Any]) -> tuple[list[dict[str, 
             dur = chosen.get("duration_min")
             dur_txt = ""
             if isinstance(dur, list) and len(dur) == 2:
-                dur_txt = f"{dur[0]}–{dur[1]} 分"
+                dur_txt = f"{dur[0]}–{dur[1]} min" if is_en else f"{dur[0]}–{dur[1]} 分"
             elif isinstance(dur, (int, float)) and not isinstance(dur, bool):
-                dur_txt = f"{int(dur)} 分"
+                dur_txt = f"{int(dur)} min" if is_en else f"{int(dur)} 分"
             basis = str(chosen.get("basis") or chosen.get("detail") or "").strip()
             if basis and not any(k in basis for k in ("合成", "测试")):
                 leg_obj["detail"] = basis
@@ -348,8 +355,8 @@ def _hydrate_stops_from_route_legs(day: dict[str, Any]) -> tuple[list[dict[str, 
     return raw_stops, id_map
 
 
-def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
-    hydrated_stops, id_map = _hydrate_stops_from_route_legs(day)
+def _default_pages(day: dict[str, Any], *, is_en: bool = False) -> list[dict[str, Any]]:
+    hydrated_stops, id_map = _hydrate_stops_from_route_legs(day, is_en=is_en)
     points = [_prepare(s) for s in hydrated_stops]
     if not points:
         raise ValueError(f"{day.get('date', '')} 需要至少一个行程节点才能制作每日地图。")
@@ -397,7 +404,11 @@ def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
                 if key in day:
                     page[key] = day[key]
         else:
-            page["subtitle"] = f"{day.get('title') or city} · 全日第 {start + 1}–{end} 站"
+            page["subtitle"] = (
+                f"{day.get('title') or city} · Stops {start + 1}–{end}"
+                if is_en
+                else f"{day.get('title') or city} · 全日第 {start + 1}–{end} 站"
+            )
         if day.get("bottom_groups"):
             page["bottom_groups"] = _groups(day["bottom_groups"], start, end, len(points), id_map=id_map)
         if day.get("atlas_basemaps"):
@@ -410,10 +421,11 @@ def _default_pages(day: dict[str, Any]) -> list[dict[str, Any]]:
     return pages
 
 
-def atlas_pages_for(day: dict[str, Any]) -> list[dict[str, Any]]:
+def atlas_pages_for(day: dict[str, Any], *, lang: str = "zh") -> list[dict[str, Any]]:
+    is_en = is_en_lang(lang)
     authored = day.get("atlas_pages")
     if not authored:
-        pages = _default_pages(day)
+        pages = _default_pages(day, is_en=is_en)
     else:
         pages = []
         stops = day.get("stops", [])

@@ -31,7 +31,19 @@ _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _VENDOR_LEAFLET = _ASSETS_DIR / "vendor" / "leaflet"
 _FONTS_DIR = _ASSETS_DIR / "fonts"
 _HB_JS_DIR = _ASSETS_DIR / "handbook_js"
-_HB_JS_FILES = ("media.js", "clock.js", "checkin.js", "meal.js", "luggage.js", "ledger.js", "app.js")
+_HB_JS_FILES = (
+    "media.js",
+    "i18n.js",
+    "storage.js",
+    "router.js",
+    "clock.js",
+    "checkin.js",
+    "meal.js",
+    "luggage.js",
+    "ledger.js",
+    "trip_pack.js",
+    "app.js",
+)
 _TRANSPARENT_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
 _PIL_VERSION = str(getattr(PIL, "__version__", "unknown"))
 
@@ -162,16 +174,13 @@ def _ic(name: str, size: int = 15, cls: str = "") -> str:
 def _leaflet_inline_assets() -> tuple[str, str]:
     css_p = _VENDOR_LEAFLET / "leaflet.css"
     js_p = _VENDOR_LEAFLET / "leaflet.js"
-    css_tag = (
-        f"<style>{css_p.read_text(encoding='utf-8')}</style>"
-        if css_p.is_file()
-        else '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" crossorigin="">'
-    )
-    js_tag = (
-        f"<script>{js_p.read_text(encoding='utf-8').replace('</script>', '<\\/script>')}</script>"
-        if js_p.is_file()
-        else '<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>'
-    )
+    if not css_p.is_file() or not js_p.is_file():
+        raise FileNotFoundError(
+            "缺少本地离线 Leaflet 静态资源（assets/vendor/leaflet/leaflet.css 或 leaflet.js），"
+            "已阻断构建以防静默回退到外部 CDN。"
+        )
+    css_tag = f"<style>{css_p.read_text(encoding='utf-8')}</style>"
+    js_tag = f"<script>{js_p.read_text(encoding='utf-8').replace('</script>', '<\\/script>')}</script>"
     return css_tag, js_tag
 
 

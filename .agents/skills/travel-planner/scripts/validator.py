@@ -13,7 +13,18 @@ from atlas_data import normalize_mode
 from geo_nav import haversine_km
 from route_legs import effective_day_legs
 from schema_model import day_weekday_index, parse_day_date
-from time_calc import compute_leg_deadline, evaluate_flight, is_tbd_date, parse_hhmm, parse_iso_date, resolve_stop_window
+from stop_policy import is_cancelled_status, is_optional_stop
+from time_calc import (
+    compute_leg_deadline,
+    evaluate_flight,
+    is_tbd_date,
+    parse_booking_deadline,
+    parse_hhmm,
+    parse_iso_date,
+    parse_local_datetime,
+    parse_timezone,
+    resolve_stop_window,
+)
 
 _WEEKDAY_ALIASES = {
     "mon": 0, "monday": 0, "周一": 0, "星期一": 0, "1": 0,
@@ -66,10 +77,7 @@ def _parse_hhmm(value: Any) -> tuple[int, int] | None:
 
 
 def _is_optional_stop(stop: dict[str, Any]) -> bool:
-    if stop.get("optional"):
-        return True
-    status = str(stop.get("status") or "").strip().lower()
-    return bool(re.match(r"^(非必去|备选|可选|选做|虚线|optional)", status))
+    return is_optional_stop(stop)
 
 
 def _turn_angle_deg(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float | None:
@@ -87,7 +95,7 @@ def _turn_angle_deg(a: tuple[float, float], b: tuple[float, float], c: tuple[flo
 
 
 def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: date | None = None) -> ValidationReport:
-    report = ValidationReport()
+    report = ValidationReport(stats={"days": 0, "total_stops": 0, "mapped_stops": 0, "sources": 0})
     if not isinstance(trip, dict):
         report.add_error("INVALID_ROOT", "root", "行程数据顶层必须是 JSON 对象。")
         return report
@@ -96,6 +104,11 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
         report.add_error("MISSING_TITLE", "trip.title", "缺少行程标题 title。")
     if not str(trip.get("revision") or "").strip():
         report.add_error("MISSING_REVISION", "trip.revision", "缺少版本号 revision。")
+
+    home_zone = trip.get("home_zone")
+    if home_zone not in (None, ""):
+        if not isinstance(home_zone, str) or parse_timezone(home_zone, allow_iata=False) is None:
+            report.add_error("INVALID_TIMEZONE", "trip.home_zone", f"无效的出发地 IANA 时区：{home_zone!r}。")
 
     days = trip.get("days")
     if not isinstance(days, list) or not days:
@@ -107,7 +120,7 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
     prev_date = None
     seen_day_ids: set[str] = set()
 
-    for d_idx, day in enumerate(days, 1):
+    for d_idx, day in enumerate(trip.get("days") or [], 1):
         d_loc = f"days[{d_idx}]"
         if not isinstance(day, dict):
             report.add_error("INVALID_DAY", d_loc, "每日节点必须是对象。")
@@ -117,8 +130,17 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
             if did in seen_day_ids:
                 report.add_error("DUPLICATE_DAY_ID", f"{d_loc}.day_id", f"重复的 day_id：{did}。")
             seen_day_ids.add(did)
-        if not str(day.get("city") or "").strip():
-            report.add_error("MISSING_CITY", f"{d_loc}.city", "缺少城市名 city。")
+        raw_city = day.get("city")
+        if not isinstance(raw_city, str) or not raw_city.strip():
+            if raw_city is not None and not isinstance(raw_city, str):
+                report.add_error("INVALID_CITY", f"{d_loc}.city", f"城市名 city 必须是字符串（当前：{type(raw_city).__name__}）。")
+            else:
+                report.add_error("MISSING_CITY", f"{d_loc}.city", "缺少城市名 city。")
+
+        day_zone = day.get("zone")
+        if day_zone not in (None, ""):
+            if not isinstance(day_zone, str) or parse_timezone(day_zone, allow_iata=False) is None:
+                report.add_error("INVALID_TIMEZONE", f"{d_loc}.zone", f"无效的每日 IANA 时区：{day_zone!r}。")
 
         parsed = parse_day_date(day.get("date"))
         if parsed and prev_date and parsed < prev_date and not day.get("zone_note"):
@@ -143,9 +165,20 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
         for s_idx, stop in enumerate(stops, 1):
             total_stops += 1
             s_loc = f"{d_loc}.stops[{s_idx}]"
-            if not isinstance(stop, dict) or not str(stop.get("name") or "").strip():
+            if not isinstance(stop, dict):
                 report.add_error("MISSING_STOP_NAME", s_loc, "站点缺少 name。")
                 continue
+            raw_stop_name = stop.get("name")
+            if not isinstance(raw_stop_name, str) or not raw_stop_name.strip():
+                if raw_stop_name is not None and not isinstance(raw_stop_name, str):
+                    report.add_error("INVALID_STOP_NAME", f"{s_loc}.name", f"站点名称 name 必须是字符串（当前：{type(raw_stop_name).__name__}）。")
+                else:
+                    report.add_error("MISSING_STOP_NAME", s_loc, "站点缺少 name。")
+                continue
+            stop_zone = stop.get("zone")
+            if stop_zone not in (None, ""):
+                if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=False) is None:
+                    report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{raw_stop_name}」的 IANA 时区无效：{stop_zone!r}。")
             sid = str(stop.get("stop_id") or "")
             if sid:
                 if sid in seen_ids:
@@ -551,13 +584,15 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
             report.add_error("DUPLICATE_BOOKING_ID", f"trip.bookings[{idx}]", f"重复的 booking id：{bk['id']}。")
         bookings_by_id[bk["id"]] = bk
 
-    for d_idx, day in enumerate(days, 1):
+    for d_idx, day in enumerate(trip.get("days") or [], 1):
         if isinstance(day, dict):
             if day.get("stay_id") and day["stay_id"] not in stays_by_id:
                 report.add_error("BROKEN_STAY_REF", f"days[{d_idx}].stay_id", f"stay_id={day['stay_id']} 未在 stays[] 中定义。")
             for s_idx, stop in enumerate(day.get("stops") or [], 1):
                 if isinstance(stop, dict):
-                    for bid in stop.get("booking_ids") or []:
+                    from stop_policy import stop_booking_refs
+
+                    for bid in stop_booking_refs(stop):
                         if bid not in bookings_by_id:
                             report.add_error("BROKEN_BOOKING_REF", f"days[{d_idx}].stops[{s_idx}].booking_ids", f"booking_id={bid} 未在 bookings[] 中定义。")
 
@@ -652,7 +687,7 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
                     )
 
     if trip_dir is not None:
-        for d_idx, day in enumerate(days, 1):
+        for d_idx, day in enumerate(trip.get("days") or [], 1):
             if not isinstance(day, dict):
                 continue
             for k_art in ("art", "skyline_art"):
@@ -857,7 +892,155 @@ def _validate_v5_fields(trip: dict[str, Any], report: ValidationReport, *, trip_
         if mismatched:
             report.add_warn("PASS_CURRENCY_MISMATCH", loc, f"通票覆盖的 {mismatched} 段路段币种与通票不一致，跨币种不断言回本。")
 
-    # Flights: structured cabin baggage + manage-URL query hygiene
+    # Active bookings: reject unparseable action_by / deadline strings instead of silently dropping reminders
+    home_zone = str(trip.get("home_zone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
+    for b_idx, bk in enumerate(trip.get("bookings") or [], 1):
+        if not isinstance(bk, dict) or is_cancelled_status(bk.get("status")):
+            continue
+        raw_ab = str(bk.get("action_by") or bk.get("deadline") or "").strip()
+        if not raw_ab or is_tbd_date(raw_ab):
+            continue
+        parsed_ab = parse_booking_deadline(
+            raw_ab,
+            zone=bk.get("zone") or bk.get("tz"),
+            fallback_zone=home_zone,
+        )
+        if parsed_ab["kind"] == "invalid":
+            report.add_error(
+                "INVALID_BOOKING_DEADLINE",
+                f"trip.bookings[{b_idx}].action_by",
+                f"有效预订「{bk.get('name') or bk.get('id') or f'bk-{b_idx}'}」的截止时间无法解析：{raw_ab!r}。",
+            )
+
+    # Flights: structured cabin baggage + manage-URL query hygiene + airport stop deadline consistency
+    dep_flights_by_date: dict[str, list[dict[str, Any]]] = {}
+    active_flights_by_id: dict[str, dict[str, Any]] = {}
+    for f_idx, flt in enumerate(trip.get("flights") or [], 1):
+        if not isinstance(flt, dict) or is_cancelled_status(flt.get("status")):
+            continue
+        fid = str(flt.get("flight_id") or "").strip()
+        fno = str(flt.get("flight_no") or fid or f"flt-{f_idx}")
+        dep_raw = str(flt.get("dep_local") or "").strip()
+        dep_iata = str(flt.get("dep_iata") or "").strip().upper()
+        ev = evaluate_flight(flt)
+        dep_res = ev.get("dep")
+        dep_utc = dep_res.utc_dt if (dep_res and dep_res.ok) else None
+        dep_local_dt = dep_res.local_dt if (dep_res and dep_res.ok) else None
+        m_dep = re.match(r"^(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2})", dep_raw)
+        dep_d = m_dep.group(1) if m_dep else (dep_local_dt.date().isoformat() if dep_local_dt else "")
+        dep_hm = m_dep.group(2) if m_dep else (dep_local_dt.strftime("%H:%M") if dep_local_dt else "")
+        hm_pair = _parse_hhmm(dep_hm) if dep_hm else None
+        dep_min = (hm_pair[0] + hm_pair[1] * 1440) if hm_pair else None
+        rec = {
+            "fid": fid,
+            "fno": fno,
+            "dep_iata": dep_iata,
+            "dep_date": dep_d,
+            "dep_hm": dep_hm,
+            "dep_min": dep_min,
+            "dep_utc": dep_utc,
+            "dep_local": dep_local_dt,
+            "dep_tz": flt.get("dep_tz"),
+        }
+        if fid:
+            active_flights_by_id[fid] = rec
+        if dep_d and dep_iata and dep_min is not None:
+            dep_flights_by_date.setdefault(dep_d, []).append(rec)
+    all_flight_ids = {
+        str(f.get("flight_id") or "").strip()
+        for f in (trip.get("flights") or [])
+        if isinstance(f, dict) and str(f.get("flight_id") or "").strip()
+    }
+    for d_idx, day in enumerate(trip.get("days") or [], 1):
+        if not isinstance(day, dict):
+            continue
+        d_date_str = str(day.get("date") or "").strip()
+        d_date_obj = parse_iso_date(d_date_str)
+        day_flts = dep_flights_by_date.get(d_date_str) or []
+        day_zone = day.get("zone")
+        for s_idx, stop in enumerate(day.get("stops") or [], 1):
+            if not isinstance(stop, dict):
+                continue
+            stop_fid = str(stop.get("flight_id") or "").strip()
+            if stop_fid and stop_fid not in all_flight_ids:
+                report.add_error(
+                    "BROKEN_STOP_FLIGHT_REF",
+                    f"days[{d_idx}].stops[{s_idx}].flight_id",
+                    f"flight_id={stop_fid} 未在 flights[] 中定义。",
+                )
+            dl = str(stop.get("deadline") or "").strip()
+            if not dl:
+                continue
+            m_dl = re.match(r"^(\d{1,2}:\d{2})(?:\+(\d+)(?:d|日)?)?(?=\s|$|[^:\d])", dl, re.IGNORECASE)
+            dl_pair = _parse_hhmm(m_dl.group(1)) if m_dl else None
+            if not m_dl or not dl_pair:
+                continue
+            day_off = int(m_dl.group(2)) if m_dl.group(2) else 0
+            dl_min = dl_pair[0] + (dl_pair[1] + day_off) * 1440
+            hay = " ".join(str(stop.get(k) or "") for k in ("name", "local", "iata", "flight_id", "deadline")).upper()
+            stop_iata = str(stop.get("iata") or "").strip().upper()
+            if stop_fid:
+                # Resolve explicit flight_id against the COMPLETE active flight index (supports cross-midnight +1 & timezone shifts!)
+                linked = active_flights_by_id.get(stop_fid)
+                matched_flts = [linked] if linked is not None else []
+            else:
+                if not day_flts:
+                    continue
+                is_airport_stop = (
+                    bool(stop_iata)
+                    or any(f["dep_iata"] and re.search(rf"\b{re.escape(f['dep_iata'])}\b", hay) for f in day_flts)
+                    or bool(re.search(r"AIRPORT|HANEDA|NARITA|KANSAI|TERMINAL|机场|空港|\bT[1-5]\b", hay))
+                )
+                if not is_airport_stop:
+                    continue
+                iata_matches = [
+                    f for f in day_flts
+                    if (stop_iata and stop_iata == f["dep_iata"]) or (f["dep_iata"] and re.search(rf"\b{re.escape(f['dep_iata'])}\b", hay))
+                ]
+                if len(iata_matches) == 1:
+                    matched_flts = iata_matches
+                elif len(iata_matches) > 1:
+                    report.add_warn(
+                        "AMBIGUOUS_FLIGHT_DEADLINE",
+                        f"days[{d_idx}].stops[{s_idx}].deadline",
+                        f"机场站点「{stop.get('name', '')}」当日同机场存在 {len(iata_matches)} 班起飞航班，建议显式填写 flight_id 以精确校验截止时间。",
+                    )
+                    matched_flts = []
+                elif len(day_flts) == 1 and any(k in hay for k in ("CHECK-IN", "BAG DROP", "SECURITY", "值机", "托运", "安检", "登机")):
+                    matched_flts = day_flts
+                elif len(day_flts) > 1 and any(k in hay for k in ("CHECK-IN", "BAG DROP", "SECURITY", "值机", "托运", "安检", "登机")):
+                    report.add_warn(
+                        "AMBIGUOUS_FLIGHT_DEADLINE",
+                        f"days[{d_idx}].stops[{s_idx}].deadline",
+                        f"机场站点「{stop.get('name', '')}」当日存在 {len(day_flts)} 班起飞航班且未匹配唯一机场代码，建议显式填写 flight_id。",
+                    )
+                    matched_flts = []
+                else:
+                    matched_flts = []
+            for f_rec in matched_flts:
+                after_dep = False
+                if d_date_obj is not None and f_rec["dep_local"] is not None:
+                    dl_date = d_date_obj + timedelta(days=dl_pair[1] + day_off)
+                    hh, mm = divmod(dl_pair[0] % 1440, 60)
+                    stop_tz = stop.get("zone") or day_zone or f_rec.get("dep_tz")
+                    dl_res = parse_local_datetime(f"{dl_date.isoformat()} {hh:02d}:{mm:02d}", stop_tz, iata=stop_iata or f_rec["dep_iata"])
+                    if dl_res.ok and dl_res.utc_dt is not None and f_rec["dep_utc"] is not None:
+                        after_dep = dl_res.utc_dt > f_rec["dep_utc"]
+                    elif dl_res.ok and dl_res.local_dt is not None:
+                        dl_naive = dl_res.local_dt.replace(tzinfo=None)
+                        dep_naive = f_rec["dep_local"].replace(tzinfo=None)
+                        after_dep = dl_naive > dep_naive
+                elif f_rec["dep_min"] is not None and f_rec["dep_date"] == d_date_str:
+                    after_dep = dl_min > f_rec["dep_min"]
+                if after_dep:
+                    dl_disp = f"{m_dl.group(1)}+{day_off}" if day_off else m_dl.group(1)
+                    dep_disp = f"{f_rec['dep_date']} {f_rec['dep_hm']}".strip() if (f_rec["dep_date"] and f_rec["dep_date"] != d_date_str) else f_rec["dep_hm"]
+                    report.add_error(
+                        "DEADLINE_AFTER_FLIGHT_DEP",
+                        f"days[{d_idx}].stops[{s_idx}].deadline",
+                        f"机场站点「{stop.get('name', '')}」截止时刻（{dl_disp}）晚于航班 {f_rec['fno']}（{f_rec['dep_iata']}）起飞时刻（{dep_disp}）。",
+                    )
+                    break
     flight_ids: set[str] = set()
     for f_idx, flt in enumerate(trip.get("flights") or [], 1):
         if not isinstance(flt, dict):

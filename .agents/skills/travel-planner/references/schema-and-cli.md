@@ -1,56 +1,61 @@
-# Schema 与 CLI 速查契约（v5.0.1）
+# Schema 与 CLI 速查契约（v5.1.0）
 
-根目录运行，PowerShell 可先定义：`function Invoke-PocketTrip { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args }`（Bash/zsh 用 `pockettrip() { uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"; }`；Windows 下 `--add-json` 优先传行程目录内 JSON 文件）。
+根目录直接通过已安装入口运行：`uv run --frozen pockettrip <subcommand> ...`（可选全局前置参数：`-V/--version`、`-w/--workspace <dir>` 或环境变量 `POCKETTRIP_HOME=<dir>` 将个人行程数据与代码仓彻底隔离；Windows 下 `--add-json` 优先传行程目录内 JSON 文件）。
 
 ## 1. 三类写盘边界
-- **只读**：`doctor`、`validate`、`ledger`、`advise-route`、`late`、`recheck`（默认不写缓存，加 `--write-cache` 才写）、`city-cards --query`、`offers --summary/--links` 及所有 `--dry-run`。
-- **派生渲染**：`draft`、`final`、`export-extras`（仅写 `初稿/`、`定稿/`、`扩展导出/`、`itinerary.md`、`.review/`、`.render-cache/`）。
+- **只读**：`doctor`、`status`、`inspect`、`validate`、`ledger`、`advise-route`、`late`、`serve`、`recheck`（默认不写缓存，加 `--write-cache` 才写）、`city-cards --query`、`offers --summary/--links` 及所有 `--dry-run`。
+- **派生渲染**：`draft`、`final`（支持 `--html-only` 纯 Python 零 Node 快出）、`export-extras`（仅写 `初稿/` 或 `draft/`、`定稿/` 或 `final/`、`扩展导出/` 或 `exports/`、`itinerary.md`、`.review/`、`.render-cache/`；`final --out` 拒绝与初稿目录重叠）。
 - **事实源/状态修改**：其余写盘命令均默认 `--dry-run` 预览，**显式 `--apply` 落盘**；例外：`offers` 直写易变 `quotes.json`（不改 `trip.json`），`prepare-basemaps`（及 `draft` 自动补底图）补丁写 `trip.json` 底图字段。
 
-## 2. 日常 9 个核心命令（省 `$CLI` 与 `"trips/<slug>/trip.json"`）
+## 2. 日常核心命令（省 `uv run --frozen pockettrip` 与 `"trips/<slug>/trip.json"`）
 | 命令 | 关键参数与说明 |
 |---|---|
-| `validate <trip>` | `[--json]`；ERROR 阻断，WARN 提示（含 `DUPLICATE_CAND_ID`、正式行程 `<2` 餐选/缺商品图软提醒） |
-| `offers <trip>` | `--mode flight\|hotel`、`--add-json`、`--select <id>`、`--summary`、`--links`、`--live-fli`、`--include-checked-bag`；机酒永不捆绑，住宿支持 `overnight` 真实过夜成本 |
-| `draft <trip>` | `[--no-basemaps] [--no-markdown]`；V1 三件套 + DIGEST v3 三角色收据，有 `quotes.json` 附独立比价表 |
-| `final <trip>` | `--confirmed [--decision "..."] [--option "..."] [--art-tier] [--no-cache] [--with-bookings-pdf] [--with-exec-cards]`；同图去重 + WebP 编码缓存；仅删上次清单登记的过期 PNG；写构建清单 |
-| `verify <trip>` | `[--html <path>]`；验前/验后/签发三核清单与源摘要（漂移退出码 `5`）；断网 4 视口（`360/390/412/1440px`）4 次加载全页签 + 独立热区坐标 + 正文隐私扫描 + 必检项强制存在 |
+| `init <slug>` | `--template minimal\|standard`、`--lang en\|zh`、`--layout zh\|portable`、`--apply`；生成通过 Draft 2020-12 Schema 校验的起始 `trip.json` |
+| `status <trip>` | `[--brief]`；只读查看当前工作流阶段、收据/清单一致性与下一步建议命令 |
+| `inspect <trip>` | `--summary` / `--day <ref>` / `--stop <id>` / `--pending`、`[--brief]`；低 Token 切片读取，自动剥离大体积底图 Base64 |
+| `validate <trip>` | `[--json]`；ERROR 阻断，WARN 提示（含非法 IANA 时区、`DUPLICATE_CAND_ID`、正式行程 `<2` 餐选/缺商品图软提醒） |
+| `offers <trip>` | `--mode flight\|hotel`、`--add-json`、`--select <id>`、`--summary`、`--filter-currency <CUR>`、`--links`、`--live-fli`、`--include-checked-bag`；机酒永不捆绑 |
+| `draft <trip>` | `[--no-basemaps] [--no-markdown] [--layout zh\|portable]`；V1 三件套 + DIGEST v4 三角色收据，有 `quotes.json` 附独立比价表 |
+| `final <trip>` | `--confirmed [--decision "..."] [--option "..."] [--art-tier] [--html-only] [--layout zh\|portable] [--no-cache] [--with-bookings-pdf] [--with-exec-cards]`；同图去重 + WebP 缓存 + SHA-256 清单与严格 CSP |
+| `verify <trip>` | `[--html <path>]`；验前/验后/签发三核清单与源摘要（漂移退出码 `5`）；断网 4 视口（`360/390/412/1440px`）4 次加载全页签 + Hash 路由 + 独立热区坐标 + 隐私扫描（无多选餐/少站行程支持合法 `NA`） |
+| `serve <trip>` | `[--host 127.0.0.1\|0.0.0.0] [--port 0] [--once] [--timeout N]`；只读单文件托管清单校验通过的定稿 HTML，便于局域网传手机离线保存 |
 | `recheck <trip>` | `[--window T-7\|T-3\|T-1] [--flight-delay SPEC] [--offline] [--write-cache] [--brief]`；天气按 `(date,lat,lon)` 缓存，默认不写缓存 |
-| `late <trip>` | `[--delay-min 45] [--day d1] [--from-stop <id>] [--brief]`；只读；硬/软约束分离、自由文本 `deadline` 仅展示、无依据失败封闭报「未知」；`--brief` 省 50%–71% token |
+| `late <trip>` | `[--delay-min 45] [--day d1] [--from-stop <id>] [--brief]`；只读；硬/软约束分离、无依据失败封闭报「未知」；`--brief` 省 50%+ token |
 | `flight-delay <trip> <flt>` | `[--eta "00:20+1d"] [--delay-min N] [--terminal] [--gate] [--offline] [--brief] [--apply]`；跨午夜须写 `+1d` 或完整日期；默认预览 |
 | `home <trip> <pack.json>` | `[--library-dir] [--brief] [--apply]`；消费 `trip-pack/v1`，按实体合并实访、按航段快照绑定实飞；`.trip.lock → .archive.lock` 幂等提交 |
 
-## 3. `trip.json` 核心字段（v5.0.1 全可选，向下兼容 v2/v3/v4）
+## 3. `trip.json` 核心字段（v5.1.0，Draft 2020-12 Schema，向下兼容 v2/v3/v4）
 | 层级 | 关键字段 | 规则 |
 |---|---|---|
-| 顶层身份 | `schema_version`(2/3), `trip_id`, `legacy_trip_ids[]`, `data_revision`, `legacy_key_map`, `lang`(`zh`\|`en`), `nav_provider`(`google`\|`apple`\|`amap`) | `migrate-ids` 固化；跨行程串账一律拒绝；导航默认**海外优先 Google/Apple Maps、中国大陆优先高德/Apple Maps**（设 `nav_provider:"apple"` 将 Apple 地图置首） |
+| 顶层身份 | `schema_version`(2/3), `trip_id`, `legacy_trip_ids[]`, `data_revision`, `legacy_key_map`, `lang`(`zh`\|`en`), `output_layout`(`zh`\|`portable`), `nav_provider`(`google`\|`apple`\|`amap`), `home_zone` | `migrate-ids` 固化；跨行程串账一律拒绝；`output_layout:"portable"` 输出 ASCII 路径（`draft/`、`final/handbook.html`、`exports/`）；导航默认**海外优先 Google/Apple Maps、中国大陆优先高德/Apple Maps** |
 | `flights[]` | `flight_id`, `carrier`, `flight_no`, `dep/arr_iata`, `dep/arr_local/tz`, `dep/arr_terminal`, `baggage:{cabin_kg}`, `free_cancel_until`, `status`, `linked_day_ids[]` | 禁写 PNR/票号/查询参数；驱动顶栏「去机场」与 `#shopping` 称重 |
-| `stays[]`/`bookings[]` | `id`, `name`, `local`, `address`, `nights[]`, `late_checkin_until`, `status`; `bookings[].action_by` | 驱动顶栏「回酒店」大字地址卡；`late_checkin_until`/`action_by` 纳入 DIGEST v3 |
+| `stays[]`/`bookings[]` | `id`, `name`, `local`, `address`, `nights[]`, `late_checkin_until`, `status`, `payment_state`; `bookings[].action_by` | 驱动顶栏「回酒店」大字地址卡；`late_checkin_until`/`action_by` 纳入 DIGEST v4；状态取消判定统一走 `stop_policy.is_cancelled_status`（绝不误杀「免费取消」） |
 | `transit_passes[]` | `pass_id`, `name`, `price_minor`, `currency`, `valid_from/until`(带偏移 ISO), `covered_legs:[{day_id,leg_id}]` | 对比满配线 vs 核心线回本；缺价/跨币种/缺桥接不虚报 |
 | `shopping_meta`/`shopping[]` | `return_flight_id`; 单品 `item_id`, `name`, `local`, `image`, `clerk_note`, `weight_g`(整数克) | `image` 仅放官网包装 WebP；正式行程缺图报软 WARN |
-| `days[]` | `day_id`, `date`, `city`, `local`, `zone`, `stay_id`, `tab_label`, `route_caption`, `skyline_art`, `atlas_basemaps`, `bottom_groups[]`, `stops[]`, `meals[]`, `route_legs[]`, `bypass_legs[]`, `alternatives[]` | `bypass_legs[]` 供删站/手机跳过/通票核心线桥接，缺桥接报「未知」；`bottom_groups[]`/`skyline_art`/`atlas_basemaps` 驱动小红书一图流（详见 [xhs-poster-guide.md](xhs-poster-guide.md)） |
-| `stops[]` | `stop_id`, `name`(≤12字), `short_name`, `local`, `art`, `start/end`, `lat/lon`, `optional`, `hard_end`, `min_dwell_min`, `queue_service_min`, `closed_days[]`, `booking_ids[]`, `deadline`(仅展示), `deadline_iso`(硬截止) | `optional` 站手机端显示「跳过」；`art` 放纯白底水粉小图 WebP；`queue_service_min` 纳入 DIGEST v3 |
+| `days[]` | `day_id`, `date`, `city`, `local`, `zone`(合法 IANA), `stay_id`, `tab_label`, `route_caption`, `skyline_art`, `atlas_basemaps`, `bottom_groups[]`, `stops[]`, `meals[]`, `route_legs[]`, `bypass_legs[]`, `alternatives[]` | `bypass_legs[]` 供删站/手机跳过/通票核心线桥接；`bottom_groups[]`/`skyline_art`/`atlas_basemaps` 驱动小红书一图流（详见 [xhs-poster-guide.md](xhs-poster-guide.md)） |
+| `stops[]` | `stop_id`, `name`(≤12字), `short_name`, `local`, `art`, `start/end`, `lat/lon`, `optional`, `hard_end`, `min_dwell_min`, `queue_service_min`, `closed_days[]`, `booking_ids[]`, `deadline`(仅展示), `deadline_iso`(硬截止) | 可选/硬锁判定统一走 `stop_policy.py`；`art` 放纯白底水粉小图 WebP；跨夜时段（如 `23:30–02:30`）在校验与 ICS 中保持语义一致 |
 | `meals[]` | `meal_id`, `meal`, `time`, `before_stop`/`after_stop`, `picks[{cand_id,name,local,price,specialty,lat,lon}]` | 建议 2–4 家；显式与派生 `cand_id` 碰撞报 `DUPLICATE_CAND_ID` ERROR |
 | `route_legs[]` | `leg_id`, `from/to_stop_id`, `mode`, `duration_min`, `buffer_min`, `basis`, `arrive_by`, `anchor_kind`, `last_departure`, `fare_minor`, `currency`, `exit_card:{exit_local,landmark,rejoin,image?}` | 多页地图无法解析目的站直接阻断；缺 `basis` 硬预约报「未知」 |
-| 顶层辅助 | `tax_fx_rules`, `destination_brief`, `assumptions[]`, `packing[]`, `checklist[]`, `sources[]` | `destination_brief` 仅 `#prep` 渲染，多号码拆 `tel:`；全渠道公开输出统一脱敏（私密 URL 与带标签订单号/PNR/证件号直接剔除绝不回显） |
+| 顶层辅助 | `tax_fx_rules`, `destination_brief`, `assumptions[]`, `packing[]`, `checklist[]`, `sources[]` | `destination_brief` 仅 `#prep` 渲染，多号码拆 `tel:`；全渠道公开输出统一脱敏（私密 URL 与带标签订单号/PNR/证件号直接剔除） |
 
 ## 4. 报价、回家包、门禁与退出码
 - **`quotes.json`**：`flights[]`（免托运）、`hotels[]`（可选 `overnight` 单次交通费+睡眠+入住风险）、`watches[]`（跨轮同口径，核心费未知或入住不可能禁授最低总价）。
-- **`trip-pack/v1`**：`schema`, `trip_id`, `data_revision`, `exported_at`, `ledger`(`solo-ledger-draft/v1`), `checkins[{day_id,stop_id,state:"visited"|"skipped",visited_at?}]`, `meal_choices[]`, `purchases[]`, `flown_flight_ids[]`, `flown_flights[{flight_id,origin,destination,dep_date,flight_no}]`。损坏账本禁导伪空包，仅允许原始备份。
-- **门禁与锁**：DIGEST v3 覆盖日期/站序/硬时刻/`queue_service_min`/`late_checkin_until`/leg `basis`/住宿/预约/航班/预算（支持无特例 v2→v3 升级）；`verify` 单次哈希防双读竞态；三固定 OS 锁（`.trip.lock`/`.quotes.lock`/`.archive.lock`）。
+- **`trip-pack/v1`**：`schema`, `trip_id`, `data_revision`, `exported_at`, `ledger`(`solo-ledger-draft/v1`), `checkins[{day_id,stop_id,state:"visited"|"skipped",visited_at?}]`, `meal_choices[]`, `purchases[]`, `flown_flight_ids[]`, `flown_flights[{flight_id,origin,destination,dep_date,flight_no}]`。受限存储允许仅导进度包，损坏账本禁导伪空包。
+- **门禁与锁**：DIGEST v4 覆盖日期/站序/硬时刻/`queue_service_min`/`late_checkin_until`/leg `basis`/住宿/预约/航班/预算/语言与布局（支持 v3→v4 受控升级）；`verify` 单次哈希防双读竞态；三固定 OS 锁（`.trip.lock`/`.quotes.lock`/`.archive.lock`）。
 - **退出码**：`0` 成功；`1` 一般错误/越界/损坏；`2` 校验失败/预览冲突；`3` 未确认；`4` 收据失效；`5` 清单或源摘要漂移；`6` 基线/偏好 SHA/账本冲突。
 
-## 5. 附录：15 个高级与维护命令（省略 `$CLI`，写盘默认 `--dry-run` 须加 `--apply`）
-- `doctor`：环境与离线资源自检；`prepare-basemaps <trip> [--strict]`：拉底图并补丁回写 `trip.json`；
-- `export-extras <trip> [--formats ics,kml,xlsx] [--private-ledger-detail]`：导 `.ics`/`.kml`（~10KB Organic Maps 分目录标点包）/`.xlsx`；
+## 5. 附录：维护与高级命令（写盘默认 `--dry-run` 须加 `--apply`）
+- `doctor [--smoke]`：环境、离线资源与无头浏览器真实冒烟自检（分别回报 `planner_ok` / `renderer_ok`）；
+- `prepare-basemaps <trip> [--strict]`：拉底图并补丁回写 `trip.json`；
+- `export-extras <trip> [--formats ics,kml,xlsx] [--include-spend-summary] [--private-ledger-detail]`：导 RFC 5545 折行 `.ics` / `.kml` / 原子写入 `.xlsx`（默认不含私密账本明细）；
 - `migrate-ids <trip> [--apply]`：幂等固化 `trip_id`/稳定 ID/`data_revision`/`legacy_trip_ids`；
-- `import-booking <trip> (--file|--gmail-payload) [--record-payment] [--expected-*] [--apply]`：确认单 3 层去重回填（到店付记 0）；
+- `import-booking <trip> (--file|--gmail-payload) [--record-payment] [--expected-*] [--apply]`：确认单 3 层去重回填（到店付记 0，部分定金按净额扣减余额）；
 - `watch <trip> (--add-flight|--add-hotel|--run|--list|--schedule-hint) [--apply]`：同条件 `live_quote` 盯盘（仅写 `quotes.json`）；
-- `sync-calendar <trip> [--calendar-id] [--account] [--fallback-ics] [--apply]`：可选日历同步（仅事件级 404/410 重建，优先 `.ics`）；
-- `merge-ledger <trip> <draft.json> [--operation-id] [--apply]`：手机账本按 `event_id` 合并至 `private/ledger.json`；`ledger <trip> [--summary]`：只读看账本；
+- `sync-calendar <trip> [--calendar-id] [--account] [--fallback-ics] [--apply]`：可选日历同步（优先 `.ics`，折行/展开往返幂等）；
+- `merge-ledger <trip> <draft.json> [--operation-id] [--apply]` & `ledger <trip> [--summary]`：账本合并与只读汇总（退款自动继承原单 `linked_entity_id`）；
 - `advise-route <trip> [--day] [--scenario late|rain|queue|optimize] [--delay-min] [--brief]`：全场景现场应变（只读）；
 - `flight-status <trip> (--flight <id> ... [--apply] | --list)`：航班快照与官方直链；
 - `intake <raw_file> --trip-dir <dir> [--apply]`：粗攻略转 `intake_draft.json`（禁读 `private/`，不覆 `trip.json`）；
 - `city-cards (--query <city> | --archive <trip> [--apply])`：城市情报卡查询/归档（`library/city_cards/`，90 天复核）；
-- `archive <trip> [--cards] [--recap] [--checkins] [--propose-prefs] [--apply-prefs <IDS> --expected-prefs-sha <SHA>] [--apply]`：归档与受控偏好反哺（仅改根 `preferences.md`）；
-- `cache-prune <trip> [--keep-builds 2] [--apply]`：受控清理 `.render-cache/` 过期缓存（保留当前清单+近 N 版与 WebP 缓存，不删链接）。
+- `archive <trip> [--cards] [--recap] [--checkins] [--propose-prefs] [--apply-prefs <IDS> --expected-prefs-sha <SHA>] [--apply]`：归档与受控偏好反哺；
+- `cache-prune <trip> [--keep-builds 2] [--apply]`：受控清理 `.render-cache/` 过期缓存。

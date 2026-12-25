@@ -5,9 +5,9 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const { WORKSPACE_ROOT, playwrightRuntime, browserLocation } = require("./playwright_env.cjs");
 
-const PROJECT_ROOT = path.resolve(__dirname, "..", "..", "..", "..");
-const REAL_PROJECT_ROOT = fs.realpathSync(PROJECT_ROOT);
+const REAL_WORKSPACE_ROOT = fs.realpathSync(WORKSPACE_ROOT);
 
 function _normCase(p) {
   return process.platform === "win32" ? p.toLowerCase() : p;
@@ -16,6 +16,24 @@ function _normCase(p) {
 function _isWithin(child, parent) {
   const rel = path.relative(_normCase(parent), _normCase(child));
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+function _sleepSync(ms) {
+  const arr = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(arr, 0, 0, ms);
+}
+
+function _renameWithRetry(src, dst) {
+  const retryCodes = new Set(["EPERM", "EBUSY", "EACCES"]);
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      fs.renameSync(src, dst);
+      return;
+    } catch (err) {
+      if (!err || !retryCodes.has(err.code) || attempt === 9) throw err;
+      _sleepSync(40 * (attempt + 1));
+    }
+  }
 }
 
 function _lstatOrNull(p) {
@@ -37,9 +55,9 @@ function assertSafeTarget(targetRaw, allowedRootRaw) {
   if (!targetRaw || typeof targetRaw !== "string") {
     throw new Error("导出目标路径无效。");
   }
-  const allowedRoot = path.resolve(allowedRootRaw || PROJECT_ROOT);
+  const allowedRoot = path.resolve(allowedRootRaw || WORKSPACE_ROOT);
   const realAllowedRoot = fs.realpathSync(allowedRoot);
-  if (!_isWithin(realAllowedRoot, REAL_PROJECT_ROOT)) {
+  if (!_isWithin(realAllowedRoot, REAL_WORKSPACE_ROOT)) {
     throw new Error("导出根目录越出项目工作区，拒绝写入。");
   }
   const targetAbs = path.resolve(targetRaw);
@@ -70,68 +88,11 @@ function assertSafeTarget(targetRaw, allowedRootRaw) {
   const parentDir = path.dirname(targetAbs);
   if (fs.existsSync(parentDir)) {
     const realParent = fs.realpathSync(parentDir);
-    if (!_isWithin(realParent, realAllowedRoot) || !_isWithin(realParent, REAL_PROJECT_ROOT)) {
+    if (!_isWithin(realParent, realAllowedRoot) || !_isWithin(realParent, REAL_WORKSPACE_ROOT)) {
       throw new Error(`导出父目录解析后越出项目边界：${path.basename(targetAbs)}`);
     }
   }
   return { targetAbs, parentDir, realAllowedRoot };
-}
-
-function playwrightRuntime() {
-  const candidates = [
-    path.join(PROJECT_ROOT, "node_modules"),
-    process.env.TRAVEL_NODE_MODULES,
-  ].filter(Boolean);
-
-  for (const root of [...candidates, undefined]) {
-    for (const moduleName of ["playwright-core", "playwright"]) {
-      try {
-        const opts = root ? { paths: [root, path.dirname(root)] } : undefined;
-        return require(require.resolve(moduleName, opts)).chromium;
-      } catch (err) {
-        if (err.code !== "MODULE_NOT_FOUND") throw err;
-      }
-    }
-  }
-  throw new Error(
-    "找不到项目本地 playwright-core。请在项目根目录执行 `npm install`。"
-  );
-}
-
-function browserLocation(chromium) {
-  let bundled = "";
-  try {
-    bundled = chromium.executablePath() || "";
-  } catch {
-    bundled = "";
-  }
-  const candidates = [];
-  for (const envVar of [process.env.POCKETTRIP_CHROMIUM, process.env.TRAVEL_CHROMIUM, process.env.CHROME_PATH]) {
-    if (envVar && path.isAbsolute(envVar)) candidates.push(envVar);
-  }
-  if (process.platform === "win32") {
-    const pf = process.env.ProgramFiles;
-    const pf86 = process.env["ProgramFiles(x86)"];
-    if (pf) {
-      candidates.push(path.join(pf, "Google", "Chrome", "Application", "chrome.exe"));
-      candidates.push(path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"));
-    }
-    if (pf86) {
-      candidates.push(path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"));
-      candidates.push(path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"));
-    }
-  } else if (process.platform === "darwin") {
-    candidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-    candidates.push("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge");
-  } else {
-    candidates.push("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser");
-  }
-  if (bundled && path.isAbsolute(bundled)) candidates.push(bundled);
-  const found = candidates.find((p) => p && path.isAbsolute(p) && fs.existsSync(p));
-  if (!found) {
-    throw new Error("未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 POCKETTRIP_CHROMIUM 环境变量指向浏览器绝对路径。");
-  }
-  return found;
 }
 
 async function run() {
@@ -139,6 +100,24 @@ async function run() {
     const chromium = playwrightRuntime();
     const exe = browserLocation(chromium);
     console.log(JSON.stringify({ ok: true, browser: exe }));
+    return;
+  }
+  if (process.argv[2] === "--smoke") {
+    const chromium = playwrightRuntime();
+    const executablePath = browserLocation(chromium);
+    const launchArgs = ["--disable-gpu"];
+    if (process.platform === "linux") launchArgs.push("--no-sandbox");
+    const browser = await chromium.launch({ executablePath, headless: true, args: launchArgs });
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 600 } });
+      const page = await ctx.newPage();
+      await page.setContent("<!doctype html><html><head><title>PocketTrip Smoke</title></head><body><h1>OK</h1></body></html>");
+      const title = await page.title();
+      await ctx.close();
+      console.log(JSON.stringify({ ok: title === "PocketTrip Smoke", browser: executablePath, smoke: true, title }));
+    } finally {
+      await browser.close();
+    }
     return;
   }
 
@@ -171,10 +150,6 @@ async function run() {
       // Re-verify parent & target after mkdir (blocks race / pre-existing symlink)
       assertSafeTarget(targetAbs, job.allowedRoot);
 
-      const scale = job.scale || 1;
-      if (scale !== 1) {
-        // Re-create page only when DPR changes
-      }
       await page.setViewportSize({ width: job.width, height: job.height });
       await page.goto(job.url, { waitUntil: "load" });
       await page.evaluate(async () => {
@@ -205,9 +180,9 @@ async function run() {
             animations: "disabled",
           });
         }
-        // Final check right before atomic swap
+        // Final check right before atomic swap (Windows AV/indexer retry)
         assertSafeTarget(targetAbs, job.allowedRoot);
-        fs.renameSync(tmpTarget, targetAbs);
+        _renameWithRetry(tmpTarget, targetAbs);
       } catch (err) {
         try { fs.unlinkSync(tmpTarget); } catch {}
         throw err;

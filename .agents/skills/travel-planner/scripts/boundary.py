@@ -11,13 +11,25 @@ from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from io_primitives import atomic_write_bytes, file_write_lock
 
-# Resolve canonical workspace root (travel/.agents/skills/travel-planner/scripts/boundary.py -> travel/)
-PROJECT_ROOT = Path(os.path.realpath(Path(__file__).resolve().parents[4]))
+def _resolve_workspace_roots() -> tuple[Path, Path]:
+    env_home = os.environ.get("POCKETTRIP_HOME", "").strip()
+    if env_home:
+        raw_root = Path(os.path.abspath(os.path.expanduser(env_home)))
+    else:
+        here = Path(os.path.abspath(__file__))
+        # Installed wheel layout: .../pockettrip/_bundled/scripts/boundary.py -> default workspace is cwd
+        if len(here.parts) >= 4 and here.parent.name == "scripts" and here.parent.parent.name == "_bundled":
+            raw_root = Path(os.path.abspath(os.getcwd()))
+        else:
+            raw_root = Path(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 4)))
+    return Path(os.path.realpath(str(raw_root))), raw_root
+
+
+# Resolve canonical workspace root (POCKETTRIP_HOME override or travel/.agents/skills/travel-planner/scripts/boundary.py -> travel/)
+PROJECT_ROOT, RAW_PROJECT_ROOT = _resolve_workspace_roots()
 TRIPS_ROOT = Path(os.path.realpath(PROJECT_ROOT / "trips"))
 CACHE_ROOT = Path(os.path.realpath(PROJECT_ROOT / ".travel-cache"))
 LIBRARY_ROOT = Path(os.path.realpath(PROJECT_ROOT / "library"))
-# Lexical (un-resolved) spelling of the project root, used when walking raw path components.
-RAW_PROJECT_ROOT = Path(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), *[".."] * 4)))
 
 LOCK_FILENAMES = frozenset({".trip.lock", ".quotes.lock", ".archive.lock"})
 _TRIP_LOCK_FILENAMES = frozenset({".trip.lock", ".quotes.lock"})

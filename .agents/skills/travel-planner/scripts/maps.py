@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unicodedata import east_asian_width
 
+from stop_policy import is_optional_stop
+
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 WORLD_LAND = ASSETS_DIR / "world-land.json"
 
@@ -78,7 +80,7 @@ def _collect_day_stops(days: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "stop_index": s_idx,
                 "name": str(stop.get("name") or ""),
                 "city": str(day.get("city") or ""),
-                "optional": bool(stop.get("optional")),
+                "optional": is_optional_stop(stop),
                 "inset": bool(stop.get("inset")),
                 "lat": float(lat) if has_coord else None,
                 "lon": float(lon) if has_coord else None,
@@ -105,8 +107,12 @@ def route_map(
     basemap_art: dict[str, Any] | None = None,
     art_fn=None,
     media_register=None,
+    lang: str = "zh",
 ) -> str:
     """Render a crisp, editorial SVG route overview map with optional real OpenFreeMap basemap."""
+    from stop_policy import is_en_lang
+
+    en = is_en_lang(lang)
     pal = palette or {}
     day_colors = pal.get("day_colors") or ["#C04830", "#2A5A78", "#2E6B52", "#7C4D8C", "#B87A24", "#4A5E78"]
     ink = pal.get("ink", "#17191C")
@@ -116,7 +122,7 @@ def route_map(
     stops = _collect_day_stops(days)
     mapped = [s for s in stops if s["lat"] is not None and s["lon"] is not None and not s["inset"]]
     if len(mapped) < 2:
-        return _schematic_strip_svg(days, stops, day_colors, width=width, height=min(height, 300), ink=ink, muted=muted)
+        return _schematic_strip_svg(days, stops, day_colors, width=width, height=min(height, 300), ink=ink, muted=muted, en=en)
 
     # Resolve real raster street basemap if provided (single day or trip overview)
     bm_uri = ""
@@ -167,7 +173,7 @@ def route_map(
             return x, y
 
     svg_parts: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="路线总览图">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{"Route Overview Map" if en else "路线总览图"}">',
         "<defs>",
         f'<clipPath id="map-clip"><rect x="0" y="0" width="{width}" height="{map_h}" rx="12"/></clipPath>',
         '<filter id="pin-shadow" x="-30%" y="-30%" width="160%" height="160%">'
@@ -393,7 +399,10 @@ def route_map(
         cx += 34 + _text_width(label, 11.5)
         if cx > width - 250:
             break
-    credit_txt = "© OpenStreetMap · OpenFreeMap · 实线主线 / 虚线备选" if bm_uri else "站序路线示意 · 虚线为可选支线"
+    if en:
+        credit_txt = "© OpenStreetMap · OpenFreeMap · Solid Main / Dashed Optional" if bm_uri else "Route Schematic · Dashed = Optional Detour"
+    else:
+        credit_txt = "© OpenStreetMap · OpenFreeMap · 实线主线 / 虚线备选" if bm_uri else "站序路线示意 · 虚线为可选支线"
     svg_parts.append(
         f'<text x="{width - 14}" y="{fy + 22:.1f}" text-anchor="end" font-family="PingFang SC,Microsoft YaHei,sans-serif" '
         f'font-size="10.5" fill="{muted}">{_e(credit_txt)}</text>'
@@ -411,6 +420,7 @@ def _schematic_strip_svg(
     height: int,
     ink: str,
     muted: str,
+    en: bool = False,
 ) -> str:
     """Clean horizontal schematic route strip when coordinates are not yet filled."""
     shown = stops[:10]
@@ -418,7 +428,7 @@ def _schematic_strip_svg(
     step = (width - 120) / max(1, n - 1) if n > 1 else 0
     cy = height * 0.48
     parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="站序示意图">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="{"Route Schematic" if en else "站序示意图"}">',
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="12" fill="#F6F3EC" stroke="#E4DFD5"/>',
     ]
     if n > 1:
@@ -434,7 +444,7 @@ def _schematic_strip_svg(
             f'font-size="11" font-weight="600" fill="{ink}">{_e(_short(s["name"], 12))}</text>'
         )
     parts.append(
-        f'<text x="{width - 16}" y="{height - 14}" text-anchor="end" font-size="10.5" fill="{muted}">待补全经纬度 · 当前按站序示意</text>'
+        f'<text x="{width - 16}" y="{height - 14}" text-anchor="end" font-size="10.5" fill="{muted}">{"Coordinates pending · stop order schematic" if en else "待补全经纬度 · 当前按站序示意"}</text>'
     )
     parts.append("</svg>")
     return "".join(parts)

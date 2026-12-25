@@ -48,7 +48,7 @@ Unlike cloud trip planners that stall on roaming data or generic markdown export
 ## Evidence on Hand
 
 - Demo trip dataset: `trips/demo-tokyo-yokohama-4d/trip.json` (4-day synthetic showcase exercising offline route maps, queue countdown, last-300m exit cards, transit-pass break-even, carry-on weight bar, optional skip-stop, and stay/airport rescue cards).
-- Automated regression suite: 300+ Python unittest cases + 15 Node.js frontend unit tests + offline 4-viewport Playwright verification.
+- Automated regression suite: 320+ Python unittest cases (incl. Draft 2020-12 JSON Schema checks) + 19 Node.js frontend unit tests + offline 4-viewport Playwright verification.
 
 ## Product Principles
 

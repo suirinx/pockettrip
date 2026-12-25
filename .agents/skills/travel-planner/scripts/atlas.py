@@ -18,6 +18,7 @@ from unicodedata import east_asian_width
 
 from atlas_data import MODES, coordinates, route_edges
 from atlas_layout import place_labels
+from stop_policy import is_en_lang
 
 MAP_W = 1216
 MAP_H = 1020
@@ -323,7 +324,7 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     ]
 
     # Basemap layer
-    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
+    is_en = is_en_lang(trip)
     mode_labels = MODES_EN if is_en else MODES
     credit = "Route Order Schematic · Dashed = Optional" if is_en else "站序路线示意 · 虚线为可选支线"
     basemap_uri = ""

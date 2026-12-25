@@ -1,0 +1,134 @@
+name: Release Demo Handbooks
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build & publish (e.g. v5.1.0)"
+        required: true
+        type: string
+      replace_existing:
+        description: "Explicitly overwrite assets on an already-published GitHub Release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync Python dependencies
+        run: uv sync --frozen
+
+      - name: Verify release tag commit & version parity
+        env:
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify --quiet "refs/tags/${REL_TAG}^{commit}" >/dev/null; then
+            echo "ERROR: Tag ${REL_TAG} does not exist in repository." >&2
+            exit 1
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          TAG_SHA="$(git rev-parse "refs/tags/${REL_TAG}^{commit}")"
+          if [ "$HEAD_SHA" != "$TAG_SHA" ]; then
+            echo "ERROR: Checked-out HEAD ($HEAD_SHA) does not match tag ${REL_TAG} ($TAG_SHA)." >&2
+            exit 1
+          fi
+          uv run --frozen python - "$REL_TAG" <<'PY'
+          import json, re, sys, tomllib
+          from pathlib import Path
+          tag_ver = sys.argv[1].lstrip("v")
+          py_ver = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          pkg_ver = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
+          lock_ver = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))["version"]
+          init_txt = Path("pockettrip/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'__version__\s*=\s*"([^"]+)"', init_txt)
+          init_ver = m.group(1) if m else ""
+          vers = {
+              "pyproject.toml": py_ver,
+              "package.json": pkg_ver,
+              "package-lock.json": lock_ver,
+              "pockettrip/__init__.py": init_ver,
+          }
+          if len(set(vers.values())) != 1 or py_ver != tag_ver:
+              raise SystemExit(f"Version mismatch for tag {sys.argv[1]}: {vers}")
+          print(f"Verified version parity: {tag_ver} == {vers}")
+          PY
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run full test suite
+        run: |
+          node --test .agents/skills/travel-planner/tests/test_handbook_js.cjs
+          uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py"
+
+      - name: Build & verify release demo artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for demo in \
+            trips/demo-tokyo-yokohama-4d-en/trip.json \
+            trips/demo-tokyo-yokohama-4d/trip.json \
+            trips/demo-minimal-1d/trip.json; do
+            uv run --frozen pockettrip validate "$demo"
+            uv run --frozen pockettrip draft "$demo" --no-basemaps
+            uv run --frozen pockettrip final "$demo" --confirmed --decision "Release build"
+            uv run --frozen pockettrip verify "$demo"
+          done
+
+          mkdir -p dist-release
+          cp "trips/demo-tokyo-yokohama-4d-en/定稿/行程总规划.html" "dist-release/PocketTrip-Tokyo-Demo-EN.html"
+          cp "trips/demo-tokyo-yokohama-4d/定稿/行程总规划.html" "dist-release/PocketTrip-Tokyo-Demo-ZH.html"
+          cp "trips/demo-minimal-1d/final/handbook.html" "dist-release/PocketTrip-Minimal-Starter-EN.html"
+          (cd dist-release && sha256sum *.html > SHA256SUMS.txt)
+          ls -lh dist-release
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+          REPLACE_EXISTING: ${{ inputs.replace_existing || 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+            if [ "$REPLACE_EXISTING" = "true" ]; then
+              gh release upload "$REL_TAG" dist-release/* --clobber
+            else
+              echo "ERROR: Release $REL_TAG already exists. Re-run workflow_dispatch with replace_existing=true to overwrite assets." >&2
+              exit 1
+            fi
+          else
+            gh release create "$REL_TAG" dist-release/* \
+              --title "PocketTrip $REL_TAG" \
+              --generate-notes
+          fi

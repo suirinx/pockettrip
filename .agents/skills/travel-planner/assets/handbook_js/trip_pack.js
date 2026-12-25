@@ -1,0 +1,668 @@
+/* Trip-Pack/v1 & legacy solo-ledger-draft/v1 portable restore parser for phone/device switching. */
+(function (factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else if (typeof __HB !== "undefined") __HB.tripPack = factory();
+})(function () {
+  /**
+   * Parse an imported JSON file: supports BOTH full `trip-pack/v1` (ledger + checkins + meals +
+   * purchases + flown flights) AND legacy `solo-ledger-draft/v1` (events[]).
+   */
+  function parseImportPayload(rawText, cfg) {
+    const c = cfg || {};
+    const expectedTripId = String(c.tripId || "").trim();
+    const legacyIds = Array.isArray(c.legacyTripIds) ? c.legacyTripIds.map(String) : [];
+    const expectedBase = String(c.baseCurrency || "CNY").trim().toUpperCase();
+    const isAllowed =
+      typeof c.isAllowedTripId === "function"
+        ? c.isAllowedTripId
+        : (got, exp, leg) => !exp || !got || got === exp || (Array.isArray(leg) && leg.includes(got));
+
+    let data;
+    try {
+      data = JSON.parse(String(rawText || ""));
+    } catch (_) {
+      return { ok: false, code: "bad_json" };
+    }
+
+    // Case 1: Full trip-pack/v1 (exported by exportTripPack)
+    if (data && !Array.isArray(data) && (data.schema === "trip-pack/v1" || (data.ledger && Array.isArray(data.ledger.events)))) {
+      const outerTid = typeof data.trip_id === "string" ? data.trip_id.trim() : "";
+      if (!outerTid) {
+        return { ok: false, code: "trip_id_mismatch", got: "", expected: expectedTripId };
+      }
+      if (!isAllowed(outerTid, expectedTripId, legacyIds)) {
+        return { ok: false, code: "trip_id_mismatch", got: outerTid, expected: expectedTripId };
+      }
+      const outerBase = data.base_currency ? String(data.base_currency).trim().toUpperCase() : "";
+      if (outerBase && expectedBase && outerBase !== expectedBase) {
+        return { ok: false, code: "currency_mismatch", got: outerBase, expected: expectedBase };
+      }
+      if (data.ledger !== undefined && data.ledger !== null) {
+        if (typeof data.ledger !== "object" || Array.isArray(data.ledger)) {
+          return { ok: false, code: "missing_data" };
+        }
+        const innerTid = typeof data.ledger.trip_id === "string" ? data.ledger.trip_id.trim() : "";
+        if (!innerTid || innerTid !== outerTid || !isAllowed(innerTid, expectedTripId, legacyIds)) {
+          return { ok: false, code: "trip_id_mismatch", got: innerTid, expected: outerTid || expectedTripId };
+        }
+        const innerBase = data.ledger.base_currency ? String(data.ledger.base_currency).trim().toUpperCase() : "";
+        if (innerBase && expectedBase && innerBase !== expectedBase) {
+          return { ok: false, code: "currency_mismatch", got: innerBase, expected: expectedBase };
+        }
+        if (outerBase && innerBase && outerBase !== innerBase) {
+          return { ok: false, code: "currency_mismatch", got: innerBase, expected: outerBase };
+        }
+        if (data.ledger.events !== undefined && !Array.isArray(data.ledger.events)) {
+          return { ok: false, code: "missing_data" };
+        }
+      }
+      const ledgerOmitted = data.ledger === null || data.ledger === undefined;
+      const ledgerOmittedReason =
+        ledgerOmitted && typeof data.ledger_omitted_reason === "string"
+          ? data.ledger_omitted_reason.trim()
+          : "";
+      const ledgerEvents = !ledgerOmitted && Array.isArray(data.ledger && data.ledger.events) ? data.ledger.events : [];
+      for (const secName of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids"]) {
+        if (data[secName] !== undefined && data[secName] !== null && !Array.isArray(data[secName])) {
+          return { ok: false, code: "malformed_progress_section", section: secName };
+        }
+      }
+      const checkins = Array.isArray(data.checkins) ? data.checkins : [];
+      const mealChoices = Array.isArray(data.meal_choices) ? data.meal_choices : [];
+      const purchases = Array.isArray(data.purchases) ? data.purchases : [];
+      const flownFlights = Array.isArray(data.flown_flights) ? data.flown_flights : [];
+      const flownFlightIds = Array.isArray(data.flown_flight_ids) ? data.flown_flight_ids : [];
+      return {
+        ok: true,
+        kind: "trip-pack",
+        ledgerOmitted,
+        ledgerOmittedReason,
+        ledgerEvents,
+        checkins,
+        mealChoices,
+        purchases,
+        flownFlights,
+        flownFlightIds,
+      };
+    }
+
+    // Case 2: Legacy solo-ledger-draft/v1 or bare events array
+    const incoming = Array.isArray(data) ? data : data && Array.isArray(data.events) ? data.events : null;
+    if (!incoming) {
+      return { ok: false, code: "missing_data" };
+    }
+    const draftTid = data && !Array.isArray(data) && data.trip_id != null ? String(data.trip_id).trim() : "";
+    if (!isAllowed(draftTid, expectedTripId, legacyIds)) {
+      return { ok: false, code: "trip_id_mismatch", got: draftTid, expected: expectedTripId };
+    }
+    const draftBase = data && !Array.isArray(data) && data.base_currency ? String(data.base_currency).trim().toUpperCase() : "";
+    if (draftBase && expectedBase && draftBase !== expectedBase) {
+      return { ok: false, code: "currency_mismatch", got: draftBase, expected: expectedBase };
+    }
+    return {
+      ok: true,
+      kind: "ledger-draft",
+      ledgerEvents: incoming,
+      checkins: [],
+      mealChoices: [],
+      purchases: [],
+      flownFlights: [],
+      flownFlightIds: [],
+    };
+  }
+
+  /**
+   * Merge imported trip-pack check-ins into the local doneMap keyed by composite `day_id:stop:stop_id`.
+   * - When `day_id` is supplied and `knownKeyLookup` is provided, requires an EXACT match (NEVER falls back to bare `stop_id`).
+   * - Bare-ID fallback is allowed ONLY for legacy records omitting `day_id` when a unique target exists.
+   * - Reports invalid and unresolved records explicitly.
+   */
+  function mergeRestoredCheckins(currentDoneMap, checkins, knownKeyLookup) {
+    const next = Object.assign({}, currentDoneMap || {});
+    let applied = 0;
+    let invalid = 0;
+    const unresolved = [];
+    for (const rec of checkins || []) {
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        invalid++;
+        continue;
+      }
+      const sid = String(rec.stop_id || "").trim();
+      const did = String(rec.day_id || "").trim();
+      const st = String(rec.state || "").trim().toLowerCase();
+      if (!sid || (st !== "skipped" && st !== "done" && st !== "visited")) {
+        invalid++;
+        continue;
+      }
+      const composite = did ? `${did}:stop:${sid}` : sid;
+      let targetKey = composite;
+      if (typeof knownKeyLookup === "function") {
+        targetKey = did ? knownKeyLookup(composite) : knownKeyLookup(sid);
+        if (!targetKey) {
+          unresolved.push({ day_id: did, stop_id: sid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
+          continue;
+        }
+      }
+      if (st === "skipped") {
+        next[targetKey] = { state: "skipped" };
+        applied++;
+      } else {
+        const visitedAt = typeof rec.visited_at === "string" ? rec.visited_at.trim() : "";
+        next[targetKey] = visitedAt
+          ? { state: "visited", visited_at: visitedAt }
+          : { state: "visited" };
+        applied++;
+      }
+    }
+    return { doneMap: next, applied, invalid, unresolved };
+  }
+
+  /**
+   * Merge imported trip-pack meal choices into mealChoices map.
+   * Requires exact match when `day_id` is supplied; reports invalid and unresolved records.
+   */
+  function mergeRestoredMeals(currentMeals, mealChoices, knownMealLookup) {
+    const next = Object.assign({}, currentMeals || {});
+    let applied = 0;
+    let invalid = 0;
+    const unresolved = [];
+    for (const rec of mealChoices || []) {
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        invalid++;
+        continue;
+      }
+      const mid = String(rec.meal_id || "").trim();
+      const did = String(rec.day_id || "").trim();
+      const cid = String(rec.cand_id || "").trim();
+      if (!mid || !cid) {
+        invalid++;
+        continue;
+      }
+      const composite = did ? `${did}:meal:${mid}` : mid;
+      let targetKey = composite;
+      if (typeof knownMealLookup === "function") {
+        targetKey = did ? knownMealLookup(composite) : knownMealLookup(mid);
+        if (!targetKey) {
+          unresolved.push({ day_id: did, meal_id: mid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
+          continue;
+        }
+      }
+      next[targetKey] = cid;
+      applied++;
+    }
+    return { mealChoices: next, applied, invalid, unresolved };
+  }
+
+  /**
+   * Merge imported trip-pack shopping purchases into shopBought map.
+   */
+  function mergeRestoredPurchases(currentShop, purchases, knownItemLookup) {
+    const next = Object.assign({}, currentShop || {});
+    let applied = 0;
+    let invalid = 0;
+    const unresolved = [];
+    for (const rec of purchases || []) {
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+        invalid++;
+        continue;
+      }
+      const iid = String(rec.item_id || "").trim();
+      if (!iid) {
+        invalid++;
+        continue;
+      }
+      if (rec.qty !== undefined && rec.qty !== null) {
+        const qn = Number(rec.qty);
+        if (!Number.isInteger(qn) || qn < 1) {
+          invalid++;
+          continue;
+        }
+      }
+      let targetId = iid;
+      if (typeof knownItemLookup === "function") {
+        targetId = knownItemLookup(iid);
+        if (!targetId) {
+          unresolved.push({ item_id: iid, reason: "missing_item" });
+          continue;
+        }
+      }
+      const qty = Number(rec.qty);
+      next[targetId] = Number.isInteger(qty) && qty > 1 ? qty : true;
+      applied++;
+    }
+    return { shopBought: next, applied, invalid, unresolved };
+  }
+
+  function _applyPendingDeltas(baseMap, sectionDeltas) {
+    const out = Object.assign({}, baseMap || {});
+    if (!sectionDeltas || typeof sectionDeltas !== "object") return out;
+    if (sectionDeltas instanceof Map) {
+      for (const [k, d] of sectionDeltas.entries()) {
+        if (!d || typeof d !== "object") continue;
+        if (d.op === "delete") delete out[k];
+        else if (d.op === "set") out[k] = d.value;
+      }
+      return out;
+    }
+    for (const [k, d] of Object.entries(sectionDeltas)) {
+      if (!d || typeof d !== "object") continue;
+      if (d.op === "delete") delete out[k];
+      else if (d.op === "set") out[k] = d.value;
+    }
+    return out;
+  }
+
+  function _readDurableMapStrict(storage, key) {
+    if (!storage || !key) {
+      return { ok: false, map: {}, status: "storage_unreadable", error: "storage_unavailable" };
+    }
+    let raw = null;
+    if (typeof storage.readDurableRaw === "function") {
+      const r = storage.readDurableRaw(key);
+      if (!r || !r.ok) {
+        return {
+          ok: false,
+          map: {},
+          status: (r && (r.reason || r.status)) || "storage_unreadable",
+          error: (r && r.error) || "storage_unreadable",
+        };
+      }
+      raw = r.value;
+    } else if (typeof storage.getItem === "function") {
+      try {
+        raw = storage.getItem(key);
+      } catch (err) {
+        return {
+          ok: false,
+          map: {},
+          status: "storage_unreadable",
+          error: String(err && err.message ? err.message : err),
+        };
+      }
+    } else {
+      return { ok: false, map: {}, status: "storage_unreadable", error: "storage_unavailable" };
+    }
+    if (raw === null || raw === undefined || raw === "") {
+      return { ok: true, map: {} };
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ok: true, map: Object.assign({}, parsed) };
+      }
+      return { ok: false, map: {}, status: "corrupt_progress_map", error: "not_an_object" };
+    } catch (err) {
+      return {
+        ok: false,
+        map: {},
+        status: "corrupt_progress_map",
+        error: String(err && err.message ? err.message : "bad_json"),
+      };
+    }
+  }
+
+  function _writeDurableMap(storage, key, obj, persistErrors) {
+    if (!storage || !key) {
+      persistErrors.push({ key, status: "write_failed", error: "storage_unavailable" });
+      return false;
+    }
+    const serialized = JSON.stringify(obj);
+    if (typeof storage.writeDurableRaw === "function") {
+      const wr = storage.writeDurableRaw(key, serialized);
+      if (!wr || !wr.ok || wr.persisted === false) {
+        persistErrors.push({ key, status: (wr && wr.status) || "write_failed", error: wr && wr.error });
+        return false;
+      }
+      return true;
+    }
+    if (typeof storage.setItem !== "function") {
+      persistErrors.push({ key, status: "write_failed", error: "storage_unavailable" });
+      return false;
+    }
+    try {
+      const wr = storage.setItem(key, serialized);
+      if (wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false)) {
+        persistErrors.push({ key, status: wr.status || "write_failed", error: wr.error });
+        return false;
+      }
+      return true;
+    } catch (err) {
+      persistErrors.push({ key, status: "write_failed", error: String(err && err.message ? err.message : err) });
+      return false;
+    }
+  }
+
+  function _removeDurableMap(storage, key, persistErrors) {
+    if (!storage || !key) {
+      persistErrors.push({ key, status: "remove_failed", error: "storage_unavailable" });
+      return false;
+    }
+    if (typeof storage.removeDurableRaw === "function") {
+      const wr = storage.removeDurableRaw(key);
+      if (!wr || !wr.ok || wr.persisted === false) {
+        persistErrors.push({ key, status: (wr && wr.status) || "remove_failed", error: wr && wr.error });
+        return false;
+      }
+      return true;
+    }
+    if (typeof storage.removeItem === "function") {
+      try {
+        const wr = storage.removeItem(key);
+        if (wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false)) {
+          persistErrors.push({ key, status: wr.status || "remove_failed", error: wr.error });
+          return false;
+        }
+        return true;
+      } catch (err) {
+        persistErrors.push({ key, status: "remove_failed", error: String(err && err.message ? err.message : err) });
+        return false;
+      }
+    }
+    return _writeDurableMap(storage, key, {}, persistErrors);
+  }
+
+  async function _withProgressLock(locks, lockName, fn) {
+    if (locks && typeof locks.request === "function") {
+      try {
+        const res = await locks.request(lockName, { mode: "exclusive" }, async () => fn());
+        return Object.assign({}, res, { degraded: false });
+      } catch (err) {
+        const name = err && err.name ? String(err.name) : "";
+        if (name !== "SecurityError" && name !== "NotSupportedError" && name !== "TypeError") {
+          throw err;
+        }
+      }
+    }
+    return Object.assign({}, fn(), { degraded: true });
+  }
+
+  /**
+   * Read the authoritative effective progress map for export/inspection:
+   * reads durable storage strictly (never shadowed by stale whole-map dirtyKeys) and replays
+   * only this tab's unpersisted entry-level pendingDeltas on top.
+   */
+  function readEffectiveProgressMap(storage, key, pendingDeltas, fallbackMap) {
+    const secDeltas = pendingDeltas && pendingDeltas[key];
+    const dur = _readDurableMapStrict(storage, key);
+    if (dur.ok) {
+      return _applyPendingDeltas(dur.map, secDeltas);
+    }
+    return _applyPendingDeltas(fallbackMap || {}, secDeltas);
+  }
+
+  /**
+   * Apply a single-section entry-level progress mutation under the SAME per-trip exclusive Web Lock
+   * used by Trip Pack restoration so ordinary edits NEVER clobber concurrent tabs or restored records.
+   *
+   * `mutator(liveMap)` returns `{ map, entryDeltas?, clearSection? }`.
+   */
+  async function mutateProgressSectionLocked(storage, lockName, sectionKey, mutator, opts) {
+    const o = opts || {};
+    const pendingDeltas = o.pendingDeltas || null;
+    const fallbackMap = o.fallbackMap || {};
+    const locks =
+      o.locks !== undefined
+        ? o.locks
+        : typeof navigator !== "undefined" && navigator && navigator.locks
+        ? navigator.locks
+        : null;
+
+    return _withProgressLock(locks, String(lockName || "travel-progress:default"), () => {
+      const persistErrors = [];
+      const dur = _readDurableMapStrict(storage, sectionKey);
+      const secPending = pendingDeltas && pendingDeltas[sectionKey];
+      const baseMap = dur.ok ? _applyPendingDeltas(dur.map, secPending) : _applyPendingDeltas(fallbackMap, secPending);
+      const outcome = typeof mutator === "function" ? mutator(Object.assign({}, baseMap)) || {} : {};
+      const nextMap = outcome.map && typeof outcome.map === "object" ? outcome.map : baseMap;
+      const entryDeltas = outcome.entryDeltas && typeof outcome.entryDeltas === "object" ? outcome.entryDeltas : null;
+      const clearSection = Boolean(outcome.clearSection);
+
+      const recordPending = () => {
+        if (!pendingDeltas) return;
+        if (clearSection) {
+          delete pendingDeltas[sectionKey];
+          return;
+        }
+        if (entryDeltas) {
+          if (!pendingDeltas[sectionKey]) pendingDeltas[sectionKey] = Object.create(null);
+          for (const [ek, delta] of Object.entries(entryDeltas)) {
+            pendingDeltas[sectionKey][ek] = delta;
+          }
+        }
+      };
+
+      if (!dur.ok) {
+        recordPending();
+        persistErrors.push({ key: sectionKey, status: dur.status || "storage_unreadable", error: dur.error });
+        return {
+          ok: false,
+          persisted: false,
+          map: nextMap,
+          persistErrors,
+          result: outcome.result,
+        };
+      }
+
+      const wrote = clearSection
+        ? _removeDurableMap(storage, sectionKey, persistErrors)
+        : _writeDurableMap(storage, sectionKey, nextMap, persistErrors);
+      if (wrote) {
+        if (pendingDeltas) delete pendingDeltas[sectionKey];
+        return {
+          ok: true,
+          persisted: true,
+          map: nextMap,
+          persistErrors: [],
+          result: outcome.result,
+        };
+      }
+      recordPending();
+      return {
+        ok: false,
+        persisted: false,
+        map: nextMap,
+        persistErrors,
+        result: outcome.result,
+      };
+    });
+  }
+
+  /**
+   * Commit trip-pack progress restoration under coordinated exclusive locking (Web Locks when available).
+   * - Reads durable storage STRICTLY (never shadowed by stale dirty whole-map caches) inside the lock.
+   * - Replays this tab's entry-level pendingDeltas before merging imported records so neither Tab B's
+   *   durable writes nor Tab A's quota-deferred entry edits are ever lost.
+   * - Blocks persistence whenever the durable read cannot be trusted (unreadable or corrupt).
+   * - Skips writing sections whose imported array is absent/empty.
+   * - Returns exact applied, invalid, and unresolved counts across all 4 sections.
+   */
+  async function commitProgressRestoreLocked(storage, keys, parsed, opts) {
+    const k = keys || {};
+    const p = parsed || {};
+    const o = opts || {};
+    const cur = o.currentMaps || {};
+    const pendingDeltas = o.pendingDeltas || null;
+    const locks =
+      o.locks !== undefined
+        ? o.locks
+        : typeof navigator !== "undefined" && navigator && navigator.locks
+        ? navigator.locks
+        : null;
+    const lockName = String(k.lockName || "travel-progress:default");
+
+    const runCritical = () => {
+      const persistErrors = [];
+
+      const loadSection = (secKey, fallbackObj, hasIncoming) => {
+        const dur = _readDurableMapStrict(storage, secKey);
+        const secPending = pendingDeltas && pendingDeltas[secKey];
+        if (!dur.ok) {
+          if (hasIncoming) {
+            persistErrors.push({ key: secKey, status: dur.status || "storage_unreadable", error: dur.error });
+          }
+          return {
+            canPersist: false,
+            map: _applyPendingDeltas(fallbackObj || {}, secPending),
+          };
+        }
+        return {
+          canPersist: true,
+          map: _applyPendingDeltas(dur.map, secPending),
+        };
+      };
+
+      const hasInCheckins = Array.isArray(p.checkins) && p.checkins.length > 0;
+      const doneSec = loadSection(k.doneKey, cur.doneStops, hasInCheckins);
+      let liveDone = doneSec.map;
+      let ckApplied = 0, ckInvalid = 0;
+      let ckUnresolved = [];
+      if (hasInCheckins) {
+        const ckRes = mergeRestoredCheckins(liveDone, p.checkins, o.resolveStopKey);
+        ckApplied = ckRes.applied;
+        ckInvalid = ckRes.invalid;
+        ckUnresolved = ckRes.unresolved;
+        if (ckApplied > 0) {
+          liveDone = ckRes.doneMap;
+          if (doneSec.canPersist) {
+            if (_writeDurableMap(storage, k.doneKey, liveDone, persistErrors) && pendingDeltas) {
+              delete pendingDeltas[k.doneKey];
+            }
+          }
+        }
+      }
+
+      const hasInMeals = Array.isArray(p.mealChoices) && p.mealChoices.length > 0;
+      const mealSec = loadSection(k.mealChoiceKey, cur.mealChoices, hasInMeals);
+      let liveMeals = mealSec.map;
+      let mlApplied = 0, mlInvalid = 0;
+      let mlUnresolved = [];
+      if (hasInMeals) {
+        const mlRes = mergeRestoredMeals(liveMeals, p.mealChoices, o.resolveMealKey);
+        mlApplied = mlRes.applied;
+        mlInvalid = mlRes.invalid;
+        mlUnresolved = mlRes.unresolved;
+        if (mlApplied > 0) {
+          liveMeals = mlRes.mealChoices;
+          if (mealSec.canPersist) {
+            if (_writeDurableMap(storage, k.mealChoiceKey, liveMeals, persistErrors) && pendingDeltas) {
+              delete pendingDeltas[k.mealChoiceKey];
+            }
+          }
+        }
+      }
+
+      const hasInShop = Array.isArray(p.purchases) && p.purchases.length > 0;
+      const shopSec = loadSection(k.shopKey, cur.shopSaved, hasInShop);
+      let liveShop = shopSec.map;
+      let shApplied = 0, shInvalid = 0;
+      let shUnresolved = [];
+      if (hasInShop) {
+        const shRes = mergeRestoredPurchases(liveShop, p.purchases, o.resolveItemKey);
+        shApplied = shRes.applied;
+        shInvalid = shRes.invalid;
+        shUnresolved = shRes.unresolved;
+        if (shApplied > 0) {
+          liveShop = shRes.shopBought;
+          if (shopSec.canPersist) {
+            if (_writeDurableMap(storage, k.shopKey, liveShop, persistErrors) && pendingDeltas) {
+              delete pendingDeltas[k.shopKey];
+            }
+          }
+        }
+      }
+
+      const inFlights = Array.isArray(p.flownFlights) ? p.flownFlights : [];
+      const inFlightIds = Array.isArray(p.flownFlightIds) ? p.flownFlightIds : [];
+      const hasInFlown = inFlights.length > 0 || inFlightIds.length > 0;
+      const flownSec = loadSection(k.flownKey, cur.flownSaved, hasInFlown);
+      let liveFlown = flownSec.map;
+      let flApplied = 0, flInvalid = 0;
+      const flUnresolved = [];
+      if (hasInFlown) {
+        const nextFlown = Object.assign({}, liveFlown);
+        for (const f of inFlights) {
+          if (!f || typeof f !== "object" || Array.isArray(f) || !String(f.flight_id || "").trim()) {
+            flInvalid++;
+            continue;
+          }
+          const fid = String(f.flight_id).trim();
+          const targetFid = typeof o.resolveFlightKey === "function" ? o.resolveFlightKey(fid) : fid;
+          if (!targetFid) {
+            flUnresolved.push({ flight_id: fid, reason: "missing_flight" });
+            continue;
+          }
+          nextFlown[targetFid] = Object.assign({}, f, { flight_id: targetFid });
+          flApplied++;
+        }
+        for (const rawFid of inFlightIds) {
+          const fid = typeof rawFid === "string" ? rawFid.trim() : "";
+          if (!fid) {
+            flInvalid++;
+            continue;
+          }
+          const targetFid = typeof o.resolveFlightKey === "function" ? o.resolveFlightKey(fid) : fid;
+          if (!targetFid) {
+            flUnresolved.push({ flight_id: fid, reason: "missing_flight" });
+            continue;
+          }
+          if (!nextFlown[targetFid]) {
+            nextFlown[targetFid] = true;
+            flApplied++;
+          }
+        }
+        if (flApplied > 0) {
+          liveFlown = nextFlown;
+          if (flownSec.canPersist) {
+            if (_writeDurableMap(storage, k.flownKey, liveFlown, persistErrors) && pendingDeltas) {
+              delete pendingDeltas[k.flownKey];
+            }
+          }
+        }
+      }
+
+      const invalidTotal = ckInvalid + mlInvalid + shInvalid + flInvalid;
+      const unresolvedTotal = ckUnresolved.length + mlUnresolved.length + shUnresolved.length + flUnresolved.length;
+      return {
+        ok: persistErrors.length === 0,
+        persisted: persistErrors.length === 0,
+        persistErrors,
+        doneMap: liveDone,
+        mealChoices: liveMeals,
+        shopBought: liveShop,
+        flownSaved: liveFlown,
+        applied: {
+          checkins: ckApplied,
+          meals: mlApplied,
+          purchases: shApplied,
+          flown: flApplied,
+        },
+        invalid: {
+          checkins: ckInvalid,
+          meals: mlInvalid,
+          purchases: shInvalid,
+          flown: flInvalid,
+          total: invalidTotal,
+        },
+        unresolved: {
+          checkins: ckUnresolved,
+          meals: mlUnresolved,
+          purchases: shUnresolved,
+          flown: flUnresolved,
+          total: unresolvedTotal,
+        },
+      };
+    };
+
+    return _withProgressLock(locks, lockName, runCritical);
+  }
+
+  return {
+    parseImportPayload,
+    mergeRestoredCheckins,
+    mergeRestoredMeals,
+    mergeRestoredPurchases,
+    readEffectiveProgressMap,
+    mutateProgressSectionLocked,
+    commitProgressRestoreLocked,
+  };
+});

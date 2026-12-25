@@ -26,6 +26,8 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
+from stop_policy import safe_public_trip_token
+
 __all__ = [
     "TripIdentity",
     "TripIdentityError",
@@ -55,12 +57,30 @@ class TripIdentity:
     source: str = "trip_id"
 
     @property
+    def public_trip_id(self) -> str:
+        return safe_public_trip_token(self.trip_id)
+
+    @property
+    def public_legacy_ids(self) -> tuple[str, ...]:
+        seen: list[str] = []
+        pub_main = self.public_trip_id
+        for alias in self.legacy_ids:
+            tok = safe_public_trip_token(alias)
+            if tok and tok != pub_main and tok not in seen:
+                seen.append(tok)
+        return tuple(seen)
+
+    @property
     def all_ids(self) -> tuple[str, ...]:
         return (self.trip_id, *self.legacy_ids)
 
     def accepts(self, claimed_id: Any) -> bool:
         text = str(claimed_id or "").strip()
-        return bool(text) and text in self.all_ids
+        if not text:
+            return False
+        if text in self.all_ids:
+            return True
+        return text == self.public_trip_id or text in self.public_legacy_ids
 
 
 def derive_legacy_ledger_id(trip: Mapping[str, Any]) -> str:

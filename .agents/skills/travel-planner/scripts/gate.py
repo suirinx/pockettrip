@@ -32,6 +32,7 @@ import tempfile
 from typing import Any
 
 from route_legs import effective_day_legs
+from stop_policy import is_cancelled_status, is_optional_stop
 
 try:  # v5 shared primitives (fsync + Windows replace retry; strict reads never mask corrupt files)
     from io_primitives import CorruptStateError, atomic_write_json as _io_atomic_write_json, read_json_strict_or_missing
@@ -61,11 +62,13 @@ except ImportError:  # pragma: no cover - defensive fallback
     _assert_no_link_ancestors = None
 
 REVIEW_DIR_NAME = ".review"
-DIGEST_VERSION = 3
+DIGEST_VERSION = 4
+V3_DIGEST_VERSION = 3
 LEGACY_DIGEST_VERSION = 2
 SOURCE_DIGEST_VERSION = 1
 TRIP_SOURCE_NAMES: tuple[str, ...] = ("trip.json", "行程.json")
 DEFAULT_REQUIRED_ROLES: tuple[str, ...] = ("proposal_pdf", "overview_png", "interactive_map_html")
+OPTIONAL_NA_VERIFY_CHECK_CODES: frozenset[str] = frozenset({"meal_single_select", "done_auto_group"})
 
 _FLIGHT_DECISION_FIELDS: tuple[str, ...] = (
     "carrier",
@@ -132,7 +135,7 @@ _STOP_V3_FIELDS: tuple[str, ...] = (
     "fixed_order",
 )
 REQUIRED_VERIFY_WIDTHS: tuple[int, ...] = (360, 390, 412, 1440)
-REQUIRED_VERIFY_CHECK_CODES: tuple[str, ...] = (
+V3_REQUIRED_VERIFY_CHECK_CODES: tuple[str, ...] = (
     "viewport_sweep",
     "nav_from_current_location",
     "mobile_day1_screen1",
@@ -141,6 +144,49 @@ REQUIRED_VERIFY_CHECK_CODES: tuple[str, ...] = (
     "dark_mode_toggle",
     "offline_map",
     "source_digest",
+)
+REQUIRED_VERIFY_CHECK_CODES: tuple[str, ...] = (
+    "viewport_sweep",
+    "nav_from_current_location",
+    "mobile_day1_screen1",
+    "meal_single_select",
+    "done_auto_group",
+    "dark_mode_toggle",
+    "offline_map",
+    "privacy",
+    "hash_routing",
+    "source_digest",
+)
+_BYPASS_LEG_V4_FIELDS: tuple[str, ...] = (
+    "bypass_id",
+    "leg_id",
+    "from",
+    "to",
+    "from_stop_id",
+    "to_stop_id",
+    "skip_stop_ids",
+    "mode",
+    "line",
+    "arrive_by",
+    "arrive_date",
+    "anchor_kind",
+    "duration_min",
+    "buffer_min",
+    "last_departure",
+    "last_service",
+    "basis",
+    "deadline_iso",
+    "arrive_by_hard",
+    "origin_zone",
+    "destination_zone",
+    "origin_iata",
+    "destination_iata",
+    "arrive_offset",
+    "same_timezone",
+    "flight_id",
+    "after_flight_id",
+    "fare_minor",
+    "currency",
 )
 
 _CANCELLED_STATUS_RE = re.compile(
@@ -226,9 +272,10 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
     ``version=2`` reproduces the frozen v4.x snapshot byte-for-byte (used ONLY by the one-time
     v2 upgrade validator); ``version=3`` (default) additionally covers reminder-driving hard moments.
     """
-    if version not in (LEGACY_DIGEST_VERSION, DIGEST_VERSION):
+    if version not in (LEGACY_DIGEST_VERSION, V3_DIGEST_VERSION, DIGEST_VERSION):
         raise ValueError(f"unsupported digest version: {version}")
     v3 = version >= 3
+    v4 = version >= 4
     days_snap = []
     for day in trip.get("days") or []:
         if not isinstance(day, dict):
@@ -246,7 +293,7 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
                 "lat": round(float(s["lat"]), 5) if isinstance(s.get("lat"), (int, float)) and not isinstance(s.get("lat"), bool) else None,
                 "lon": round(float(s["lon"]), 5) if isinstance(s.get("lon"), (int, float)) and not isinstance(s.get("lon"), bool) else None,
                 "deadline": s.get("deadline"),
-                "optional": bool(s.get("optional")),
+                "optional": is_optional_stop(s) if v4 else bool(s.get("optional")),
                 "link_from": s.get("link_from"),
                 "rejoin": s.get("rejoin"),
                 "leg_mode": leg.get("mode"),
@@ -257,6 +304,10 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
                 stop_rec["hard_end"] = s.get("hard_end")
             if v3:
                 stop_rec.update(_present(s, _STOP_V3_FIELDS))
+            if v4 and s.get("optional") is False:
+                stop_rec["optional_explicit"] = False
+            if v4 and _is_cancelled_status(s.get("status")):
+                stop_rec["cancelled"] = True
             stops_snap.append(stop_rec)
         legs_snap = []
         for rl in effective_day_legs(day):
@@ -279,7 +330,7 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
                 if v3:
                     leg_rec.update(_present(rl, _LEG_V3_FIELDS))
                 legs_snap.append(leg_rec)
-        days_snap.append({
+        day_entry: dict[str, Any] = {
             "date": day.get("date"),
             "city": day.get("city"),
             "stay_id": day.get("stay_id"),
@@ -287,7 +338,15 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
             "zone": day.get("zone"),
             "stops": stops_snap,
             "route_legs": legs_snap,
-        })
+        }
+        if v4:
+            bypass_snap = []
+            for bl in day.get("bypass_legs") or []:
+                if isinstance(bl, dict):
+                    bypass_snap.append(_present(bl, _BYPASS_LEG_V4_FIELDS))
+            if bypass_snap:
+                day_entry["bypass_legs"] = bypass_snap
+        days_snap.append(day_entry)
 
     # Budget range & hotel tier structure are decision-critical; typos/theme/art/sources.checked/actuals are not.
     budget = trip.get("budget")
@@ -323,7 +382,7 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
         if not isinstance(b, dict):
             continue
         bk_rec: dict[str, Any] = {
-            "id": b.get("id"),
+            "id": (b.get("id") or b.get("booking_id")) if v4 else b.get("id"),
             "name": b.get("name"),
             "when": b.get("when"),
             "requirement": b.get("requirement"),
@@ -342,7 +401,7 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
         if v3:
             f_rec.update(_present(f, _FLIGHT_V3_FIELDS))
         flights_snap.append(f_rec)
-    return {
+    snap: dict[str, Any] = {
         "digest_version": version,
         "days": days_snap,
         "budget": budget_snap,
@@ -351,11 +410,19 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
         "bookings": bookings_snap,
         "flights": flights_snap,
     }
+    if v4:
+        snap["home_zone"] = str(trip.get("home_zone") or "Asia/Shanghai")
+    return snap
 
 
 def plan_digest(trip: dict[str, Any]) -> str:
-    """Current (v3) V1 approval digest."""
+    """Current (v4) V1 approval digest covering effective stop optionality & bypass_legs."""
     return _canonical_hash(_approval_snapshot(trip, version=DIGEST_VERSION))[:24]
+
+
+def legacy_plan_digest_v3(trip: dict[str, Any]) -> str:
+    """Frozen v5.0 (digest_version=3) approval digest for backward-compatible receipt upgrades."""
+    return _canonical_hash(_approval_snapshot(trip, version=V3_DIGEST_VERSION))[:24]
 
 
 def legacy_plan_digest_v2(trip: dict[str, Any]) -> str:
@@ -766,7 +833,7 @@ def check_v2_upgrade(
         if conf_opt and eff_opt != conf_opt and _match_option(reviewed_opts, eff_opt) is not _match_option(reviewed_opts, conf_opt):
             return False, f"所选备选方案「{eff_opt}」与原确认的「{conf_opt}」不一致", None
 
-    # (2) legacy full build input digest == original manifest
+    # (2) legacy full build input digest + source integrity == original manifest
     m_path = build_manifest_path(trip_dir, "full")
     manifest, err = _read_review_json(m_path)
     if manifest is None:
@@ -783,7 +850,7 @@ def check_v2_upgrade(
         prev_up = prev_v3.get("upgraded_from") if isinstance(prev_v3, dict) else None
         if not (
             isinstance(prev_v3, dict)
-            and prev_v3.get("digest_version") == DIGEST_VERSION
+            and prev_v3.get("digest_version") in (V3_DIGEST_VERSION, DIGEST_VERSION)
             and str(prev_v3.get("plan_digest") or "") == manifest_plan_dig
             and isinstance(prev_up, dict)
             and prev_up.get("digest_version") == LEGACY_DIGEST_VERSION
@@ -791,15 +858,20 @@ def check_v2_upgrade(
             and str(prev_up.get("receipt_sha256") or "") == old_v2_sha
         ):
             return False, "原构建清单与旧 v2 计划摘要不一致", None
-        if isinstance(manifest.get("source"), dict) and check_source_against_manifest(trip_dir, manifest):
-            return False, "原构建清单记录的源数据摘要与当前行程不一致（定稿后行程已被修改）", None
         expected_chain_digest = manifest_plan_dig
+    else:
+        if manifest.get("digest_version") not in (None, LEGACY_DIGEST_VERSION):
+            return False, "原构建清单 digest_version 与 v2 审阅记录不一致", None
+    if not isinstance(manifest.get("source"), dict):
+        return False, "原构建清单缺少 source 源数据绑定记录，必须重新审阅确认", None
+    if check_source_against_manifest(trip_dir, manifest):
+        return False, "原构建清单记录的源数据摘要与当前行程不一致（定稿后行程已被修改）", None
     legacy_build = legacy_build_input_digest_v2(trip)
     if not manifest.get("build_input_digest") or str(manifest.get("build_input_digest")) != legacy_build:
         return False, "当前行程按旧版规则计算的完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
     manifest_sha = file_sha256(m_path)
 
-    # (3) manifest <-> successful verify receipt
+    # (3) manifest <-> on-disk handbook HTML <-> complete verified receipt (full v3 parity)
     v_path = verify_receipt_path(trip_dir, "full")
     vrec, err = _read_review_json(v_path)
     if vrec is None:
@@ -807,25 +879,48 @@ def check_v2_upgrade(
     summary = vrec.get("summary") if isinstance(vrec.get("summary"), dict) else {}
     files_map = manifest.get("files") if isinstance(manifest.get("files"), dict) else {}
     html_rel = str(vrec.get("html_rel") or "").replace("\\", "/")
-    html_entry = next(
-        (e for e in files_map.values() if isinstance(e, dict) and str(e.get("path") or "").replace("\\", "/") == html_rel),
-        None,
-    )
+    html_entry = files_map.get("handbook_html") if isinstance(files_map.get("handbook_html"), dict) else None
+    if html_entry is None or str(html_entry.get("path") or "").replace("\\", "/") != html_rel:
+        return False, "原构建清单缺少匹配的 handbook_html 记录，无法继承 v2 确认", None
+    html_disk_path = _resolve_receipt_member(trip_dir, html_rel)
+    if html_disk_path is None or not html_disk_path.is_file() or _is_link_or_junction(html_disk_path):
+        return False, f"原定稿 HTML 文件缺失或不安全（{html_rel}），无法继承 v2 确认", None
+    actual_html_sha = file_sha256(html_disk_path)
+    recorded_html_sha = str(html_entry.get("sha256") or "")
+    if not recorded_html_sha or actual_html_sha != recorded_html_sha:
+        return False, "原定稿 HTML 文件内容已变更（与构建清单 SHA-256 不一致），无法继承 v2 确认", None
+
     check_codes = summary.get("check_codes") if isinstance(summary.get("check_codes"), dict) else {}
+    exp_meal, exp_done_grp = _trip_verify_applicability(trip)
+    hist_checks_ok = True
+    for req_code in V3_REQUIRED_VERIFY_CHECK_CODES:
+        val = str(check_codes.get(req_code) or "").upper()
+        if val == "PASS":
+            continue
+        if req_code == "meal_single_select" and val == "NA" and exp_meal is not True:
+            continue
+        if req_code == "done_auto_group" and val == "NA" and exp_done_grp is not True:
+            continue
+        hist_checks_ok = False
+        break
+    if any(str(v).upper() == "FAIL" for v in check_codes.values()):
+        hist_checks_ok = False
+
+    raw_fc = summary.get("failure_count")
+    fc_zero = isinstance(raw_fc, int) and not isinstance(raw_fc, bool) and raw_fc == 0
     if not (
         vrec.get("kind") == "verify_receipt"
         and vrec.get("ok") is True
         and vrec.get("manifest_matched") is True
-        and int(summary.get("failure_count") or 0) == 0
-        and not any(str(v).upper() == "FAIL" for v in check_codes.values())
+        and vrec.get("source_matched") is True
+        and fc_zero
+        and hist_checks_ok
         and str(vrec.get("manifest_sha256") or "") == manifest_sha
         and str(vrec.get("manifest_rel") or "").replace("\\", "/") == f"{REVIEW_DIR_NAME}/{m_path.name}"
         and str(vrec.get("plan_digest") or "") == expected_chain_digest
-        and html_entry is not None
-        and str(vrec.get("html_sha256") or "") == str(html_entry.get("sha256") or "")
-        and str(vrec.get("html_sha256") or "")
+        and str(vrec.get("html_sha256") or "") == recorded_html_sha
     ):
-        return False, "原构建清单没有关联到一次成功的验收收据（verify 未通过或清单已变更）", None
+        return False, "原构建清单没有关联到一次完整通过的验收收据（缺少必查项、源校验未通过或清单已变更）", None
 
     v3_digest = plan_digest(trip)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -876,7 +971,164 @@ def upgrade_v2_receipt(
     if dry_run:
         return True, "OK", target
     if target.exists():
-        return False, "目标 v3 审阅记录已存在，拒绝覆盖", None
+        return False, f"目标 v{DIGEST_VERSION} 审阅记录已存在，拒绝覆盖", None
+    _atomic_write_json(target, payload, trip_dir=Path(trip_dir))
+    return True, "OK", target
+
+
+def check_v3_upgrade(
+    trip_dir: Path,
+    trip: dict[str, Any],
+    *,
+    required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
+    selected_option: str = "",
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Pure (read-only) validator for inheriting a verified v3 confirmation into a new v4 receipt."""
+    trip_dir = Path(trip_dir)
+    v3_digest = legacy_plan_digest_v3(trip)
+    old_path = receipt_path(trip_dir, v3_digest)
+    old, err = _read_review_json(old_path)
+    if old is None:
+        return False, ("没有与当前行程匹配的 v3 审阅记录" if err == "missing" else err), None
+    if old.get("digest_version") != V3_DIGEST_VERSION or old.get("kind") not in (None, "draft_receipt"):
+        return False, "旧审阅记录不是 digest_version=3 的 V1 初稿收据", None
+    if str(old.get("plan_digest") or "") != v3_digest:
+        return False, "旧审阅记录的 v3 计划摘要与当前行程不一致", None
+
+    ok_roles, reason = _check_roles_intact(trip_dir, old, required_roles)
+    if not ok_roles:
+        return False, reason, None
+    conf = old.get("confirmation")
+    if not isinstance(conf, dict) or not str(conf.get("confirmed_at") or "").strip():
+        return False, "旧 v3 审阅记录没有有效的原始确认记录（confirmation）", None
+    reviewed_opts = [o for o in (old.get("options") or []) if isinstance(o, dict)]
+    conf_opt = str(conf.get("selected_option") or "").strip()
+    if conf_opt and _match_option(reviewed_opts, conf_opt) is None:
+        return False, f"原确认记录中的备选方案「{conf_opt}」不在旧审阅记录 options 中", None
+    eff_opt = _effective_option(trip, selected_option)
+    if eff_opt:
+        ok_opt, msg_opt = check_option_membership(trip, eff_opt, reviewed_opts)
+        if not ok_opt:
+            return False, msg_opt, None
+        if conf_opt and eff_opt != conf_opt and _match_option(reviewed_opts, eff_opt) is not _match_option(reviewed_opts, conf_opt):
+            return False, f"所选备选方案「{eff_opt}」与原确认的「{conf_opt}」不一致", None
+
+    m_path = build_manifest_path(trip_dir, "full")
+    manifest, err = _read_review_json(m_path)
+    if manifest is None:
+        return False, ("找不到原定稿构建清单（build-manifest-full.json）" if err == "missing" else err), None
+    if (
+        manifest.get("kind") != "build_manifest"
+        or manifest.get("digest_version") != V3_DIGEST_VERSION
+        or str(manifest.get("plan_digest") or "") != v3_digest
+    ):
+        return False, "原构建清单不是匹配的 v3 构建清单（digest_version 或 plan_digest 不一致）", None
+    if not isinstance(manifest.get("source"), dict):
+        return False, "原 v3 构建清单缺少 source 源数据绑定记录，必须重新审阅确认", None
+    if check_source_against_manifest(trip_dir, manifest):
+        return False, "原构建清单记录的源数据摘要与当前行程不一致（定稿后行程已被修改）", None
+    legacy_build = legacy_build_input_digest_v2(trip)
+    if not manifest.get("build_input_digest") or str(manifest.get("build_input_digest")) != legacy_build:
+        return False, "当前行程完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
+    manifest_sha = file_sha256(m_path)
+
+    v_path = verify_receipt_path(trip_dir, "full")
+    vrec, err = _read_review_json(v_path)
+    if vrec is None:
+        return False, ("找不到原验收收据（verify-receipt-full.json）" if err == "missing" else err), None
+    summary = vrec.get("summary") if isinstance(vrec.get("summary"), dict) else {}
+    files_map = manifest.get("files") if isinstance(manifest.get("files"), dict) else {}
+    html_rel = str(vrec.get("html_rel") or "").replace("\\", "/")
+    html_entry = files_map.get("handbook_html") if isinstance(files_map.get("handbook_html"), dict) else None
+    if html_entry is None or str(html_entry.get("path") or "").replace("\\", "/") != html_rel:
+        return False, "原构建清单缺少匹配的 handbook_html 记录，无法继承 v3 确认", None
+    html_disk_path = _resolve_receipt_member(trip_dir, html_rel)
+    if html_disk_path is None or not html_disk_path.is_file() or _is_link_or_junction(html_disk_path):
+        return False, f"原定稿 HTML 文件缺失或不安全（{html_rel}），无法继承 v3 确认", None
+    actual_html_sha = file_sha256(html_disk_path)
+    recorded_html_sha = str(html_entry.get("sha256") or "")
+    if not recorded_html_sha or actual_html_sha != recorded_html_sha:
+        return False, "原定稿 HTML 文件内容已变更（与 v3 构建清单 SHA-256 不一致），无法继承 v3 确认", None
+
+    check_codes = summary.get("check_codes") if isinstance(summary.get("check_codes"), dict) else {}
+    exp_meal, exp_done_grp = _trip_verify_applicability(trip)
+    v3_checks_ok = True
+    for req_code in V3_REQUIRED_VERIFY_CHECK_CODES:
+        val = str(check_codes.get(req_code) or "").upper()
+        if val == "PASS":
+            continue
+        if req_code == "meal_single_select" and val == "NA" and exp_meal is not True:
+            continue
+        if req_code == "done_auto_group" and val == "NA" and exp_done_grp is not True:
+            continue
+        v3_checks_ok = False
+        break
+    if any(str(v).upper() == "FAIL" for v in check_codes.values()):
+        v3_checks_ok = False
+
+    raw_fc = summary.get("failure_count")
+    fc_zero = isinstance(raw_fc, int) and not isinstance(raw_fc, bool) and raw_fc == 0
+    if not (
+        vrec.get("kind") == "verify_receipt"
+        and vrec.get("ok") is True
+        and vrec.get("manifest_matched") is True
+        and vrec.get("source_matched") is True
+        and fc_zero
+        and v3_checks_ok
+        and str(vrec.get("manifest_sha256") or "") == manifest_sha
+        and str(vrec.get("manifest_rel") or "").replace("\\", "/") == f"{REVIEW_DIR_NAME}/{m_path.name}"
+        and str(vrec.get("plan_digest") or "") == v3_digest
+        and str(vrec.get("html_sha256") or "") == recorded_html_sha
+    ):
+        return False, "原构建清单没有关联到一次完整通过的 v3 验收收据（缺少必查项、源校验未通过或清单已变更）", None
+
+    v4_digest = plan_digest(trip)
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    payload = {
+        "schema": 3,
+        "kind": "draft_receipt",
+        "digest_version": DIGEST_VERSION,
+        "trip_id": str(trip.get("trip_id") or old.get("trip_id") or ""),
+        "plan_digest": v4_digest,
+        "revision": trip.get("revision", ""),
+        "title": trip.get("title", ""),
+        "created_at": now,
+        "roles": old.get("roles"),
+        "options": _options_snapshot(trip),
+        "confirmation": dict(conf),
+        "upgraded_from": {
+            "digest_version": V3_DIGEST_VERSION,
+            "digest": v3_digest,
+            "receipt_rel": f"{REVIEW_DIR_NAME}/{old_path.name}",
+            "receipt_sha256": file_sha256(old_path),
+            "original_confirmed_at": str(conf.get("confirmed_at") or ""),
+            "build_manifest_sha256": manifest_sha,
+            "build_input_digest": legacy_build,
+            "verify_receipt_sha256": file_sha256(v_path),
+            "verified_at": str(vrec.get("verified_at") or ""),
+            "upgraded_at": now,
+        },
+    }
+    return True, "OK", payload
+
+
+def upgrade_v3_receipt(
+    trip_dir: Path,
+    trip: dict[str, Any],
+    *,
+    required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
+    selected_option: str = "",
+    dry_run: bool = False,
+) -> tuple[bool, str, Path | None]:
+    """Run ``check_v3_upgrade`` and, unless ``dry_run``, write the NEW v4 receipt (old file untouched)."""
+    ok, reason, payload = check_v3_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=selected_option)
+    if not ok or payload is None:
+        return False, reason, None
+    target = receipt_path(Path(trip_dir), str(payload["plan_digest"]))
+    if dry_run:
+        return True, "OK", target
+    if target.exists():
+        return False, f"目标 v{DIGEST_VERSION} 审阅记录已存在，拒绝覆盖", None
     _atomic_write_json(target, payload, trip_dir=Path(trip_dir))
     return True, "OK", target
 
@@ -928,15 +1180,25 @@ def verify_draft_receipt(
 
     upgrade_reason = ""
     if allow_v2_upgrade:
-        ok_up, up_reason, up_path = upgrade_v2_receipt(
+        ok_up3, up3_reason, up3_path = upgrade_v3_receipt(
             trip_dir, trip, required_roles=required_roles, selected_option=eff_opt
         )
-        if ok_up and up_path is not None:
+        if ok_up3 and up3_path is not None:
             return verify_draft_receipt(
                 trip_dir, trip, required_roles=required_roles, selected_option=selected_option, allow_v2_upgrade=False
             )
-        if receipt_path(trip_dir, legacy_plan_digest_v2(trip)).exists():
-            upgrade_reason = f"旧版 v2 审阅记录无法继承确认（{up_reason}），已回到 V1；"
+        if receipt_path(trip_dir, legacy_plan_digest_v3(trip)).exists():
+            upgrade_reason = f"旧版 v3 审阅记录无法继承确认（{up3_reason}），已回到 V1；"
+        else:
+            ok_up, up_reason, up_path = upgrade_v2_receipt(
+                trip_dir, trip, required_roles=required_roles, selected_option=eff_opt
+            )
+            if ok_up and up_path is not None:
+                return verify_draft_receipt(
+                    trip_dir, trip, required_roles=required_roles, selected_option=selected_option, allow_v2_upgrade=False
+                )
+            if receipt_path(trip_dir, legacy_plan_digest_v2(trip)).exists():
+                upgrade_reason = f"旧版 v2 审阅记录无法继承确认（{up_reason}），已回到 V1；"
 
     return (
         False,
@@ -1142,12 +1404,15 @@ def record_build_manifest(
     files: dict[str, Any] | list[Path | str],
     source: dict[str, Any] | None = None,
     render_params: dict[str, Any] | None = None,
+    prior_owned_files: dict[str, dict[str, Any]] | None = None,
 ) -> Path:
     """Write a Final Build Manifest binding generated outputs to exact file SHA-256 and plan digest.
 
     ``source`` should be the ``freeze_source_digest`` result taken BEFORE render-time mutation; it is
     re-checked against the live trip.json here (raises ``SourceDigestError`` on drift during render).
     When omitted, the live source is frozen now (best effort; omitted if no trip.json exists).
+    ``prior_owned_files`` preserves unchanged hash-bound ownership records across ``--html-only``
+    rebuilds so a subsequent full build can still safely prune stale artifacts it previously created.
     """
     safe_var = _safe_variant(variant)
     trip_dir = Path(trip_dir)
@@ -1164,7 +1429,7 @@ def record_build_manifest(
             src_rec = freeze_source_digest(trip_dir)
         except SourceDigestError:
             src_rec = None
-    payload = {
+    payload: dict[str, Any] = {
         "schema": 2,
         "kind": "build_manifest",
         "digest_version": DIGEST_VERSION,
@@ -1179,6 +1444,8 @@ def record_build_manifest(
         "render_params": dict(render_params) if isinstance(render_params, dict) else render_params_from(trip),
         "files": _normalize_manifest_files(trip_dir, files),
     }
+    if isinstance(prior_owned_files, dict) and prior_owned_files:
+        payload["prior_owned_files"] = dict(prior_owned_files)
     target = build_manifest_path(trip_dir, safe_var)
     _atomic_write_json(target, payload, trip_dir=Path(trip_dir))
     return target
@@ -1192,8 +1459,13 @@ def verify_build_manifest_match(
     precomputed_html_size: int | None = None,
     precomputed_manifest_bytes: bytes | None = None,
     precomputed_manifest_sha256: str | None = None,
+    trip: dict[str, Any] | None = None,
+    source_path: str | Path | None = None,
+    expected_digest_version: int = DIGEST_VERSION,
+    expected_role: str = "handbook_html",
+    expected_variant: str | None = "full",
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """Verify that `html_path` matches the exact SHA-256 recorded in `manifest_path`."""
+    """Verify that `html_path` matches the exact handbook_html role, SHA-256, digest version, and current trip plan_digest."""
     mpath = Path(manifest_path)
     hpath = Path(html_path)
     if not _assert_safe_review_file(mpath):
@@ -1212,18 +1484,28 @@ def verify_build_manifest_match(
         return False, "构建清单 JSON 格式损坏，请重新执行 final 定稿。", None
     if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
         return False, "构建清单缺少 files 记录，请重新执行 final 定稿。", None
+    if manifest.get("kind") != "build_manifest":
+        return False, "构建清单 kind 字段无效（不是 build_manifest），请重新执行 final 定稿。", None
+    if manifest.get("digest_version") != expected_digest_version:
+        return (
+            False,
+            f"构建清单摘要版本为 v{manifest.get('digest_version')!r}，与当前要求的 v{expected_digest_version} 不一致，请先升级确认并重新执行 final 定稿。",
+            None,
+        )
+    if expected_variant and str(manifest.get("variant") or "") != expected_variant:
+        return (
+            False,
+            f"构建清单变体为 {manifest.get('variant')!r}（需要 {expected_variant!r}），请重新执行 final 定稿。",
+            None,
+        )
 
     trip_dir = mpath.resolve().parent.parent
     rel_html = os.path.relpath(hpath.resolve(), trip_dir).replace("\\", "/")
     files_map = manifest["files"]
 
-    matched_entry: dict[str, Any] | None = None
-    for entry in files_map.values():
-        if isinstance(entry, dict) and str(entry.get("path") or "").replace("\\", "/") == rel_html:
-            matched_entry = entry
-            break
-    if matched_entry is None:
-        return False, f"构建清单未登记目标文件：{rel_html}，请重新执行 final 定稿。", None
+    matched_entry = files_map.get(expected_role)
+    if not isinstance(matched_entry, dict) or str(matched_entry.get("path") or "").replace("\\", "/") != rel_html:
+        return False, f"构建清单 {expected_role} 记录与目标文件不一致（目标：{rel_html}），请重新执行 final 定稿。", None
 
     expected_sha = str(matched_entry.get("sha256") or "")
     actual_sha = precomputed_html_sha256 if precomputed_html_sha256 is not None else file_sha256(hpath)
@@ -1251,6 +1533,53 @@ def verify_build_manifest_match(
             f"构建清单体积校验失败：{rel_html} 字节数与构建清单不一致，请重新执行 final 定稿。",
             details,
         )
+
+    # Recompute current plan_digest & verify trip identity whenever trip data is provided or present on disk
+    trip_obj = trip
+    if trip_obj is None:
+        cand_src = Path(source_path) if source_path is not None else next(
+            (trip_dir / nm for nm in TRIP_SOURCE_NAMES if (trip_dir / nm).is_file()),
+            None,
+        )
+        if cand_src is not None and cand_src.is_file() and not _is_link_or_junction(cand_src):
+            try:
+                raw_t = json.loads(cand_src.read_text(encoding="utf-8-sig"))
+                if isinstance(raw_t, dict):
+                    trip_obj = raw_t
+            except Exception:
+                trip_obj = None
+    if isinstance(trip_obj, dict):
+        valid_digests = {plan_digest(trip_obj)}
+        if "_palette" not in trip_obj:
+            try:
+                from schema_model import normalize_trip as _norm_trip
+
+                valid_digests.add(plan_digest(_norm_trip(trip_obj)))
+            except Exception:
+                pass
+        recorded_pd = str(manifest.get("plan_digest") or "")
+        if not recorded_pd or recorded_pd not in valid_digests:
+            return (
+                False,
+                "构建清单记录的 plan_digest 与当前行程计算结果不一致，请重新执行 final 定稿。",
+                details,
+            )
+        t_tid = str(trip_obj.get("trip_id") or "").strip()
+        m_tid = str(manifest.get("trip_id") or "").strip()
+        legacy_tids = {str(x).strip() for x in (trip_obj.get("legacy_trip_ids") or []) if str(x).strip()}
+        if t_tid:
+            if not m_tid:
+                return (
+                    False,
+                    f"构建清单缺少 trip_id（当前行程为 {t_tid}），请重新执行 final 定稿。",
+                    details,
+                )
+            if m_tid != t_tid and m_tid not in legacy_tids:
+                return (
+                    False,
+                    f"构建清单 trip_id（{m_tid}）与当前行程（{t_tid}）不匹配，请重新执行 final 定稿。",
+                    details,
+                )
     return True, "OK", details
 
 
@@ -1306,10 +1635,36 @@ def _parse_viewport_pairs(raw_pairs: Any) -> tuple[set[tuple[int, str]] | None, 
     return pairs, has_bad
 
 
+def _trip_verify_applicability(trip: dict[str, Any] | None) -> tuple[bool | None, bool | None]:
+    """Return (expects_multi_pick_meal, expects_done_auto_group) derived directly from trip data."""
+    if not isinstance(trip, dict):
+        return None, None
+    days = [d for d in (trip.get("days") or []) if isinstance(d, dict)]
+    has_multi_meal = False
+    for d in days:
+        for m in d.get("meals") or []:
+            if isinstance(m, dict):
+                valid_picks = [p for p in (m.get("picks") or []) if isinstance(p, dict) and str(p.get("name") or "").strip()]
+                if len(valid_picks) >= 2:
+                    has_multi_meal = True
+                    break
+        if has_multi_meal:
+            break
+    d1_items = 0
+    if days:
+        d1 = days[0]
+        d1_stops = [s for s in (d1.get("stops") or []) if isinstance(s, dict)]
+        d1_meals = [m for m in (d1.get("meals") or []) if isinstance(m, dict) and (m.get("picks") or [])]
+        d1_items = len(d1_stops) + len(d1_meals)
+    return has_multi_meal, (d1_items >= 2)
+
+
 def _sanitize_verify_summary(
     summary: dict[str, Any] | None,
     *,
     expected_tab_ids: list[str] | None = None,
+    expects_multi_pick_meal: bool | None = None,
+    expects_done_auto_group: bool | None = None,
 ) -> dict[str, Any]:
     """Extract only sanitized check codes & counts; strip absolute paths, URLs, and raw failure text.
 
@@ -1432,16 +1787,25 @@ def _sanitize_verify_summary(
             )
         ms = checks.get("mealSingleSelect")
         if isinstance(ms, dict):
-            ok_ms = bool(ms.get("hasChoice")) and ms.get("visibleRows") == 1 and bool(ms.get("swapVisible"))
-            after_cancel = ms.get("afterCancel")
-            if isinstance(after_cancel, dict) and after_cancel.get("hasChoice") is True:
-                ok_ms = False
-            check_codes["meal_single_select"] = "PASS" if ok_ms else "FAIL"
+            if str(ms.get("status") or "").upper() == "NA" and ms.get("applicable") is False:
+                counts["multi_pick_meals"] = int(ms.get("multiPickMealCount") or 0)
+                check_codes["meal_single_select"] = "FAIL" if expects_multi_pick_meal is True else "NA"
+            else:
+                ok_ms = bool(ms.get("hasChoice")) and ms.get("visibleRows") == 1 and bool(ms.get("swapVisible"))
+                after_cancel = ms.get("afterCancel")
+                if isinstance(after_cancel, dict) and after_cancel.get("hasChoice") is True:
+                    ok_ms = False
+                check_codes["meal_single_select"] = "PASS" if ok_ms else "FAIL"
         dg = checks.get("doneAutoGroup")
         if isinstance(dg, dict):
-            counts["done_group_bars"] = int(dg.get("groupBarCount") or 0)
-            counts["done_grouped_hidden"] = int(dg.get("groupedHiddenCount") or 0)
-            check_codes["done_auto_group"] = "PASS" if (counts["done_group_bars"] >= 1 and counts["done_grouped_hidden"] >= 2) else "FAIL"
+            if str(dg.get("status") or "").upper() == "NA" and dg.get("applicable") is False:
+                counts["done_group_bars"] = 0
+                counts["done_grouped_hidden"] = 0
+                check_codes["done_auto_group"] = "FAIL" if expects_done_auto_group is True else "NA"
+            else:
+                counts["done_group_bars"] = int(dg.get("groupBarCount") or 0)
+                counts["done_grouped_hidden"] = int(dg.get("groupedHiddenCount") or 0)
+                check_codes["done_auto_group"] = "PASS" if (counts["done_group_bars"] >= 1 and counts["done_grouped_hidden"] >= 2) else "FAIL"
         dm = checks.get("darkModeToggle")
         if dm is not None:
             check_codes["dark_mode_toggle"] = "PASS" if dm == "dark" else "FAIL"
@@ -1451,7 +1815,11 @@ def _sanitize_verify_summary(
             counts["offline_map_polylines"] = int(om.get("polylines") or 0)
             bad_mc = len(om.get("badMapCardNav") or []) if isinstance(om.get("badMapCardNav"), list) else 0
             counts["bad_map_card_nav_count"] = bad_mc
-            check_codes["offline_map"] = "PASS" if (bool(om.get("hasLeaflet")) and bad_mc == 0) else "FAIL"
+            raw_ext = om.get("unsolicitedExternalRequests")
+            ext_ok = raw_ext is None or (isinstance(raw_ext, int) and not isinstance(raw_ext, bool) and raw_ext == 0)
+            if isinstance(raw_ext, int) and not isinstance(raw_ext, bool):
+                counts["unsolicited_external_requests"] = raw_ext
+            check_codes["offline_map"] = "PASS" if (bool(om.get("hasLeaflet")) and bad_mc == 0 and ext_ok) else "FAIL"
         sh = checks.get("shopping")
         if isinstance(sh, dict):
             counts["shopping_cards"] = int(sh.get("cardCount") or 0)
@@ -1461,16 +1829,88 @@ def _sanitize_verify_summary(
         if isinstance(sf, dict):
             ok_sf = (not sf.get("hasCards")) or (int(sf.get("firstCardBottom") or 0) <= int(sf.get("viewportHeight") or 900) + 20)
             check_codes["desktop_shopping_fold"] = "PASS" if ok_sf else "FAIL"
+
+        # Current-format checks.privacy is mandatory for v4 receipts; apply ONE shared privacy evidence
+        # validator to both checks.privacy and checks.v5PrivacyAndComponents to reject contradictory evidence.
+        _PRIVACY_LEAK_LIST_KEYS = (
+            "leaks", "violations", "offenders", "badUrls", "badQueryLinks",
+            "badQueryUrls", "textLeaks", "labeledSecrets", "attributeLeaks",
+            "privacyLeaks", "badTelLinks", "unhydratedDownloads",
+        )
+
+        def _validate_privacy_evidence(obj: Any, *, require_explicit_fields: bool) -> tuple[bool, int]:
+            if not isinstance(obj, dict):
+                return False, 0
+            ev_ok = True
+            ev_leaks = 0
+            if require_explicit_fields:
+                if not (isinstance(obj.get("ok"), bool) and obj["ok"] is True):
+                    ev_ok = False
+                if not isinstance(obj.get("leaks"), list):
+                    ev_ok = False
+            if "ok" in obj:
+                if not isinstance(obj.get("ok"), bool) or obj["ok"] is not True:
+                    ev_ok = False
+            if "status" in obj:
+                st_str = str(obj.get("status") or "").strip().upper()
+                if st_str not in ("PASS", "OK"):
+                    ev_ok = False
+            for lk in _PRIVACY_LEAK_LIST_KEYS:
+                if lk in obj:
+                    val = obj.get(lk)
+                    if not isinstance(val, list):
+                        ev_ok = False
+                    else:
+                        ev_leaks += len(val)
+                        if len(val) > 0:
+                            ev_ok = False
+            if "leakCount" in obj:
+                raw_lc = obj.get("leakCount")
+                if not isinstance(raw_lc, int) or isinstance(raw_lc, bool) or raw_lc < 0:
+                    ev_ok = False
+                else:
+                    if isinstance(obj.get("leaks"), list) and raw_lc < len(obj["leaks"]):
+                        ev_ok = False
+                    ev_leaks = max(ev_leaks, raw_lc)
+                    if raw_lc > 0:
+                        ev_ok = False
+            if bool(obj.get("tripDataHasQueryUrl")) or bool(obj.get("appDataHasManageUrl")):
+                ev_ok = False
+                ev_leaks += 1
+            if "tripDataKeys" in obj:
+                tdk = obj.get("tripDataKeys")
+                if not isinstance(tdk, list) or any(str(k) != "search_index" for k in tdk):
+                    ev_ok = False
+                    ev_leaks += 1
+            return (ev_ok and ev_leaks == 0), ev_leaks
+
         priv = checks.get("privacy")
+        v5p_raw = checks.get("v5PrivacyAndComponents")
+        v5_ok = True
+        v5_leak_cnt = 0
+        if v5p_raw is not None:
+            v5_ok, v5_leak_cnt = _validate_privacy_evidence(v5p_raw, require_explicit_fields=False)
+
         if isinstance(priv, dict):
-            leak_cnt = 0
-            for pk in ("leaks", "violations", "offenders", "badUrls", "textLeaks"):
-                if isinstance(priv.get(pk), list):
-                    leak_cnt += len(priv[pk])
-            if isinstance(priv.get("leakCount"), int):
-                leak_cnt = max(leak_cnt, int(priv["leakCount"]))
-            counts["privacy_leaks"] = leak_cnt
-            check_codes["privacy"] = "PASS" if (leak_cnt == 0 and priv.get("ok") is not False) else "FAIL"
+            priv_ok, priv_leak_cnt = _validate_privacy_evidence(priv, require_explicit_fields=True)
+            total_leaks = max(priv_leak_cnt, v5_leak_cnt)
+            counts["privacy_leaks"] = total_leaks
+            check_codes["privacy"] = "PASS" if (priv_ok and v5_ok and total_leaks == 0) else "FAIL"
+        elif v5p_raw is not None:
+            # Missing current-format checks.privacy fails closed (no partial legacy fallback)
+            counts["privacy_leaks"] = v5_leak_cnt
+            check_codes["privacy"] = "FAIL"
+
+        hr = checks.get("hashRouting")
+        if isinstance(hr, dict):
+            hr_ok = (
+                isinstance(hr.get("ok"), bool)
+                and hr["ok"] is True
+                and hr.get("day1Active") == ["day-1"]
+                and hr.get("skipActive") == ["day-1"]
+                and hr.get("overviewActive") == ["overview"]
+            )
+            check_codes["hash_routing"] = "PASS" if hr_ok else "FAIL"
     # P0-G: NEVER accept flat PASS dicts without structured `checks` evidence!
     # Missing/non-dict `checks` leaves `check_codes` empty so all mandatory checks fail closed.
 
@@ -1501,6 +1941,7 @@ def record_verify_receipt_checked(
     expected_source: dict[str, Any] | None = None,
     source_path: str | Path | None = None,
     check_source: bool | None = None,
+    trip: dict[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Write a sanitized Verify Receipt bound to exact HTML, Build Manifest SHA-256, and trip source.
 
@@ -1546,6 +1987,20 @@ def record_verify_receipt_checked(
     recorded_source_digest = ""
     recorded_source_raw_sha = ""
 
+    trip_for_app = trip
+    if trip_for_app is None:
+        cand_src = Path(source_path) if source_path is not None else next(
+            (resolved_trip / nm for nm in TRIP_SOURCE_NAMES if (resolved_trip / nm).is_file()),
+            None,
+        )
+        if cand_src is not None and cand_src.is_file() and not _is_link_or_junction(cand_src):
+            try:
+                raw_t = json.loads(cand_src.read_text(encoding="utf-8-sig"))
+                if isinstance(raw_t, dict):
+                    trip_for_app = raw_t
+            except Exception:
+                trip_for_app = None
+
     if manifest_path is not None and Path(manifest_path).is_file():
         mpath = Path(manifest_path).resolve()
         manifest_rel = os.path.relpath(mpath, resolved_trip).replace("\\", "/")
@@ -1575,6 +2030,8 @@ def record_verify_receipt_checked(
             precomputed_html_size=live_html_size,
             precomputed_manifest_bytes=manifest_bytes,
             precomputed_manifest_sha256=live_manifest_sha or None,
+            trip=trip_for_app,
+            source_path=source_path,
         )
         sha_consistent = True
         if exp_m_sha and live_manifest_sha != exp_m_sha:
@@ -1621,17 +2078,28 @@ def record_verify_receipt_checked(
         else:
             effective_source_matched = True
 
-    sanitized = _sanitize_verify_summary(summary, expected_tab_ids=html_tab_ids)
+    exp_meal, exp_done_grp = _trip_verify_applicability(trip_for_app)
+
+    sanitized = _sanitize_verify_summary(
+        summary,
+        expected_tab_ids=html_tab_ids,
+        expects_multi_pick_meal=exp_meal,
+        expects_done_auto_group=exp_done_grp,
+    )
     if source_checked:
         sanitized["check_codes"]["source_digest"] = "PASS" if effective_source_matched else "FAIL"
     else:
         sanitized["check_codes"]["source_digest"] = "FAIL"
 
-    # P0-G1: require ALL mandatory check codes explicitly present and PASS (never vacuous PASS!)
-    missing_or_failed = [
-        code for code in REQUIRED_VERIFY_CHECK_CODES
-        if sanitized["check_codes"].get(code) != "PASS"
-    ]
+    # P0-G1: require ALL mandatory check codes explicitly present and PASS (or trip-verified NA for applicable-only checks)
+    missing_or_failed = []
+    for code in REQUIRED_VERIFY_CHECK_CODES:
+        val = sanitized["check_codes"].get(code)
+        if val == "PASS":
+            continue
+        if code in OPTIONAL_NA_VERIFY_CHECK_CODES and val == "NA":
+            continue
+        missing_or_failed.append(code)
     any_check_failed = any(v == "FAIL" for v in sanitized["check_codes"].values())
     has_raw_failures = int(sanitized.get("failure_count") or 0) > 0
     effective_ok = bool(
@@ -1672,6 +2140,92 @@ def record_verify_receipt_checked(
     target = verify_receipt_path(resolved_trip, variant)
     _atomic_write_json(target, payload, trip_dir=resolved_trip)
     return target, payload
+
+
+def verify_persisted_verify_receipt(
+    trip_dir: Path,
+    trip: dict[str, Any],
+    manifest_path: Path,
+    html_path: Path,
+    verify_path: Path,
+    *,
+    expected_variant: str = "full",
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Strictly validate a persisted Verify Receipt on disk against manifest, HTML, trip identity, and required check codes."""
+    resolved_trip = Path(trip_dir).resolve()
+    mpath = Path(manifest_path)
+    hpath = Path(html_path)
+    vpath = Path(verify_path)
+
+    vdata, err = _read_review_json(vpath)
+    if vdata is None:
+        return False, ("找不到验收收据" if err == "missing" else err), None
+    if vdata.get("kind") != "verify_receipt":
+        return False, "验收收据 kind 无效", vdata
+    if vdata.get("ok") is not True or vdata.get("manifest_matched") is not True or vdata.get("source_matched") is not True:
+        return False, "验收收据未通过或未绑定最新构建清单/源数据", vdata
+    if str(vdata.get("variant") or "") != expected_variant:
+        return False, f"验收收据 variant 不匹配（期望 {expected_variant}）", vdata
+
+    if not _assert_safe_review_file(mpath) or not mpath.is_file():
+        return False, "构建清单缺失或不安全", vdata
+    if _is_link_or_junction(hpath) or not hpath.is_file():
+        return False, "定稿 HTML 缺失或不安全", vdata
+
+    m_sha = file_sha256(mpath)
+    h_sha = file_sha256(hpath)
+    rel_html = os.path.relpath(hpath.resolve(), resolved_trip).replace("\\", "/")
+    expected_m_rel = f"{REVIEW_DIR_NAME}/{mpath.name}"
+    if str(vdata.get("manifest_sha256") or "") != m_sha or str(vdata.get("manifest_rel") or "").replace("\\", "/") != expected_m_rel:
+        return False, "验收收据与当前构建清单 SHA-256 或路径不一致", vdata
+    if str(vdata.get("html_sha256") or "") != h_sha or str(vdata.get("html_rel") or "").replace("\\", "/") != rel_html:
+        return False, "验收收据与当前定稿 HTML SHA-256 或路径不一致", vdata
+
+    valid_digests = {plan_digest(trip)}
+    if "_palette" not in trip:
+        try:
+            from schema_model import normalize_trip as _norm_trip
+
+            valid_digests.add(plan_digest(_norm_trip(trip)))
+        except Exception:
+            pass
+    v_dig = str(vdata.get("plan_digest") or "")
+    if not v_dig or v_dig not in valid_digests:
+        return False, "验收收据 plan_digest 与当前行程不一致", vdata
+
+    t_tid = str(trip.get("trip_id") or "").strip()
+    v_tid = str(vdata.get("trip_id") or "").strip()
+    legacy_tids = {str(x).strip() for x in (trip.get("legacy_trip_ids") or []) if str(x).strip()}
+    if t_tid and (not v_tid or (v_tid != t_tid and v_tid not in legacy_tids)):
+        return False, f"验收收据 trip_id（{v_tid or '<缺失>'}）与当前行程（{t_tid}）不一致", vdata
+
+    summary = vdata.get("summary")
+    if not isinstance(summary, dict):
+        return False, "验收收据缺少结构化 summary", vdata
+    raw_fc = summary.get("failure_count")
+    if not (isinstance(raw_fc, int) and not isinstance(raw_fc, bool) and raw_fc == 0):
+        return False, f"验收收据存在失败计数（failure_count={raw_fc!r}）", vdata
+    check_codes = summary.get("check_codes")
+    if not isinstance(check_codes, dict):
+        return False, "验收收据缺少 check_codes", vdata
+    if any(str(v).upper() == "FAIL" for v in check_codes.values()):
+        failed = [k for k, v in check_codes.items() if str(v).upper() == "FAIL"]
+        return False, f"验收收据包含失败项：{', '.join(failed)}", vdata
+
+    exp_meal, exp_done_grp = _trip_verify_applicability(trip)
+    missing: list[str] = []
+    for req_code in REQUIRED_VERIFY_CHECK_CODES:
+        val = str(check_codes.get(req_code) or "").upper()
+        if val == "PASS":
+            continue
+        if req_code == "meal_single_select" and val == "NA" and exp_meal is not True:
+            continue
+        if req_code == "done_auto_group" and val == "NA" and exp_done_grp is not True:
+            continue
+        missing.append(req_code)
+    if missing:
+        return False, f"验收收据缺少必查通过项：{', '.join(missing)}", vdata
+    return True, "OK", vdata
 
 
 def record_verify_receipt(

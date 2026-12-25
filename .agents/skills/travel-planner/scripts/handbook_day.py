@@ -23,6 +23,7 @@ from handbook_media import (
 )
 from handbook_prep import render_pass_breakeven_fold
 from schema_model import day_stay, format_day_date, stop_bookings
+from stop_policy import evaluate_stop_policy, is_en_lang
 from time_calc import compute_day_stop_instants, resolve_meal_window
 from transit_calc import day_queue_margins
 
@@ -105,13 +106,10 @@ def resolve_meal_cand_ids(valid_picks: list[dict[str, Any]], meal_key: str) -> l
 
 
 def _is_optional_stop(stop: dict[str, Any]) -> tuple[bool, str, str]:
-    raw_opt = stop.get("optional")
+    pol = evaluate_stop_policy(stop)
     status_raw = str(stop.get("status") or "").strip()
-    is_opt = bool(raw_opt) or bool(
-        re.match(r"^(非必去|备选|可选|选做|虚线|optional)(?:$|[ （(：:/／，、·-])", status_raw, re.I)
-    )
-    opt_reason = _sanitize_text_urls(raw_opt).strip() if isinstance(raw_opt, str) else ""
-    return is_opt, opt_reason, status_raw
+    opt_reason = _sanitize_text_urls(pol["optional_reason"]).strip() if pol["optional_reason"] else ""
+    return bool(pol["is_optional"]), opt_reason, status_raw
 
 
 def _resolve_stop_pos(stops: list[dict[str, Any]], day_id: str, ref: Any) -> int | None:
@@ -130,13 +128,30 @@ def _resolve_stop_pos(stops: list[dict[str, Any]], day_id: str, ref: Any) -> int
     return None
 
 
-def _leg_duration_upper_and_text(leg: dict[str, Any]) -> tuple[int | None, str]:
+_EN_MODES: dict[str, str] = {
+    "walk": "Walk",
+    "metro": "Metro",
+    "rail": "Rail",
+    "bus": "Bus",
+    "taxi": "Taxi",
+    "ferry": "Ferry",
+    "flight": "Flight",
+    "drive": "Drive",
+    "cable": "Cable car",
+    "shuttle": "Shuttle",
+}
+
+
+def _leg_duration_upper_and_text(leg: dict[str, Any], *, lang: str = "zh") -> tuple[int | None, str]:
     """Extract numeric duration ONLY from structured `duration_min` (P1: never regex-parse free text like '1小时20分钟')."""
+    is_en = str(lang or "zh").strip().lower().startswith("en")
     raw = leg.get("duration_min")
     if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
-        return raw, f"{raw} 分钟"
+        return raw, (f"{raw} min" if is_en else f"{raw} 分钟")
     if isinstance(raw, list) and len(raw) == 2 and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in raw):
         lo, hi = min(raw), max(raw)
+        if is_en:
+            return hi, (f"{lo}–{hi} min" if lo != hi else f"{lo} min")
         return hi, (f"{lo}–{hi} 分钟" if lo != hi else f"{lo} 分钟")
     txt = str(leg.get("duration") or "").strip()
     return None, txt
@@ -147,8 +162,12 @@ def compute_optional_stop_bypass(
     day_id: str,
     day_stops: list[dict[str, Any]],
     s_idx: int,
+    *,
+    lang: str = "zh",
 ) -> dict[str, Any]:
     """Resolve matching `bypass_legs` bridge & conservative saved min for an optional stop (Micro-feature ①)."""
+    is_en = str(lang or "zh").strip().lower().startswith("en")
+    unknown_lbl = "Unknown" if is_en else "未知"
     pos = s_idx - 1
     stop = day_stops[pos]
 
@@ -168,7 +187,7 @@ def compute_optional_stop_bypass(
             "has_bridge": False,
             "route_text": "",
             "saved_min": None,
-            "saved_text": "未知",
+            "saved_text": unknown_lbl,
             "next_stop_name": next_name,
         }
 
@@ -191,18 +210,23 @@ def compute_optional_stop_bypass(
             "has_bridge": False,
             "route_text": "",
             "saved_min": None,
-            "saved_text": "未知",
+            "saved_text": unknown_lbl,
             "next_stop_name": next_name,
         }
 
     mode_key = normalize_mode(matched_leg.get("mode"))
-    mode_lbl = MODES.get(mode_key, str(matched_leg.get("mode") or "直达"))
+    if is_en:
+        mode_lbl = _EN_MODES.get(mode_key, str(matched_leg.get("mode") or "Direct"))
+    else:
+        mode_lbl = MODES.get(mode_key, str(matched_leg.get("mode") or "直达"))
     line = _sanitize_text_urls(matched_leg.get("line") or "").strip()
-    dur_upper, dur_txt = _leg_duration_upper_and_text(matched_leg)
+    dur_upper, dur_txt = _leg_duration_upper_and_text(matched_leg, lang=lang)
     buf = matched_leg.get("buffer_min") if (type(matched_leg.get("buffer_min")) is int and matched_leg["buffer_min"] >= 0) else 0
 
-    route_bits = [b for b in (mode_lbl, line, dur_txt, f"含缓冲 {buf} 分" if buf else "") if b]
-    route_text = f"{prev_name} → {next_name}：{' · '.join(route_bits)}" if route_bits else f"{prev_name} → {next_name}"
+    buf_txt = (f"incl. {buf}m buffer" if is_en else f"含缓冲 {buf} 分") if buf else ""
+    route_bits = [b for b in (mode_lbl, line, dur_txt, buf_txt) if b]
+    sep = ": " if is_en else "："
+    route_text = f"{prev_name} → {next_name}{sep}{' · '.join(route_bits)}" if route_bits else f"{prev_name} → {next_name}"
 
     saved_min: int | None = None
     prev_end = _hhmm_to_min(day_stops[prev_pos].get("end") or day_stops[prev_pos].get("start"))
@@ -213,7 +237,10 @@ def compute_optional_stop_bypass(
             gap += 24 * 60
         saved_min = max(0, gap - (dur_upper + buf))
 
-    saved_text = f"约省 {saved_min} 分钟" if saved_min is not None else "未知"
+    if saved_min is not None:
+        saved_text = f"~{saved_min} min saved" if is_en else f"约省 {saved_min} 分钟"
+    else:
+        saved_text = unknown_lbl
     return {
         "has_bridge": True,
         "route_text": route_text,
@@ -278,6 +305,7 @@ def render_day_pages(
             xhs_map_rel_map=xhs_map_rel_map,
             trip_dir=trip_dir,
             allow_cache=allow_cache,
+            lang=str(trip.get("lang") or "zh"),
         )
         posters_payload[f"day-{idx}"] = sheets_for_day
 
@@ -381,16 +409,32 @@ def render_day_pages(
                 skip_btn_html = ""
                 skip_bridge_html = ""
                 if is_opt:
-                    bypass_info = compute_optional_stop_bypass(day, day_id, day_stops, s_idx)
+                    pol = evaluate_stop_policy(stop)
+                    trip_lang = str(trip.get("lang") or "zh").strip()
+                    is_en_trip = trip_lang.lower().startswith("en")
+                    bypass_info = compute_optional_stop_bypass(day, day_id, day_stops, s_idx, lang=trip_lang)
                     bypass_by_stop[stop_composite_key] = bypass_info
+                    lock_attr = (
+                        f' data-lock-warn="{_e(",".join(pol["lock_reasons"]))}"'
+                        if pol["requires_skip_warning"]
+                        else ""
+                    )
                     skip_btn_html = (
-                        f'<button type="button" class="stop-skip-btn" data-skip-stop="{_e(stop_composite_key)}" '
+                        f'<button type="button" class="stop-skip-btn" data-skip-stop="{_e(stop_composite_key)}"{lock_attr} '
                         f'aria-pressed="false" title="跳过此非必去站并切至下一站">{_ic("skip", 12)}<span>跳过</span></button>'
                     )
                     if bypass_info["has_bridge"]:
-                        bridge_summary = f'桥接：{bypass_info["route_text"]} · 省时 {bypass_info["saved_text"]}'
+                        bridge_summary = (
+                            f'Bypass: {bypass_info["route_text"]} · {bypass_info["saved_text"]}'
+                            if is_en_trip
+                            else f'桥接：{bypass_info["route_text"]} · 省时 {bypass_info["saved_text"]}'
+                        )
                     else:
-                        bridge_summary = "桥接路线与省时：未知（请直接导航至下一站）"
+                        bridge_summary = (
+                            "Bypass route & time saved: unknown (navigate directly to next stop)"
+                            if is_en_trip
+                            else "桥接路线与省时：未知（请直接导航至下一站）"
+                        )
                     skip_bridge_html = (
                         f'<div class="skip-bridge-strip" data-skip-bridge="{_e(stop_composite_key)}">'
                         f'<span class="skip-tag">已跳过</span><span>{_e(bridge_summary)}</span></div>'
@@ -424,7 +468,7 @@ def render_day_pages(
                         </div>
                         <div class="stop-top-acts">
                           {opt_badge_html}
-                          {f'<span class="status-pill">{_e(status_raw)}</span>' if status_raw and not is_opt else ''}
+                          {f'<span class="status-pill">{_e_safe(status_raw)}</span>' if status_raw and not is_opt else ''}
                           {skip_btn_html}
                           <button type="button" class="stop-done-btn" data-done-stop="{_e(stop_composite_key)}" aria-pressed="false">{_ic("check", 12)}<span>打卡</span></button>
                         </div>
@@ -446,19 +490,26 @@ def render_day_pages(
                     "index": s_idx,
                     "stop_id": stop.get("stop_id", stop_key),
                     "name": _sanitize_text_urls(stop.get("name") or ""),
-                    "local": str(stop.get("local") or ""),
+                    "local": _sanitize_text_urls(stop.get("local") or ""),
                     "time": "–".join(str(stop[k]) for k in ("start", "end") if stop.get(k)),
-                    "status": status_raw,
+                    "status": _sanitize_text_urls(status_raw),
                     "deadline": dl_clean,
                     "action": action_txt,
                     "optional": is_opt,
                     "optional_note": opt_reason,
-                    "link_from": stop.get("link_from"),
-                    "rejoin": stop.get("rejoin"),
+                    "link_from": _sanitize_text_urls(stop.get("link_from") or "") if stop.get("link_from") else stop.get("link_from"),
+                    "rejoin": _sanitize_text_urls(stop.get("rejoin") or "") if stop.get("rejoin") else stop.get("rejoin"),
                     "lat": stop.get("lat"),
                     "lon": stop.get("lon"),
                     "leg": leg_txt,
-                    "nav": nav,
+                    "nav": {
+                        "provider": nav["provider"],
+                        "primary_label": nav["primary_label"],
+                        "primary_url": nav["primary_url"],
+                        "from_me_url": nav["from_me_url"],
+                        "secondary_label": nav["secondary_label"],
+                        "secondary_url": nav["secondary_url"],
+                    },
                 })
             else:
                 m_idx = item_idx
@@ -466,7 +517,8 @@ def render_day_pages(
                 total_trackable += 1
                 meal_key = str(m.get("meal_id") or m.get("id") or f"{day_id}-m{m_idx:02d}").strip()
                 meal_composite_key = f"{day_id}:meal:{meal_key}"
-                m_lbl = str(m.get("meal") or "用餐").strip()
+                meal_fallback_lbl = "Meal" if is_en_lang(trip) else "用餐"
+                m_lbl = str(m.get("meal") or meal_fallback_lbl).strip()
                 m_time = str(m.get("time") or "").strip()
                 m_area = _sanitize_text_urls(m.get("area") or "").strip()
                 ms, me = _time_range_mins(m_time)
@@ -480,7 +532,7 @@ def render_day_pages(
                     + (f' data-end-utc="{_e(m_e_utc)}"' if m_e_utc else "")
                 )
                 t_parts = re.findall(r"(?:[01]?\d|2[0-3]):[0-5]\d", m_time)
-                m_t_start = t_parts[0] if t_parts else (m_time[:5] or "用餐")
+                m_t_start = t_parts[0] if t_parts else (m_time[:5] or meal_fallback_lbl)
                 m_t_end = t_parts[1] if len(t_parts) > 1 else ""
 
                 valid_picks = [pk for pk in (m.get("picks") or []) if isinstance(pk, dict) and pk.get("name")]
@@ -580,7 +632,7 @@ def render_day_pages(
         imap_days_payload.append({
             "day_index": idx,
             "date_short": format_day_date(day, idx, short=True),
-            "city": day.get("city", ""),
+            "city": _sanitize_text_urls(day.get("city", "")),
             "color": color,
             "stops": imap_stops,
         })
@@ -647,7 +699,7 @@ def render_day_pages(
             s_foot = f'<div class="card-foot-acts">{s_copy_btn}{s_link}</div>' if (s_copy_btn or s_link) else ""
             stay_card_html = (
                 f'<div class="info-card">'
-                f'<div class="info-meta">{_ic("bed", 14)}<span>当晚住宿</span><em>{_e(stay_obj.get("status", ""))}</em></div>'
+                f'<div class="info-meta">{_ic("bed", 14)}<span>当晚住宿</span><em>{_e_safe(stay_obj.get("status", ""))}</em></div>'
                 f'<h3>{_e_safe(stay_obj.get("name", ""))}</h3>{s_local_h}<p>{_e(s_det)}</p>{s_foot}</div>'
             )
 
@@ -707,7 +759,7 @@ def render_day_pages(
         <section id="day-{idx}" class="page" data-tab="itinerary" data-day="{idx}" data-day-id="{_e(day_id)}" data-date="{_e(day_date_iso)}" data-zone="{_e(day_zone)}">
           <header class="day-head">
             <div class="day-head-row">
-              <h1>{_e(day.get("city", ""))}</h1>
+              <h1>{_e_safe(day.get("city", ""))}</h1>
               <a class="day-map-link" href="#map-view" data-view="map-view" data-map-day="{idx}">{_ic("map", 13)}<span>互动地图</span></a>
             </div>
             <div class="day-head-meta">

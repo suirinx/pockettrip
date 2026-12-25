@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧳 PocketTrip · Beginner's Guide (v5.0.1)
+# 🧳 PocketTrip · Beginner's Guide (v5.1.0)
 
 [English](BEGINNER_GUIDE.md) · [简体中文](旅行工作流小白指南.md) · [Main README](README.md) · [Security & Privacy](SECURITY.md)
 
@@ -88,9 +88,10 @@ Before delivery, `verify` opens the single HTML in a real headless Chromium brow
 - Check-in auto-collapse, single-select meal cards, dark mode, offline map markers, and the fullscreen *"Show Clerk"* lightbox all pass.
 
 ### Step 6: Put It on Your Phone
-- **On desktop**: Double-click `trips/<trip>/定稿/行程总规划.html`.
-- **On mobile**: Send via AirDrop, USB, or Google Drive.
-  - ⚠️ **Important tip for Google Drive on mobile**: The Drive app's built-in preview disables interactive HTML scripts. Tap **Download**, then open the downloaded local `.html` file in **Chrome** or **Safari** for full offline interactivity.
+- **On desktop**: Double-click `trips/<trip>/定稿/行程总规划.html` (or `final/handbook.html` if using `"output_layout": "portable"`).
+- **On iPhone (Safari — recommended)**: Run `uv run --frozen pockettrip serve trips/<trip>/trip.json --host 0.0.0.0` on the same Wi-Fi, open the printed `http://<LAN-IP>:<port>/` link in **Safari**, then tap **Share → Add to Home Screen** or **Save to Files**. *(Avoid previewing local `.html` inside iOS Files QuickLook or chat-app WebViews, which disable interactive scripts and `localStorage`.)*
+- **On Android**: Transfer via USB, Google Drive (download locally first), or `pockettrip serve`, and open directly in **Chrome** or **Firefox**.
+- **Switching devices**: Use the wallet button → **Export Trip Pack (`trip-pack/v1`)** and re-import that JSON file on your other device to restore check-ins, meal locks, shopping ticks, and ledger entries.
 
 ---
 

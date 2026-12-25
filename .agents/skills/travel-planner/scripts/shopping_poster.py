@@ -9,6 +9,7 @@ from html import escape
 from typing import Any
 
 from boundary import sanitize_public_text
+from stop_policy import is_en_lang
 
 
 def _e(v: Any) -> str:
@@ -33,7 +34,7 @@ def render_shopping_poster(trip: dict[str, Any], ctx: dict[str, Any]) -> str:
     if not groups:
         return ""
 
-    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
+    is_en = is_en_lang(trip)
     pal = ctx.get("palette") or trip.get("_palette") or {}
     primary = pal.get("primary", "#1E3246")
     accent = pal.get("accent", "#B93B2C")

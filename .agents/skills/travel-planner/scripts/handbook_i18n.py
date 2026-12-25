@@ -1,12 +1,28 @@
-"""English UI localization layer for PocketTrip offline HTML handbooks (`lang: "en"`).
+"""HTML-safe localization layer for PocketTrip offline HTML handbooks (`lang: "en"` / `"zh"`).
 
-Default language remains `"zh"` so existing Chinese itineraries and tests are 100% unaffected.
-When a trip sets `"lang": "en"`, `localize_handbook_html()` translates HTML chrome, dates,
-counters, and ARIA labels cleanly while leaving `<script>` JSON payloads and SVG/data URIs intact.
+Architectural guarantees (v5.0.2):
+- Backed by structured locale files under `assets/locales/{en,zh}.json`.
+- Uses an HTMLParser DOM serializer (`_SafeHtmlLocalizer`) instead of blind global `.replace()`:
+  * NEVER touches `<script>` or `<style>` payloads.
+  * NEVER mutates elements inside `translate="no"` or user-authored content classes
+    (`.stop-local`, `.local-sign`, `.it-local`, `.pick-local`, `.plb-local`, `.dc-name`, `.action-p`, `.stop-sub`).
+  * NEVER mutates `data-copy`, `data-label`, `href`, `src`, `id`, `class`, or `data-*` attributes.
+  * Matches full text nodes and explicit UI pattern templates so user prose like `"地图博物馆"`
+    is NEVER corrupted into `"Map博物馆"`.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from html import escape, unescape
+from html.parser import HTMLParser
+import json
+from pathlib import Path
 import re
+from typing import Any
+
+from stop_policy import is_en_lang
+
+_LOCALES_DIR = Path(__file__).resolve().parent.parent / "assets" / "locales"
 
 _EN_MONTHS = {
     1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun",
@@ -17,195 +33,271 @@ _EN_WEEKDAYS = {
     "周五": "Fri", "周六": "Sat", "周日": "Sun",
 }
 
-# Ordered longest-first so compound phrases translate before sub-phrases.
-_EXACT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
-    ('<html lang="zh-CN"', '<html lang="en"'),
-    (" · 离线旅行指南</title>", " · Offline Pocket Guide</title>"),
-    ("跳到正文内容", "Skip to content"),
-    ("搜站点 / 美食 / 商品", "Search stops, food, items"),
-    ("搜景点、餐厅、伴手礼、药妆、免税或酒店…", "Search stops, restaurants, souvenirs, hotels…"),
-    ("按当地当前时刻定位", "Jump to current stop (local time)"),
-    ("一键应急：回酒店 / 去机场", "Quick Rescue: Hotel / Airport"),
-    ("回酒店或去机场应急卡", "Hotel & Airport Rescue Card"),
-    ("记账与汇率退税", "Budget & FX / Tax-Free"),
-    ("随身工具：记一笔 / 汇率退税", "Pocket Tools: Expenses & FX / Tax-Free"),
-    ("切换浅色/深色模式", "Toggle light / dark theme"),
-    ("切换浅色或深色主题", "Toggle light or dark theme"),
-    ("当前处于微信或内置查看器预览，地图跳转可能被拦截", "Opened inside an in-app preview — map deep links may be blocked"),
-    ("进入 Day 1", "Start Day 1"),
-    ("逐日行程目录", "Daily Itinerary"),
-    ("全程路线总览", "Full Route Overview"),
-    ("全屏放大", "Fullscreen"),
-    ("主线策略与节奏", "Route Strategy & Rhythm"),
-    ("住宿方案与核验", "Stays & Check-In Details"),
-    ("手绘交互路线图", "Illustrated Route Map"),
-    ("本日手绘互动路线图", "Route Map"),
-    ("点图上站号查换乘与最晚离开 · 纯地图 / 长图可切", "Tap pins for transit & cutoff tips · Map / Poster switch"),
-    ("当前为「纯地图版」· 点图上圆点或路段可查离线换乘与最晚离开", "Clean Map View · Tap any pin or leg for offline transit details"),
-    ("本日定位、天气与节奏要点", "Theme & Weather"),
-    ("本日适用通票", "Day Transit Pass"),
-    ("张通票回本线", "pass check"),
-    ("交通通票回本线", "Transit Pass Break-Even"),
-    ("展开地图", "Open"),
-    ("收起地图", "Hide"),
-    ("展开详情", "Details"),
-    ("收起详情", "Compact"),
-    ("Google 导航到此站", "Navigate with Google Maps"),
-    ("Apple 导航到此站", "Navigate with Apple Maps"),
-    ("高德导航到此站", "Navigate with Amap"),
-    ("Google 导航到下一站", "Google Maps to Next Stop"),
-    ("Apple 导航到下一站", "Apple Maps to Next Stop"),
-    ("高德导航到下一站", "Amap to Next Stop"),
-    ("Google 地图定位", "Google Maps Pin"),
-    ("Apple 地图定位", "Apple Maps Pin"),
-    ("高德地图定位", "Amap Pin"),
-    ("Google 地图", "Google Maps"),
-    ("Apple 地图", "Apple Maps"),
-    ("高德地图", "Amap"),
-    ("详细攻略 · 更多地图", "Tips & More Maps"),
-    ("更多地图入口", "More map apps"),
-    ("复制当地商品名", "Copy local name"),
-    ("复制当地地名", "Copy local name"),
-    ("复制地名", "Copy Name"),
-    ("复制店名", "Copy Name"),
-    ("复制地址", "Copy Address"),
-    ("当地对照", "Local"),
-    ("当地店招", "Local Sign"),
-    ("就吃这家", "Pick This"),
-    ("导航去吃", "Directions"),
-    ("跳过此站", "Skip Stop"),
-    ("已跳过", "Skipped"),
-    ("非必去", "Optional"),
-    ("弹性开关与备选路线", "Flexible Plan B Options"),
-    ("套精准方案", "backup plans"),
-    ("当日避坑与提醒", "Heads-Up & Local Tips"),
-    ("当晚住宿", "Tonight's Stay"),
-    ("住宿与当日提醒", "Stay & Daily Notes"),
-    ("展开已打卡", "Show completed"),
-    ("实线为主线 · 虚线为可选支线 · 点击标点直跳导航", "Solid = core route · Dashed = optional · Tap pins to navigate"),
-    ("互动路线地图", "Interactive Route Map"),
-    ("互动地图", "Map"),
-    ("离线地图", "Offline Map"),
-    ("值得买与回国伴手礼图鉴", "Souvenir & Shopping Guide"),
-    ("附真实商品包装图，点击放大可直接亮屏问店员；支持按品类/机场免税筛选与离线记已买。", "Real product photos — tap any photo for a fullscreen 'Show Staff' card with live cabin-bag weight tracking."),
-    ("返程随身行李称重", "Carry-On Weight Tracker"),
-    ("勾选已买商品即可实时扣减随身行李余量", "Check off bought items to track remaining cabin-bag allowance live"),
-    ("基础背包重量（千克）", "Base bag weight (kg)"),
-    ("基础背包", "Base bag"),
-    ("退税与轻装提示", "Tax-Free & Packing Tips"),
-    ("轻装带货策略", "Light Packing Strategy"),
-    ("退税核验要点", "Tax-Free Checklist"),
-    ("指给店员看", "Show Staff"),
-    ("认货特征：", "Look for: "),
-    ("仅看必买", "Must-Buy"),
-    ("仅看未买", "Remaining"),
-    ("仅看机场免税", "Airport Duty-Free"),
-    ("全部品类", "All Categories"),
-    ("清空已买", "Reset"),
-    ("保存购物清单图", "Save Shopping Poster"),
-    ("行前清单", "Pre-Trip"),
-    ("出行前必核", "Pre-Trip Verify"),
-    ("展开核对", "Review"),
-    ("今晚住宿 · 回酒店", "Tonight's Stay · Back to Hotel"),
-    ("返程机场 · 去机场", "Return Flight · To Airport"),
-    ("勾选状态实时保存在本机浏览器中（完全离线可用）。", "Saved locally in your browser — works 100% offline."),
-    ("仅看必带", "Essentials"),
-    ("仅看未勾", "Unpacked"),
-    ("分项预算", "Budget Breakdown"),
-    ("入境与签证要点", "Entry & Visa Essentials"),
-    ("使领馆领保", "Embassy & Consular"),
-    ("SIM / eSIM 与联网", "SIM / eSIM & Connectivity"),
-    ("保存完整长图", "Save Poster"),
-    ("保存纯地图", "Save Map"),
-    ("切换完整长图版", "Switch to Poster View"),
-    ("切换完整长图", "Switch to Poster"),
-    ("完整长图", "Full Poster"),
-    ("纯地图", "Clean Map"),
-    ("在线导航", "Open Maps"),
-    ("保存当前图", "Save Image"),
-    ("回到顶部", "Back to top"),
-    ("底部主导航", "Bottom navigation"),
-    ("主导航", "Main navigation"),
-    ("备选方案", "Plan B"),
-    ("下一项", "Next Up"),
-    ("下一程", "Next Leg"),
-    ("已完成", "Done"),
-    ("免税店", "Duty-Free"),
-    ("机场免税", "Airport Duty-Free"),
-    ("带回国", "Shopping"),
-    ("总览", "Overview"),
-    ("每日", "Days"),
-    ("地图", "Map"),
-    ("行前", "Prep"),
-    ("导航", "Navigate"),
-    ("定位", "Locate"),
-    ("现在", "Now"),
-    ("全屏", "Full"),
-    ("打卡", "Done"),
-    ("已吃", "Eaten"),
-    ("已买", "Bought"),
-    ("必买", "Must-Buy"),
-    ("限定", "Limited"),
-    ("免费", "Free"),
-    ("关闭", "Close"),
-    ("全部", "All"),
-    ("Breakfast推荐", "Breakfast Picks"),
-    ("Lunch推荐", "Lunch Picks"),
-    ("Dinner推荐", "Dinner Picks"),
-    ("Late-Night推荐", "Late-Night Picks"),
-    ("Meal推荐", "Food Picks"),
-    ("早餐推荐", "Breakfast Picks"),
-    ("午餐推荐", "Lunch Picks"),
-    ("晚餐推荐", "Dinner Picks"),
-    ("宵夜推荐", "Late-Night Picks"),
-    ("下午茶推荐", "Coffee & Snack Picks"),
-    ("美食推荐", "Food Picks"),
-    ("计算中…", "Calculating…"),
-    ("加载中…", "Loading…"),
-    ("待定", "TBD"),
-)
+_PROTECTED_CLASSES = frozenset({
+    "stop-local",
+    "local-sign",
+    "it-local",
+    "pick-local",
+    "plb-local",
+    "dc-name",
+    "action-p",
+    "stop-sub",
+    "pick-spec",
+    "rescue-local",
+})
+_LOCALIZABLE_ATTRS = frozenset({"title", "aria-label", "placeholder", "alt"})
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_SVG_LEAF_TAGS = frozenset({
+    "circle", "ellipse", "line", "path", "polygon", "polyline", "rect", "stop", "use",
+})
 
 
-def _localize_fragment(frag: str) -> str:
-    # 1. Dates like "2027年4月10日 · 周六" -> "Apr 10, 2027 · Sat"
+@lru_cache(maxsize=4)
+def load_locale(lang: str) -> dict[str, Any]:
+    code = "en" if is_en_lang(lang) else "zh"
+    p = _LOCALES_DIR / f"{code}.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def t(key: str, lang: str | None = "zh", default: str = "") -> str:
+    loc = load_locale(str(lang or "zh"))
+    if key in loc and isinstance(loc[key], str):
+        return loc[key]
+    exact = loc.get("exact_text")
+    if isinstance(exact, dict) and key in exact:
+        return str(exact[key])
+    return default or key
+
+
+def _translate_ui_patterns(text: str, exact_map: dict[str, str]) -> str:
+    """Translate a single UI text node safely using exact matches + structured templates only."""
+    if not text:
+        return text
+    stripped = text.strip()
+    if not stripped:
+        return text
+
+    # Preserve leading/trailing whitespace around the node
+    lead_len = len(text) - len(text.lstrip())
+    trail_len = len(text) - len(text.rstrip())
+    lead = text[:lead_len]
+    trail = text[len(text) - trail_len :] if trail_len else ""
+
+    # 1. Exact full-node match first (zero risk of substring collision!)
+    if stripped in exact_map:
+        return f"{lead}{exact_map[stripped]}{trail}"
+
+    # 2. Structured dynamic UI patterns (safe, anchored / bounded)
+    out = stripped
+
+    # Title suffix
+    if out.endswith(" · 离线旅行指南"):
+        out = out[: -len(" · 离线旅行指南")] + " · Offline Pocket Guide"
+
+    # Dates like "2027年4月10日 · 周六" -> "Apr 10, 2027 · Sat"
     def _rep_date(m: re.Match[str]) -> str:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
         wd = m.group(4)
         base = f"{_EN_MONTHS.get(mo, str(mo))} {d}, {y}"
-        if wd:
-            return f"{base} · {_EN_WEEKDAYS.get(wd, wd)}"
-        return base
+        return f"{base} · {_EN_WEEKDAYS.get(wd, wd)}" if wd else base
 
-    frag = re.sub(r"(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*·\s*(周[一二三四五六日]))?", _rep_date, frag)
-    # 2. Counters & dynamic labels
-    frag = re.sub(r"(\d+)\s*天\s*·\s*(\d+)\s*站", r"\1 Days · \2 Stops", frag)
-    frag = re.sub(r"(\d+)\s*站\s*·\s*(\d+)\s*餐", lambda m: f"{m.group(1)} Stops · {m.group(2)} {'Meal' if m.group(2) == '1' else 'Meals'}", frag)
-    frag = re.sub(r"(\d+)\s*选\s*1", r"\1 Picks", frag)
-    frag = re.sub(r"(\d+)\s*选\s*(\d+)", r"\1 Picks", frag)
-    frag = re.sub(r"换一家（其余\s*(\d+)\s*家）", r"Swap (\1 more)", frag)
-    frag = re.sub(r"带回国\s*\((\d+)\)", r"Shopping (\1)", frag)
-    frag = re.sub(r"出行前必核\s*(\d+)\s*项", r"Pre-Trip Checks (\1)", frag)
-    frag = re.sub(r"购物进度：0\s*/\s*(\d+)\s*件已买（0%）", r"Bought: 0 / \1 items (0%)", frag)
-    frag = re.sub(r"（(\d+)\s*张通票回本线）", r" (\1 pass break-even)", frag)
-    frag = re.sub(r"（(\d+)\s*套精准方案）", r" (\1 backup plans)", frag)
-    frag = re.sub(r"含缓冲\s*(\d+)\s*分", r"incl. \1m buffer", frag)
-    frag = re.sub(r"(\d+)\s*–\s*(\d+)\s*分钟", r"\1–\2 min", frag)
-    frag = re.sub(r"(\d+)\s*分钟", r"\1 min", frag)
-    frag = re.sub(r"看\s*D(\d+)\s*行程\s*→", r"View Day \1 →", frag)
-    frag = re.sub(r"返程\s*([A-Z0-9]+)\s*限\s*([0-9.]+)\s*kg", r"Return \1 limit \2 kg", frag)
-    # 3. Exact phrase dictionary
-    for src, dst in _EXACT_REPLACEMENTS:
-        if src in frag:
-            frag = frag.replace(src, dst)
-    return frag
+    out = re.sub(r"(\d{4})年(\d{1,2})月(\d{1,2})日(?:\s*·\s*(周[一二三四五六日]))?", _rep_date, out)
+
+    # Counters, tabs, passes, shopping & meal patterns
+    out = re.sub(r"^(\d+)\s*天\s*·\s*(\d+)\s*站$", r"\1 Days · \2 Stops", out)
+    out = re.sub(
+        r"(\d+)\s*站\s*·\s*(\d+)\s*餐",
+        lambda m: f"{m.group(1)} Stops · {m.group(2)} {'Meal' if m.group(2) == '1' else 'Meals'}",
+        out,
+    )
+    out = re.sub(r"·\s*(\d+)\s*站\b", r"· \1 Stops", out)
+    out = re.sub(r"^(\d+)\s*选\s*(\d+)$", r"\1 Picks", out)
+    out = re.sub(r"^换一家（其余\s*(\d+)\s*家）$", r"Swap (\1 more)", out)
+    out = re.sub(r"^带回国\s*\((\d+)\)$", r"Shopping (\1)", out)
+    out = re.sub(r"^出行前必核\s*(\d+)\s*项$", r"Pre-Trip Checks (\1)", out)
+    out = re.sub(r"^购物进度：0\s*/\s*(\d+)\s*件已买（0%）$", r"Bought: 0 / \1 items (0%)", out)
+    out = re.sub(r"^(.*?)（(\d+)\s*张通票回本线）$", lambda m: f"{exact_map.get(m.group(1), m.group(1))} ({m.group(2)} pass check)", out)
+    out = re.sub(r"^(.*?)（(\d+)\s*套精准方案）$", lambda m: f"{exact_map.get(m.group(1), m.group(1))} ({m.group(2)} backup plans)", out)
+    out = re.sub(r"^分项预算（(.*?)）$", r"Budget Breakdown (\1)", out)
+    out = re.sub(r"^含缓冲\s*(\d+)\s*分$", r"incl. \1m buffer", out)
+    out = re.sub(r"^(\d+)\s*–\s*(\d+)\s*分钟$", r"\1–\2 min", out)
+    out = re.sub(r"^(\d+)\s*分钟$", r"\1 min", out)
+    out = re.sub(r"^看\s*D(\d+)\s*行程\s*→$", r"View Day \1 →", out)
+    out = re.sub(r"^返程\s*([A-Z0-9]+)\s*限\s*([0-9.]+)\s*kg$", r"Return \1 limit \2 kg", out)
+    out = re.sub(r"^返程\s*([A-Z0-9]+)\s*·\s*", r"Return \1 · ", out)
+    out = re.sub(r"^兜底：(.+)$", r"Fallback: \1", out)
+    out = re.sub(r"^桥接：(.+?)\s*·\s*省时\s*(.+)$", r"Bypass: \1 · saves \2", out)
+    out = re.sub(r"^已完成\s*(\d+)\s*/\s*(\d+)$", r"Done \1 / \2", out)
+    out = re.sub(r"^票价\s*(.+)$", r"Pass price: \1", out)
+    out = re.sub(r"^删去非必去站后缺少直达桥接路段（bypass_legs）：(.+)$", r"Missing direct bypass legs after skipping optional stops: \1", out)
+    out = re.sub(r"^招牌\s*·\s*(.+)$", r"Specialty · \1", out)
+    out = re.sub(r"^查看全部\s*(\d+)\s*款图鉴$", r"View all \1 picks", out)
+    out = re.sub(r"^\(返程\s*([A-Z0-9]+)\s*限\s*([0-9.]+)\s*kg\)$", r"(Return \1 limit \2 kg)", out)
+    out = re.sub(r"^展开查看全程通票回本对比（(\d+)\s*张通票回本线）$", r"Compare all transit passes (\1 pass checks)", out)
+    out = re.sub(r"^办理时机：(.+)$", r"Action by: \1", out)
+    out = re.sub(r"^核实日：(.+)$", r"Verified: \1", out)
+    out = re.sub(r"^来源：(.+?)\s*·\s*核实日：(.+?)\s*·\s*有效期至：(.+)$", r"Source: \1 · Verified: \2 · Valid until: \3", out)
+    out = re.sub(r"^来源：(.+?)\s*·\s*核实日：(.+)$", r"Source: \1 · Verified: \2", out)
+    out = re.sub(r"^([A-Z]{3})\s*当地币$", r"\1 Local", out)
+    out = re.sub(r"^([A-Z]{3})\s*本币$", r"\1 Base", out)
+    out = re.sub(r"^满配线：回本（省\s*(.+?)）$", r"Full route: pays off (saves \1)", out)
+    out = re.sub(r"^满配线：不回本（差\s*(.+?)）$", r"Full route: below break-even (short \1)", out)
+    out = re.sub(r"^满配线：不划算（亏\s*(.+?)）$", r"Full route: below break-even (short \1)", out)
+    out = re.sub(r"^满配线：至少覆盖\s*(.+?)（部分路段缺票价，待核实）$", r"Full route: covers at least \1 (some fares unverified)", out)
+    out = re.sub(r"^核心线：回本（省\s*(.+?)）$", r"Core route: pays off (saves \1)", out)
+    out = re.sub(r"^核心线：不回本（差\s*(.+?)）$", r"Core route: below break-even (short \1)", out)
+    out = re.sub(r"^核心线：不划算（亏\s*(.+?)）$", r"Core route: below break-even (short \1)", out)
+    out = re.sub(r"^核心线：至少覆盖\s*(.+?)（部分路段缺票价，待核实）$", r"Core route: covers at least \1 (some fares unverified)", out)
+    out = re.sub(r"^满配线覆盖单程合计：(.+)$", r"Full route single-ride sum: \1", out)
+    out = re.sub(r"^核心线覆盖单程合计：(.+)$", r"Core route single-ride sum: \1", out)
+    out = re.sub(r"^通票价：(.+)$", r"Pass price: \1", out)
+    out = re.sub(r"^有效期：(.+)$", r"Valid: \1", out)
+    if out.startswith("Bypass: "):
+        out = out.replace("：地铁 · ", ": Metro · ").replace("：步行 · ", ": Walk · ").replace("：火车 · ", ": Train · ").replace("：巴士 · ", ": Bus · ")
+        out = re.sub(r"(\d+)\s*–\s*(\d+)\s*分钟", r"\1–\2 min", out)
+        out = re.sub(r"含缓冲\s*(\d+)\s*分", r"incl. \1m buffer", out)
+        out = re.sub(r"saves 约省\s*(\d+)\s*分钟", r"saves ~\1 min", out)
+        out = re.sub(r"saves 省时未知", "time saved unknown", out)
+    out = re.sub(r"^(Breakfast|Lunch|Dinner|Late-Night|Meal)推荐$", lambda m: f"{'Food' if m.group(1) == 'Meal' else m.group(1)} Picks", out)
+    out = re.sub(r"^(早餐|午餐|晚餐|宵夜|下午茶|美食)推荐$", lambda m: {
+        "早餐": "Breakfast Picks",
+        "午餐": "Lunch Picks",
+        "晚餐": "Dinner Picks",
+        "宵夜": "Late-Night Picks",
+        "下午茶": "Coffee & Snack Picks",
+        "美食": "Food Picks",
+    }[m.group(1)], out)
+    if out.startswith("：点右上角「在浏览器中打开"):
+        out = ": tap the menu and choose Open in Safari / Chrome to enable direct map links, or tap Copy to paste into your maps app."
+    if out.startswith("宿 ") and "·" not in out:
+        out = "Stay: " + out[2:]
+    out = re.sub(r"·\s*宿\s+", "· Stay: ", out)
+
+    # Re-check exact map if pattern reduced it to a known chrome key
+    if out in exact_map:
+        out = exact_map[out]
+    return f"{lead}{out}{trail}"
+
+
+class _SafeHtmlLocalizer(HTMLParser):
+    """DOM-aware HTML localizer preserving raw scripts/styles, `translate="no"`, and user data."""
+
+    def __init__(self, exact_map: dict[str, str], html_lang: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._exact = exact_map
+        self._html_lang = html_lang
+        self._out: list[str] = []
+        self._raw_depth = 0
+        self._svg_depth = 0
+        self._protected_stack: list[tuple[str, bool]] = []
+
+    def _is_protected(self) -> bool:
+        return self._raw_depth > 0 or self._svg_depth > 0 or any(prot for _, prot in self._protected_stack)
+
+    def _is_protected_tag(self, tag: str, attrs: list[tuple[str, str | None]]) -> bool:
+        if tag in ("script", "style", "svg", "code", "pre", "kbd"):
+            return True
+        for k, v in attrs:
+            kl = k.lower()
+            if kl == "translate" and str(v or "").strip().lower() == "no":
+                return True
+            if kl == "class" and v:
+                classes = set(v.split())
+                if classes & _PROTECTED_CLASSES:
+                    return True
+        return False
+
+    def _format_attrs(self, tag: str, attrs: list[tuple[str, str | None]], protected: bool) -> str:
+        parts: list[str] = []
+        for k, v in attrs:
+            if v is None:
+                parts.append(f" {k}")
+                continue
+            kl = k.lower()
+            val = v
+            if tag == "html" and kl == "lang":
+                val = self._html_lang
+            elif not protected and kl in _LOCALIZABLE_ATTRS:
+                translated = _translate_ui_patterns(v, self._exact)
+                if translated != v:
+                    val = translated
+            safe_val = escape(val, quote=False).replace('"', "&quot;")
+            parts.append(f' {k}="{safe_val}"')
+        return "".join(parts)
+
+    def handle_decl(self, decl: str) -> None:
+        self._out.append(f"<!{decl}>")
+
+    def handle_comment(self, data: str) -> None:
+        self._out.append(f"<!--{data}-->")
+
+    def handle_pi(self, data: str) -> None:
+        self._out.append(f"<?{data}>")
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t_low = tag.lower()
+        is_raw = t_low in ("script", "style")
+        prot = self._is_protected() or self._is_protected_tag(t_low, attrs)
+        self._out.append(f"<{tag}{self._format_attrs(t_low, attrs, prot)}>")
+        if t_low in _VOID_TAGS or (self._svg_depth > 0 and t_low in _SVG_LEAF_TAGS):
+            return
+        if is_raw:
+            self._raw_depth += 1
+        if t_low == "svg":
+            self._svg_depth += 1
+        self._protected_stack.append((t_low, prot))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t_low = tag.lower()
+        prot = self._is_protected() or self._is_protected_tag(t_low, attrs)
+        self._out.append(f"<{tag}{self._format_attrs(t_low, attrs, prot)}/>")
+
+    def handle_endtag(self, tag: str) -> None:
+        t_low = tag.lower()
+        if t_low in ("script", "style") and self._raw_depth > 0:
+            self._raw_depth -= 1
+        if t_low == "svg" and self._svg_depth > 0:
+            self._svg_depth -= 1
+        if t_low not in _VOID_TAGS and self._protected_stack:
+            for idx in range(len(self._protected_stack) - 1, -1, -1):
+                if self._protected_stack[idx][0] == t_low:
+                    del self._protected_stack[idx:]
+                    break
+        self._out.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if self._is_protected():
+            self._out.append(data)
+            return
+        translated = _translate_ui_patterns(data, self._exact)
+        self._out.append(translated)
+
+    def handle_entityref(self, name: str) -> None:
+        self._out.append(f"&{name};")
+
+    def handle_charref(self, name: str) -> None:
+        self._out.append(f"&#{name};")
+
+    def result(self) -> str:
+        return "".join(self._out)
 
 
 def localize_handbook_html(html: str, lang: str | None) -> str:
-    """Return localized HTML when `lang` starts with `'en'`; untouched for default `'zh'`."""
-    if not str(lang or "").strip().lower().startswith("en"):
+    """Return DOM-safely localized HTML when `lang` is English; untouched for default `'zh'`."""
+    if not is_en_lang(lang):
         return html
-    # Split out <script>...</script> and <style>...</style> blocks so JSON payloads & CSS stay intact
-    parts = re.split(r"(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)", html, flags=re.S | re.I)
-    for i in range(0, len(parts), 2):
-        parts[i] = _localize_fragment(parts[i])
-    return "".join(parts)
+    loc = load_locale("en")
+    exact_map = loc.get("exact_text") if isinstance(loc.get("exact_text"), dict) else {}
+    parser = _SafeHtmlLocalizer(exact_map, str(loc.get("html_lang") or "en"))
+    parser.feed(html)
+    parser.close()
+    return parser.result()

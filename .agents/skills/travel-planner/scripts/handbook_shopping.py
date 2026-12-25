@@ -13,6 +13,8 @@ from handbook_media import (
     _sanitize_text_urls,
     poster_data_uri,
 )
+from stop_policy import safe_public_entity_token
+from trip_identity import resolve_trip_identity
 
 
 def collect_shopping_catalog(
@@ -211,7 +213,9 @@ def render_shopping_page(
     luggage_bar_html = ""
     luggage_payload = None
     if has_luggage_weights:
+        pub_tid = resolve_trip_identity(trip).public_trip_id
         ret_fid = str(s_meta.get("return_flight_id") or "").strip()
+        pub_ret_fid = safe_public_entity_token(pub_tid, ret_fid, fallback="", prefix="flt") if ret_fid else ""
         default_cabin_kg: float | int = 7
         cabin_source_txt = "默认 7 kg"
         if ret_fid:
@@ -220,7 +224,7 @@ def render_shopping_page(
                     bag_obj = flt.get("baggage")
                     if isinstance(bag_obj, dict) and isinstance(bag_obj.get("cabin_kg"), (int, float)) and bag_obj["cabin_kg"] > 0:
                         default_cabin_kg = bag_obj["cabin_kg"]
-                        fno_lbl = str(flt.get("flight_no") or ret_fid).strip()
+                        fno_lbl = _sanitize_text_urls(str(flt.get("flight_no") or "")).strip() or pub_ret_fid or "航班"
                         cabin_source_txt = f"返程 {fno_lbl} 限 {default_cabin_kg} kg"
                     break
         limit_choices = [7, 10]
@@ -232,7 +236,7 @@ def render_shopping_page(
         )
         luggage_payload = {
             "default_cabin_kg": default_cabin_kg,
-            "return_flight_id": ret_fid,
+            "return_flight_id": pub_ret_fid,
             "items": luggage_items,
         }
         luggage_bar_html = f"""

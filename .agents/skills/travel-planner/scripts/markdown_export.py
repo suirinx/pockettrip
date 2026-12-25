@@ -9,6 +9,7 @@ from typing import Any
 
 from boundary import sanitize_public_text, sanitize_public_url
 from schema_model import collect_pending_assumptions, format_day_date
+from stop_policy import is_optional_stop, normalize_budget_items, optional_reason
 
 
 def _pub_text(val: Any) -> str:
@@ -37,7 +38,7 @@ def render_itinerary_markdown(trip: dict[str, Any]) -> str:
     # 1. Overview
     lines.append("## 1. 行程概览\n")
     date_span = f"{days[0].get('date', 'TBD')} 至 {days[-1].get('date', 'TBD')}" if days else "待定"
-    cities = " → ".join(dict.fromkeys(str(d.get("city", "")) for d in days if d.get("city")))
+    cities = " → ".join(dict.fromkeys(_pub_text(d.get("city", "")) for d in days if d.get("city")))
     lines.append(f"- **日期与天数**：{date_span}（共 {len(days)} 天）")
     if cities:
         lines.append(f"- **路线走向**：`{cities}`")
@@ -63,8 +64,8 @@ def render_itinerary_markdown(trip: dict[str, Any]) -> str:
         lines.append("| 范围 | 待复核/假设事项 | 状态 | 兜底备选 / 截止 |")
         lines.append("| --- | --- | --- | --- |")
         for a in assumptions:
-            fb = " / ".join(filter(None, (a.get("fallback"), a.get("deadline")))) or "出行前按官方渠道核实"
-            lines.append(f"| {a.get('scope', '全程')} | {a.get('item', '')} | {a.get('status', '待复核')} | {fb} |")
+            fb = _pub_text(" / ".join(filter(None, (a.get("fallback"), a.get("deadline")))) or "出行前按官方渠道核实").replace("|", "/")
+            lines.append(f"| {_pub_text(a.get('scope', '全程'))} | {_pub_text(a.get('item', '')).replace('|', '/')} | {_pub_text(a.get('status', '待复核'))} | {fb} |")
         lines.append("")
 
     # Hotels & Route Options
@@ -98,17 +99,19 @@ def render_itinerary_markdown(trip: dict[str, Any]) -> str:
         lines.append("| --- | --- | --- | --- |")
         for s in stays:
             n_str = " / ".join(s.get("nights") or []) or "-"
-            s_local = f" (`{s['local']}`)" if s.get("local") and s["local"] != s.get("name") else ""
-            det = " · ".join(filter(None, (s.get("location"), s.get("access"), s.get("check_in"), s.get("check_out"), s.get("note"))))
-            lines.append(f"| {n_str} | **{s.get('name', '')}**{s_local} | {s.get('status', '-')} | {det.replace('|', '/')} |")
+            s_name = _pub_text(s.get("name", ""))
+            s_local_raw = _pub_text(s.get("local", ""))
+            s_local = f" (`{s_local_raw}`)" if s_local_raw and s_local_raw != s_name else ""
+            det = _pub_text(" · ".join(filter(None, (s.get("location"), s.get("access"), s.get("check_in"), s.get("check_out"), s.get("note")))))
+            lines.append(f"| {n_str} | **{s_name}**{s_local} | {_pub_text(s.get('status', '-'))} | {det.replace('|', '/')} |")
         lines.append("")
 
     # 3. Daily Details
     lines.append("## 3. 每日详细行程\n")
     for idx, day in enumerate(days, 1):
         dlabel = format_day_date(day, idx)
-        city = day.get("city", "")
-        title_d = day.get("title", "")
+        city = _pub_text(day.get("city", ""))
+        title_d = _pub_text(day.get("title", ""))
         lines.append(f"### Day {idx}（{dlabel}）· {city}" + (f"：{title_d}" if title_d else ""))
         lines.append("")
         if day.get("summary"):
@@ -128,26 +131,27 @@ def render_itinerary_markdown(trip: dict[str, Any]) -> str:
         lines.append("| :---: | --- | --- | --- | --- |")
         for s_idx, stop in enumerate(day.get("stops") or [], 1):
             t_str = "–".join(str(stop[k]) for k in ("start", "end") if stop.get(k)) or "弹性"
-            name = stop.get("name", "")
-            sub = str(stop.get("subtitle") or "").strip()
-            local = f" (`{stop['local']}`)" if stop.get("local") and stop["local"] != name else ""
-            raw_opt = stop.get("optional")
-            st_raw = str(stop.get("status") or "").strip()
-            is_opt = bool(raw_opt) or any(st_raw.startswith(p) for p in ("非必去", "备选", "可选", "选做", "虚线"))
-            opt_note = str(raw_opt).strip() if isinstance(raw_opt, str) else ""
+            name = _pub_text(stop.get("name", ""))
+            sub = _pub_text(stop.get("subtitle") or "").strip()
+            local_clean = _pub_text(stop.get("local") or "").strip()
+            local = f" (`{local_clean}`)" if local_clean and local_clean != name else ""
+            st_raw = _pub_text(stop.get("status") or "").strip()
+            is_opt = is_optional_stop(stop)
+            opt_note = _pub_text(optional_reason(stop)).strip()
             if is_opt:
                 name = f"[非必去 · 备选] {name}"
-            status_parts = [x for x in (stop.get("status"), f"截止：{stop['deadline']}" if stop.get("deadline") else "") if x]
+            dl_clean = _pub_text(stop.get("deadline") or "").strip()
+            status_parts = [x for x in (st_raw, f"截止：{dl_clean}" if dl_clean else "") if x]
             status_str = "<br>".join(status_parts) or "-"
             body_parts = []
             if sub:
                 body_parts.append(f"*{sub}*")
             if stop.get("action") or stop.get("highlight"):
-                body_parts.append(str(stop.get("action") or stop.get("highlight")))
+                body_parts.append(_pub_text(stop.get("action") or stop.get("highlight")))
             if opt_note and opt_note != st_raw:
                 body_parts.append(f"💡 *择优调整*：{opt_note}")
             leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
-            leg_text = " · ".join(str(leg[k]) for k in ("mode", "line", "detail", "duration") if leg.get(k))
+            leg_text = _pub_text(" · ".join(str(leg[k]) for k in ("mode", "line", "detail", "duration") if leg.get(k)))
             if leg_text:
                 body_parts.append(f"→ *下程*：{leg_text}")
             def _cell(val: str) -> str:
@@ -208,15 +212,18 @@ def render_itinerary_markdown(trip: dict[str, Any]) -> str:
                 lines.append(f"- {n}")
             lines.append("")
 
-    # 4. Budget Breakdown
-    if isinstance(budget, dict) and budget.get("items"):
+    # 4. Budget Breakdown (canonical normalization for items[] label/amount, category/estimate, or breakdown[])
+    budget_rows = normalize_budget_items(budget) if isinstance(budget, dict) else []
+    if budget_rows:
         lines.append("## 4. 分项预算明细\n")
-        cur = budget.get("currency", "CNY")
+        cur = _pub_text(budget.get("currency", "CNY"))
         lines.append(f"| 类别 | 预估费用（{cur}） | 备注 |")
         lines.append("| --- | ---: | --- |")
-        for item in budget["items"]:
-            if isinstance(item, dict):
-                lines.append(f"| {item.get('category', '')} | {item.get('estimate', '')} | {item.get('note', '')} |")
+        for item in budget_rows:
+            cat = _pub_text(item.get("label") or item.get("category") or "").replace("|", "/")
+            est = _pub_text(item.get("amount") if item.get("amount") not in (None, "") else item.get("estimate", "")).replace("|", "/")
+            note = _pub_text(item.get("note") or "").replace("|", "/")
+            lines.append(f"| {cat} | {est} | {note} |")
         lines.append("")
 
     # 4.5 Advance Bookings & Purchases

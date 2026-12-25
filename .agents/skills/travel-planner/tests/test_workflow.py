@@ -1269,11 +1269,23 @@ class TestV4SoloCli(unittest.TestCase):
         self.assertNotIn("events", summ)
         self.assertEqual(summ["tax_fx_rules"]["fx_rate"], "0.0478")
 
-        ex = self.run_cli("export-extras", trip, "--formats", "xlsx", check_leak=False)
-        self.assertEqual(ex["ledger"]["events_count"], 2)
-        self.assertNotIn("private_xlsx", ex["files"])
+        # Fail-closed default: public 扩展导出/ XLSX does NOT pull private/ledger.json unless --include-spend-summary is passed
+        ex_pub = self.run_cli("export-extras", trip, "--formats", "xlsx", check_leak=False)
+        self.assertNotIn("ledger", ex_pub)
+        self.assertNotIn("private_xlsx", ex_pub["files"])
         from openpyxl import load_workbook
 
+        wb_pub = load_workbook(self.test_dir / "扩展导出" / Path(ex_pub["files"]["xlsx"]).name)
+        self.assertNotIn("个人实付明细", wb_pub.sheetnames)
+        pub_cells = [str(c.value) for row in wb_pub["预算明细"].iter_rows() for c in row if c.value is not None]
+        self.assertFalse(any("个人实付" in c for c in pub_cells), "default public XLSX must not inject private ledger spend")
+        self.assertFalse(any("筑地早餐" in c for c in pub_cells), "public XLSX must not leak private event notes")
+
+        # Explicit opt-in --include-spend-summary adds aggregated numeric totals only (never per-event notes or detail sheet)
+        ex = self.run_cli("export-extras", trip, "--formats", "xlsx", "--include-spend-summary", check_leak=False)
+        self.assertEqual(ex["ledger"]["events_count"], 2)
+        self.assertTrue(ex["ledger"]["included_in_public_xlsx"])
+        self.assertNotIn("private_xlsx", ex["files"])
         wb = load_workbook(self.test_dir / "扩展导出" / Path(ex["files"]["xlsx"]).name)
         self.assertNotIn("个人实付明细", wb.sheetnames, "public 扩展导出/ XLSX must not dump private per-event detail sheet")
         cells = [str(c.value) for row in wb["预算明细"].iter_rows() for c in row if c.value is not None]
@@ -1281,9 +1293,10 @@ class TestV4SoloCli(unittest.TestCase):
         self.assertTrue(any("净支出" in c for c in cells))
         self.assertFalse(any("筑地早餐" in c for c in cells), "public XLSX must not leak private event notes")
 
-        # Opt-in --private-ledger-detail writes detailed sheet strictly inside private/
+        # Opt-in --private-ledger-detail writes detailed sheet strictly inside private/ without injecting spend into public XLSX
         ex_priv = self.run_cli("export-extras", trip, "--formats", "xlsx", "--private-ledger-detail", check_leak=False)
         self.assertIn("private_xlsx", ex_priv["files"])
+        self.assertNotIn("ledger", ex_priv)
         self.assertTrue(ex_priv["files"]["private_xlsx"].startswith("private/"))
         priv_wb = load_workbook(self.test_dir / ex_priv["files"]["private_xlsx"])
         self.assertIn("个人实付明细", priv_wb.sheetnames)
@@ -1390,7 +1403,9 @@ class TestV4SoloCli(unittest.TestCase):
         from gate import record_build_manifest, record_verify_receipt_checked
         import travel_cli
 
-        record_build_manifest(self.test_dir, normalize_trip(_sample_trip()), variant="full", files={"handbook_html": html_path})
+        from schema_model import load_trip_with_context
+        live_trip, _, _ = load_trip_with_context(self.trip_file, allow_cache=True)
+        record_build_manifest(self.test_dir, live_trip, variant="full", files={"handbook_html": html_path})
         fake_proc = subprocess.CompletedProcess(["node"], 0, stdout=json.dumps({"ok": True, "failures": [], "checks": {}}), stderr="")
 
         def tamper_before_sign(*a, **kw):

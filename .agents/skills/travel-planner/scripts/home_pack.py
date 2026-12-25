@@ -219,10 +219,15 @@ def _trip_entity_indexes(trip: dict[str, Any]) -> dict[str, Any]:
                 iid = explicit_iid or f"sh-{global_idx}"
                 items[iid] = {"explicit": bool(explicit_iid), "names": _entity_name_set(item)}
     flights: dict[str, dict[str, Any]] = {}
+    flight_aliases: dict[str, str] = {}
+    from stop_policy import safe_public_entity_token
+
+    pub_tid = resolve_trip_identity(trip).public_trip_id
     for f_idx, flt in enumerate(trip.get("flights") or [], 1):
         if isinstance(flt, dict):
             explicit_fid = str(flt.get("flight_id") or flt.get("id") or "").strip()
             fid = explicit_fid or f"flt-{f_idx:02d}"
+            pub_fid = safe_public_entity_token(pub_tid, fid, fallback=f"flt-{f_idx:02d}", prefix="flt")
             flights[fid] = {
                 "explicit": bool(explicit_fid),
                 "snapshot": recap_mod._flight_route_snapshot(
@@ -232,7 +237,10 @@ def _trip_entity_indexes(trip: dict[str, Any]) -> dict[str, Any]:
                     recap_mod.sanitize_public_text(flt.get("flight_no"), max_len=24).upper(),
                 ),
             }
-    return {"stops": stops, "meals": meals, "items": items, "flights": flights}
+            flight_aliases[fid] = fid
+            if pub_fid and pub_fid not in flight_aliases:
+                flight_aliases[pub_fid] = fid
+    return {"stops": stops, "meals": meals, "items": items, "flights": flights, "flight_aliases": flight_aliases}
 
 
 def parse_home_pack(
@@ -491,30 +499,34 @@ def parse_home_pack(
 
     matched_flown: list[str] = []
     matched_flown_snapshots: dict[str, dict[str, str]] = {}
-    for fid in candidate_fids:
-        f_meta = idx["flights"].get(fid)
+    flight_aliases = idx.get("flight_aliases") or {}
+    for raw_fid in candidate_fids:
+        canonical_fid = flight_aliases.get(raw_fid, raw_fid)
+        f_meta = idx["flights"].get(canonical_fid)
         if f_meta is None:
-            unmatched["flown_flight_ids"].append({"flight_id": fid, "reason": "当前行程中无此航段 ID"})
+            unmatched["flown_flight_ids"].append({"flight_id": raw_fid, "reason": "当前行程中无此航段 ID"})
             continue
-        snap = snapshots_by_fid.get(fid)
+        snap = snapshots_by_fid.get(raw_fid)
         if snap is not None:
             if snap != f_meta["snapshot"]:
                 unmatched["flown_flight_ids"].append({
-                    "flight_id": fid,
+                    "flight_id": raw_fid,
                     "reason": "航段信息与当前行程不一致（起降机场/日期/航班号已变更），需重新确认实飞",
                 })
                 continue
-            matched_flown.append(fid)
-            matched_flown_snapshots[fid] = snap
+            if canonical_fid not in matched_flown:
+                matched_flown.append(canonical_fid)
+            matched_flown_snapshots[canonical_fid] = snap
         else:
             # Bare ID-only confirmation without route snapshot: refuse when revision drifted!
             if revision_mismatch or (pack_rev is None and isinstance(trip_rev, int) and trip_rev > 1):
                 unmatched["flown_flight_ids"].append({
-                    "flight_id": fid,
+                    "flight_id": raw_fid,
                     "reason": "data_revision 已变化且旧回家包缺少航段快照，拒绝仅凭 flight_id 确认实飞",
                 })
                 continue
-            matched_flown.append(fid)
+            if canonical_fid not in matched_flown:
+                matched_flown.append(canonical_fid)
 
     if any(unmatched.values()):
         warnings.append("部分实体无法在当前行程中按稳定 ID 匹配，已自动跳过归档。")

@@ -22,6 +22,7 @@ from typing import Any
 from geo_nav import haversine_km
 from route_legs import effective_day_legs
 from schema_model import normalize_trip
+from stop_policy import is_optional_stop, stop_booking_refs, stop_hard_lock_reasons
 from time_calc import (
     compute_leg_deadline,
     compute_leg_deadlines,
@@ -122,8 +123,18 @@ def _select_day(trip: dict[str, Any], day_id: str | None) -> tuple[int, dict[str
         did = str(day.get("day_id") or f"d{idx}").strip()
         if did == wanted or did.casefold() == wanted_cf:
             return idx, day
-        if wanted_cf in (str(idx), f"d{idx}", f"day{idx}", f"day {idx}"):
+        if wanted_cf in (str(idx), f"d{idx}", f"day{idx}", f"day {idx}", f"day-{idx}"):
             return idx, day
+    date_hits = [
+        (idx, day)
+        for idx, day in enumerate(days, 1)
+        if str(day.get("date") or "").strip() == wanted
+    ]
+    if len(date_hits) == 1:
+        return date_hits[0]
+    if len(date_hits) > 1:
+        hit_ids = ", ".join(str(d.get("day_id") or f"d{i}") for i, d in date_hits)
+        raise ValueError(f"日期 {day_id!r} 命中多天日程（{hit_ids}），请改用明确 day_id。")
     raise ValueError(f"找不到指定日程 day_id={day_id!r}。")
 
 
@@ -153,25 +164,7 @@ def _resolve_stop_pos(stops: list[dict[str, Any]], day_id: str, ref: Any) -> int
 
 
 def _is_optional_stop(stop: dict[str, Any]) -> bool:
-    opt = stop.get("optional")
-    if opt is True:
-        return True
-    if opt is False:
-        return False
-    if isinstance(opt, str) and opt.strip():
-        return True
-    if stop.get("must_go") is False or stop.get("required") is False:
-        return True
-    tier = str(stop.get("tier") or "").strip().lower()
-    if tier in ("optional", "bonus", "stretch", "p3", "p4", "非必去", "可选", "备选"):
-        return True
-    for tag in stop.get("tags") or []:
-        if _OPTIONAL_TAG_RE.match(str(tag or "").strip()):
-            return True
-    status = str(stop.get("status") or "").strip()
-    if status and _OPTIONAL_STATUS_RE.match(status):
-        return True
-    return False
+    return is_optional_stop(stop)
 
 
 def _priority_rank(stop: dict[str, Any]) -> tuple[float, str]:
@@ -380,16 +373,7 @@ def _classify_locks(
             hard.append("booked_leg")
         if sid in last_transit_sids:
             hard.append("last_transit")
-        if isinstance(stop.get("booking_ids"), list) and len(stop["booking_ids"]) > 0:
-            hard.append("booking_ids")
-        if any(str(stop.get(k) or "").strip() for k in ("deadline", "deadline_iso", "arrive_by_hard", "latest_arrive")):
-            hard.append("deadline")
-        hard_end = stop.get("hard_end")
-        if hard_end is True or (isinstance(hard_end, str) and hard_end.strip()):
-            hard.append("hard_end")
-        min_dwell = stop.get("min_dwell_min")
-        if type(min_dwell) is int and min_dwell > 0:
-            hard.append("min_dwell_min")
+        hard.extend(stop_hard_lock_reasons(stop))
         blob = _stop_text_blob(stop)
         if _SUNSET_RE.search(blob):
             hard.append("sunset_window")
@@ -403,8 +387,6 @@ def _classify_locks(
             )
         ):
             hard.append("hotel_or_airport")
-        if stop.get("locked") is True or stop.get("fixed_order") is True:
-            hard.append("explicit_locked")
 
         move_locks[sid] = list(dict.fromkeys(hard))
         d_reasons = list(move_locks[sid])
@@ -808,7 +790,7 @@ def _anchor_core(day: dict[str, Any], day_id: str | None = None) -> dict[str, An
     for row in rows:
         stop = row["stop"]
         stop_constraints: list[tuple[datetime | None, str, bool]] = []
-        if isinstance(stop.get("booking_ids"), list) and stop["booking_ids"] and stop.get("start"):
+        if stop_booking_refs(stop) and stop.get("start"):
             bk_dt = _planned_start(stop, day)
             if bk_dt is not None:
                 stop_constraints.append((bk_dt, "booking_start", False))

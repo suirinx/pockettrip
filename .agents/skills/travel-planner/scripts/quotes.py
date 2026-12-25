@@ -30,6 +30,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -2971,26 +2972,55 @@ def run_watches(
     }
 
 
+def _quote_powershell_arg(value: str) -> str:
+    """Single-quote a PowerShell literal so `$VAR`, `$(...)`, and backticks never expand."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _quote_posix_arg(value: str) -> str:
+    """Single-quote a POSIX shell literal via shlex.quote so `$VAR` and backticks never expand."""
+    return shlex.quote(str(value))
+
+
+def _quote_cli_arg(value: str, *, shell: str | None = None) -> str:
+    """Safely single-quote a CLI argument with zero shell variable/command expansion."""
+    target = (shell or ("powershell" if os.name == "nt" else "posix")).strip().lower()
+    if target in ("powershell", "pwsh", "ps"):
+        return _quote_powershell_arg(value)
+    return _quote_posix_arg(value)
+
+
 def watch_schedule_hint(trip_path: str | Path, *, cron: str = WATCH_DEFAULT_CRON) -> dict[str, Any]:
     """Return a ready-to-paste Antigravity `/schedule` snippet for periodic `watch --run`."""
     p = Path(trip_path)
     trip_file = p if p.suffix.lower() == ".json" and p.name != QUOTES_FILENAME else _resolve_trip_dir(p) / "trip.json"
+    from boundary import PROJECT_ROOT as _PROJECT_ROOT, RAW_PROJECT_ROOT as _RAW_PROJECT_ROOT
+
+    ws_root = _RAW_PROJECT_ROOT if _RAW_PROJECT_ROOT else _PROJECT_ROOT
     try:
-        rel = trip_file.resolve().relative_to(Path(__file__).resolve().parents[4])
+        rel = trip_file.resolve().relative_to(_PROJECT_ROOT.resolve())
         trip_arg = rel.as_posix()
     except ValueError:
-        trip_arg = trip_file.as_posix()
+        trip_arg = trip_file.resolve().as_posix()
     base = _resolve_trip_dir(trip_file.parent)
     watches = list_watches(base) if quotes_path(base).is_file() else []
     active = [w for w in watches if w.get("status") == "active" and w.get("capability") == "live_quote"]
-    command = f'uv run python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py watch "{trip_arg}" --run --apply'
+    ws_arg = ws_root.as_posix()
+    argv = ["pockettrip", "--workspace", ws_arg, "watch", trip_arg, "--run", "--apply"]
+    command_posix = " ".join(_quote_posix_arg(tok) for tok in argv)
+    command_powershell = " ".join(_quote_powershell_arg(tok) if idx in (2, 4) else tok for idx, tok in enumerate(argv))
+    command = command_powershell if os.name == "nt" else command_posix
     prompt = (
-        f"在项目根目录运行 `{command}`；若输出 alerts 非空，用一句话告诉我降价航班/住宿与价格，"
+        f"运行 `{command}`；若输出 alerts 非空，用一句话告诉我降价航班/住宿与价格，"
         "否则静默结束。不要下单、不要修改 trip.json。"
     )
     return {
         "cron": cron,
+        "workspace": ws_arg,
+        "argv": argv,
         "command": command,
+        "command_posix": command_posix,
+        "command_powershell": command_powershell,
         "schedule_prompt": prompt,
         "slash_command": f'/schedule "{cron}" {prompt}',
         "active_watch_count": len(active),

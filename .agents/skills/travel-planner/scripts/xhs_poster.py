@@ -25,6 +25,7 @@ from atlas import MODE_COLORS, MODES_EN, atlas_svg
 from atlas_data import MODES, atlas_pages_for, layout_groups, route_edges
 from boundary import sanitize_public_text
 from schema_model import parse_day_date
+from stop_policy import is_en_lang, is_optional_stop
 
 
 def _e(v: Any) -> str:
@@ -400,7 +401,7 @@ def render_xhs_poster(
     muted = pal.get("muted", "#767A82")
     hairline = pal.get("hairline", "#E5DFD6")
 
-    is_en = str(trip.get("lang") or "zh").strip().lower() == "en"
+    is_en = is_en_lang(trip)
     mode_labels = MODES_EN if is_en else MODES
     parsed = parse_day_date(day.get("date"))
     if parsed:
@@ -577,7 +578,7 @@ def render_xhs_posters_for_day(
     *,
     map_only: bool = False,
 ) -> list[str]:
-    pages = atlas_pages_for(day)
+    pages = atlas_pages_for(day, lang=str(trip.get("lang") or "zh"))
     total = len(pages)
     return [
         render_xhs_poster(trip, day, page, ctx, day_no=day_no, page_no=p_no, page_count=total, map_only=map_only)

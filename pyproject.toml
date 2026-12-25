@@ -1,6 +1,10 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
 [project]
 name = "pockettrip"
-version = "5.0.1"
+version = "5.1.0"
 description = "PocketTrip — Pack your entire trip into one gorgeous offline HTML file, with AI planning, offline maps, curated food picks, and zero roaming stress"
 requires-python = ">=3.12"
 dependencies = [
@@ -10,5 +14,36 @@ dependencies = [
     "openpyxl>=3.1.5",
 ]
 
-[tool.uv]
-package = false
+[project.scripts]
+pockettrip = "pockettrip.cli:main"
+
+[dependency-groups]
+dev = [
+    "jsonschema>=4.23.0",
+]
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "pockettrip",
+    ".agents/skills/travel-planner/scripts",
+    ".agents/skills/travel-planner/assets",
+    "licenses",
+    "templates/trip.schema.json",
+    "pyproject.toml",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["pockettrip"]
+
+[tool.hatch.build.targets.wheel.force-include]
+".agents/skills/travel-planner/scripts" = "pockettrip/_bundled/scripts"
+".agents/skills/travel-planner/assets" = "pockettrip/_bundled/assets"
+"licenses" = "pockettrip/_bundled/licenses"
+"templates/trip.schema.json" = "pockettrip/_bundled/templates/trip.schema.json"

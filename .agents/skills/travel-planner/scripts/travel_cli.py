@@ -2,6 +2,10 @@
 
 Subcommands:
   doctor            Verify Python/uv deps, Playwright-core, Chrome/Edge, offline fonts/Leaflet, and workspace root
+  init              Scaffold a ready-to-validate trips/<slug>/trip.json (minimal or standard; dry-run first)
+  status            Read-only workflow state inspector (validate -> draft -> final -> verify -> next_action)
+  inspect           Low-token read-only trip slicer for AI agents (--summary / --day / --stop / --pending)
+  serve             Strictly read-only single-file HTTP server for transferring finalized HTML to phone Safari/Chrome
   validate          Run mechanical QA validator (ERROR blocks final; WARN advises review)
   prepare-basemaps  Fetch OpenFreeMap muted editorial street basemaps (graceful offline fallback)
   draft             Generate V1 3-piece review pack (PDF + static overview PNG + Leaflet HTML) & receipt
@@ -50,14 +54,17 @@ from boundary import (
     BoundaryError,
     CACHE_ROOT,
     PROJECT_ROOT,
+    RAW_PROJECT_ROOT,
     TRIPS_ROOT,
     assert_exact_file_target,
+    assert_no_link_ancestors,
     assert_private_input,
     assert_private_output,
     assert_safe_cleanup_target,
     assert_safe_output_subdir,
     assert_trip_dir_output,
     assert_trip_file,
+    is_within,
     real_path,
     resolve_library_root,
     safe_copy_file,
@@ -79,6 +86,8 @@ _FALLBACK_REQUIRED_VERIFY_CODES = (
     "done_auto_group",
     "dark_mode_toggle",
     "offline_map",
+    "privacy",
+    "hash_routing",
     "source_digest",
 )
 _RENDER_CACHE_PNG_RE = re.compile(r"^(?:xhs|exec)-[a-z0-9_-]+\.png$", re.IGNORECASE)
@@ -87,9 +96,13 @@ _PUBLIC_PROSE_FIELDS = frozenset({
     "title", "subtitle", "summary", "action", "action_by", "note", "notes", "recommendation", "pace_note",
     "clerk_note", "detail", "text", "plan", "replace", "when", "description", "source",
     "name", "local", "store", "specialty", "hours", "address", "location", "access", "check_in",
-    "tips", "tax_free_tip", "carry_tip", "tax_free_note", "visa_rule", "embassy_contact", "payment_ratio",
-    "sim_esim_note", "power_plug_voltage", "reason", "optional", "deadline", "landmark", "rejoin",
-    "task", "item", "topic", "fallback", "highlight", "baggage_summary", "refundable_rule",
+    "check_out", "tips", "tax_free_tip", "carry_tip", "tax_free_note", "visa_rule", "embassy_contact",
+    "payment_ratio", "sim_esim_note", "power_plug_voltage", "reason", "optional", "optional_note",
+    "deadline", "landmark", "rejoin", "task", "item", "topic", "fallback", "highlight",
+    "baggage_summary", "refundable_rule", "status", "scope", "requirement", "estimate", "amount",
+    "range", "price", "nights", "due", "checked", "dep_terminal", "arr_terminal", "label", "category",
+    "city", "destination", "area", "neighborhood", "theme", "region", "overnight", "tab_label",
+    "buy_at", "tag", "carrier", "stay_area",
 })
 _PUBLIC_URL_FIELDS = frozenset({"url", "place_url", "official_manage_url", "link"})
 
@@ -157,6 +170,79 @@ def safe_name(value: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "·", str(value or "city")).strip(" .")[:36] or "city"
 
 
+def _output_layout(trip: dict[str, Any] | None = None, cli_layout: str | None = None) -> dict[str, str]:
+    """Resolve output directory and filename conventions ('zh' default or 'portable' ASCII)."""
+    raw = str(cli_layout or (trip.get("output_layout") if isinstance(trip, dict) else "") or "").strip().lower()
+    if raw == "portable":
+        return {
+            "mode": "portable",
+            "draft_dir": "draft",
+            "proposal_pdf": "proposal.pdf",
+            "overview_png": "overview-map.png",
+            "interactive_map_html": "interactive-map.html",
+            "final_dir": "final",
+            "handbook_html": "handbook.html",
+            "posters_dir": "posters",
+            "exec_dir": "exec-cards",
+            "bookings_pdf": "reservations-checklist.pdf",
+            "shopping_png": "shopping-guide.png",
+            "map_suffix": "_map.png",
+            "full_suffix": "_full.png",
+            "extras_dir": "exports",
+        }
+    return {
+        "mode": "zh",
+        "draft_dir": "初稿",
+        "proposal_pdf": "方案.pdf",
+        "overview_png": "总路线图.png",
+        "interactive_map_html": "路线互动图.html",
+        "final_dir": "定稿",
+        "handbook_html": "行程总规划.html",
+        "posters_dir": "插画路线图",
+        "exec_dir": "详细执行图",
+        "bookings_pdf": "提前预约与购买清单.pdf",
+        "shopping_png": "值得购物清单.png",
+        "map_suffix": "_纯地图.png",
+        "full_suffix": "_完整长图.png",
+        "extras_dir": "扩展导出",
+    }
+
+
+def _resolve_handbook_html_path(
+    trip_dir: Path,
+    *,
+    explicit_html: Path | None = None,
+    trip_path: Path | None = None,
+    allow_cache: bool = False,
+) -> Path:
+    """Resolve the finalized handbook HTML path (explicit --html > build manifest > trip layout > fallback)."""
+    if explicit_html is not None:
+        return assert_trip_dir_output(explicit_html, trip_dir, allow_cache=allow_cache)
+    manifest_p = trip_dir / ".review" / "build-manifest-full.json"
+    if manifest_p.is_file() and not _is_symlink_or_junction(manifest_p):
+        try:
+            mdata = json.loads(manifest_p.read_text(encoding="utf-8-sig"))
+            h_entry = (mdata.get("files") or {}).get("handbook_html") if isinstance(mdata, dict) else None
+            rel = str(h_entry.get("path") or "").strip() if isinstance(h_entry, dict) else ""
+            if rel:
+                cand = trip_dir / rel
+                return assert_trip_dir_output(cand, trip_dir, allow_cache=allow_cache)
+        except Exception:
+            pass
+    layout_pref = ""
+    if trip_path is not None and trip_path.is_file():
+        try:
+            raw_t = json.loads(trip_path.read_text(encoding="utf-8-sig"))
+            if isinstance(raw_t, dict):
+                layout_pref = str(raw_t.get("output_layout") or "").strip().lower()
+        except Exception:
+            layout_pref = ""
+    preferred = trip_dir / ("final" if layout_pref == "portable" else "定稿") / ("handbook.html" if layout_pref == "portable" else "行程总规划.html")
+    fallback = trip_dir / ("定稿" if layout_pref == "portable" else "final") / ("行程总规划.html" if layout_pref == "portable" else "handbook.html")
+    chosen = preferred if preferred.is_file() or not fallback.is_file() else fallback
+    return assert_trip_dir_output(chosen, trip_dir, allow_cache=allow_cache)
+
+
 def rasterize(
     jobs: list[tuple[str, Path, int, int, str]],
     scratch: Path,
@@ -183,15 +269,34 @@ def rasterize(
         tasks.append(task)
     manifest = scratch / "jobs.json"
     manifest.write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
-    subprocess.run([node, str(EXPORT_CJS), str(manifest)], check=True)
+    env = dict(os.environ)
+    env.setdefault("POCKETTRIP_HOME", str(PROJECT_ROOT))
+    subprocess.run(
+        [node, str(EXPORT_CJS), str(manifest)],
+        check=True,
+        env=env,
+        timeout=180,
+    )
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     mods = {m: bool(importlib.util.find_spec(m)) for m in ("PIL", "mapbox_vector_tile", "tzdata", "openpyxl")}
     node = shutil.which("node")
+    smoke = bool(getattr(args, "smoke", False))
     pw_info: dict[str, Any] = {"ok": False, "error": "node missing"}
     if node:
-        proc = subprocess.run([node, str(EXPORT_CJS), "--check"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        flag = "--smoke" if smoke else "--check"
+        doc_env = dict(os.environ)
+        doc_env.setdefault("POCKETTRIP_HOME", str(PROJECT_ROOT))
+        proc = subprocess.run(
+            [node, str(EXPORT_CJS), flag],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=doc_env,
+            timeout=60,
+        )
         if proc.returncode == 0:
             try:
                 pw_info = json.loads(proc.stdout.strip())
@@ -206,8 +311,13 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "leaflet_css": (ASSETS_DIR / "vendor" / "leaflet" / "leaflet.css").is_file(),
         "airports_min_json": (ASSETS_DIR / "airports.min.json").is_file(),
     }
+    planner_ok = all(mods.values()) and all(offline_assets.values())
+    renderer_ok = bool(pw_info.get("ok"))
     report = {
-        "ok": all(mods.values()) and bool(pw_info.get("ok")) and all(offline_assets.values()),
+        "ok": planner_ok and renderer_ok,
+        "planner_ok": planner_ok,
+        "renderer_ok": renderer_ok,
+        "smoke_tested": smoke,
         "project_root": str(PROJECT_ROOT),
         "trips_root": str(TRIPS_ROOT),
         "python": sys.version.split()[0],
@@ -276,11 +386,12 @@ def cmd_draft(args: argparse.Namespace) -> int:
         trip, ctx, resolved = load_trip_with_context(resolved, allow_cache=args.allow_cache)
 
     trip_dir = resolved.parent
-    out_dir = assert_safe_output_subdir(args.out or (trip_dir / "初稿"), trip_dir, allow_cache=args.allow_cache, create=True)
+    layout = _output_layout(trip, getattr(args, "layout", None))
+    out_dir = assert_safe_output_subdir(args.out or (trip_dir / layout["draft_dir"]), trip_dir, allow_cache=args.allow_cache, create=True)
 
-    pdf_path = assert_exact_file_target(out_dir / "方案.pdf", out_dir, "方案.pdf", allow_cache=args.allow_cache)
-    png_path = assert_exact_file_target(out_dir / "总路线图.png", out_dir, "总路线图.png", allow_cache=args.allow_cache)
-    map_path = assert_exact_file_target(out_dir / "路线互动图.html", out_dir, "路线互动图.html", allow_cache=args.allow_cache)
+    pdf_path = assert_exact_file_target(out_dir / layout["proposal_pdf"], out_dir, layout["proposal_pdf"], allow_cache=args.allow_cache)
+    png_path = assert_exact_file_target(out_dir / layout["overview_png"], out_dir, layout["overview_png"], allow_cache=args.allow_cache)
+    map_path = assert_exact_file_target(out_dir / layout["interactive_map_html"], out_dir, layout["interactive_map_html"], allow_cache=args.allow_cache)
 
     # Optional volatile quotes snapshot (separate flight + hostel/budget-stay comparisons; never part of plan_digest)
     quotes_data = quotes_mod.load_quotes(trip_dir)
@@ -309,6 +420,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
     )
     print(json.dumps({
         "stage": "draft",
+        "layout": layout["mode"],
         "plan_digest": plan_digest(trip),
         "out_dir": str(out_dir),
         "files": {
@@ -396,15 +508,25 @@ def _compact_offer(o: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _ranked_view(data: dict[str, Any], mode: str, *, include_checked_bag: bool) -> dict[str, Any]:
+def _ranked_view(
+    data: dict[str, Any],
+    mode: str,
+    *,
+    include_checked_bag: bool,
+    filter_currency: str | None = None,
+) -> dict[str, Any]:
     import quotes as quotes_mod
 
+    curr = (filter_currency or "").strip().upper() or None
     if mode == "flight":
-        r = quotes_mod.rank_flight_offers(data, include_checked_bag=include_checked_bag)
+        r = quotes_mod.rank_flight_offers(data, include_checked_bag=include_checked_bag, currency=curr)
     else:
-        r = quotes_mod.rank_hotel_offers(data)
+        r = quotes_mod.rank_hotel_offers(data, currency=curr)
     return {
         "mode": mode,
+        "filter_currency": curr,
+        "currencies": r.get("currencies") or [],
+        "currency_mixed": bool(r.get("currency_mixed")),
         "total_candidates": r.get("total_candidates", 0),
         "eligible_for_cheapest": r.get("eligible_for_cheapest", 0),
         "picks": [
@@ -494,7 +616,11 @@ def cmd_offers(args: argparse.Namespace) -> int:
 
     data = quotes_mod.load_quotes(trip_dir)
     if args.summary or not did_action:
-        out["summary"] = {m: _ranked_view(data, m, include_checked_bag=args.include_checked_bag) for m in modes}
+        f_curr = getattr(args, "filter_currency", None)
+        out["summary"] = {
+            m: _ranked_view(data, m, include_checked_bag=args.include_checked_bag, filter_currency=f_curr)
+            for m in modes
+        }
         out["selections"] = {
             m: (
                 {"observation_id": s.get("observation_id"), "status": s.get("status"), "selected_at": s.get("selected_at")}
@@ -516,50 +642,223 @@ def _is_symlink_or_junction(path: Path) -> bool:
         return path.is_symlink()
 
 
+def _read_prev_manifest_dir_entries(
+    trip_dir: Path,
+    target_dir: Path,
+    *,
+    manifest_path: Path,
+    key_prefixes: tuple[str, ...],
+    suffix: str = ".png",
+) -> dict[str, tuple[str, str]]:
+    """Return `{basename: (rel_path, sha256)}` for files under target_dir explicitly owned by the previous Build Manifest
+    (including unchanged `prior_owned_files` carried across `--html-only` rebuilds)."""
+    owned: dict[str, tuple[str, str]] = {}
+    if not manifest_path.is_file() or _is_symlink_or_junction(manifest_path):
+        return owned
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return owned
+    if not isinstance(data, dict):
+        return owned
+    try:
+        real_target_dir = real_path(target_dir)
+    except Exception:
+        return owned
+    sfx = str(suffix or "").lower()
+    for section_name in ("prior_owned_files", "files"):
+        section = data.get(section_name)
+        if not isinstance(section, dict):
+            continue
+        for key, entry in section.items():
+            if not any(str(key) == pref or str(key).startswith(f"{pref}[") for pref in key_prefixes):
+                continue
+            if not isinstance(entry, dict):
+                continue
+            rel = str(entry.get("path") or "").strip().replace("\\", "/")
+            sha = str(entry.get("sha256") or "").strip().lower()
+            if not rel or not sha or (sfx and not rel.lower().endswith(sfx)):
+                continue
+            cand = trip_dir / rel
+            if Path(os.path.normcase(str(real_path(cand.parent)))) == Path(os.path.normcase(str(real_target_dir))):
+                owned[cand.name] = (rel, sha)
+    return owned
+
+
+_CARRIED_ROLE_SUFFIX_EXACT: dict[str, str] = {
+    "handbook_html": ".html",
+    "handbook_pdf": ".pdf",
+    "bookings_pdf": ".pdf",
+    "shopping_poster": ".png",
+}
+_CARRIED_ROLE_LIST_RE = re.compile(r"^(?:xhs_map_posters|xhs_full_posters|exec_cards)\[\d+\]$")
+_DISALLOWED_CARRIED_ROOTS = frozenset({"private", ".review", ".git", ".render-cache", "初稿", "draft"})
+_DEFAULT_ALLOWED_CARRIED_ROOTS = frozenset({"定稿", "final"})
+
+
+def _expected_carried_suffix(role_key: str) -> str | None:
+    if role_key in _CARRIED_ROLE_SUFFIX_EXACT:
+        return _CARRIED_ROLE_SUFFIX_EXACT[role_key]
+    if _CARRIED_ROLE_LIST_RE.fullmatch(role_key):
+        return ".png"
+    return None
+
+
+def _collect_carried_prior_owned(
+    trip_dir: Path,
+    prev_manifest_path: Path,
+    current_rel_paths: set[str],
+    *,
+    allowed_parent_dir: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Carry forward still-existing, hash-unchanged prior owned artifacts across `--html-only` rebuilds."""
+    from pathlib import PurePosixPath
+    from gate import file_sha256
+
+    carried: dict[str, dict[str, Any]] = {}
+    if not prev_manifest_path.is_file() or _is_symlink_or_junction(prev_manifest_path):
+        return carried
+    try:
+        data = json.loads(prev_manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return carried
+    if not isinstance(data, dict):
+        return carried
+    real_trip = real_path(trip_dir)
+    real_allowed_parent: Path | None = None
+    allowed_rel_prefix = ""
+    if allowed_parent_dir is not None:
+        real_allowed_parent = real_path(allowed_parent_dir)
+        if not is_within(real_allowed_parent, real_trip):
+            return carried
+        allowed_rel_prefix = os.path.relpath(real_allowed_parent, real_trip).replace("\\", "/").strip("/")
+
+    for section_name in ("prior_owned_files", "files"):
+        section = data.get(section_name)
+        if not isinstance(section, dict):
+            continue
+        for key, entry in section.items():
+            if not isinstance(entry, dict):
+                continue
+            role_key = str(key or "").strip()
+            expected_suffix = _expected_carried_suffix(role_key)
+            if not expected_suffix:
+                continue
+            rel = str(entry.get("path") or "").strip().replace("\\", "/")
+            sha = str(entry.get("sha256") or "").strip().lower()
+            if not rel or not sha or rel in current_rel_paths:
+                continue
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                continue
+            # Lexical validation BEFORE any filesystem access: reject traversal, absolute paths, drives, private/
+            if "\x00" in rel or rel.startswith("/") or rel.endswith("/"):
+                continue
+            posix = PurePosixPath(rel)
+            parts = posix.parts
+            if posix.is_absolute() or len(parts) < 2 or any(seg in ("", ".", "..") or ":" in seg for seg in parts):
+                continue
+            if parts[0].lower() in _DISALLOWED_CARRIED_ROOTS:
+                continue
+            if allowed_rel_prefix:
+                if not rel.startswith(allowed_rel_prefix + "/"):
+                    continue
+            elif parts[0] not in _DEFAULT_ALLOWED_CARRIED_ROOTS:
+                continue
+            if posix.suffix.lower() != expected_suffix:
+                continue
+
+            cand = trip_dir.joinpath(*parts)
+            try:
+                assert_no_link_ancestors(cand, stop_at=trip_dir)
+            except BoundaryError:
+                continue
+            if _is_symlink_or_junction(cand):
+                continue
+            try:
+                rcand = real_path(cand)
+            except Exception:
+                continue
+            if not is_within(rcand, real_trip):
+                continue
+            if real_allowed_parent is not None and not is_within(rcand, real_allowed_parent):
+                continue
+            try:
+                actual_rel = os.path.relpath(rcand, real_trip).replace("\\", "/")
+            except Exception:
+                continue
+            if actual_rel != rel:
+                continue
+            if not cand.is_file():
+                continue
+            if file_sha256(cand).lower() != sha:
+                continue
+            carried[role_key] = {
+                "path": rel,
+                "sha256": sha,
+                "bytes": cand.stat().st_size,
+            }
+    return carried
+
+
 def _read_prev_manifest_dir_names(
     trip_dir: Path,
     target_dir: Path,
     *,
     manifest_path: Path,
     key_prefixes: tuple[str, ...],
+    suffix: str = ".png",
 ) -> set[str]:
-    """Return PNG basenames under target_dir explicitly registered in the previous Final Build Manifest."""
-    names: set[str] = set()
-    if not manifest_path.is_file():
-        return names
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        return names
-    files = data.get("files") if isinstance(data, dict) else None
-    if not isinstance(files, dict):
-        return names
-    try:
-        real_target_dir = real_path(target_dir)
-    except Exception:
-        return names
-    for key, entry in files.items():
-        if not any(str(key) == pref or str(key).startswith(f"{pref}[") for pref in key_prefixes):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        rel = str(entry.get("path") or "").strip().replace("\\", "/")
-        if not rel or not rel.lower().endswith(".png"):
-            continue
-        cand = trip_dir / rel
-        if Path(os.path.normcase(str(real_path(cand.parent)))) == Path(os.path.normcase(str(real_target_dir))):
-            names.add(cand.name)
-    return names
+    """Compatibility wrapper returning basenames from `_read_prev_manifest_dir_entries`."""
+    return set(
+        _read_prev_manifest_dir_entries(
+            trip_dir,
+            target_dir,
+            manifest_path=manifest_path,
+            key_prefixes=key_prefixes,
+            suffix=suffix,
+        ).keys()
+    )
 
 
-def _read_prev_manifest_xhs_names(trip_dir: Path, xhs_dir: Path, *, manifest_path: Path) -> set[str]:
-    """Return PNG basenames under xhs_dir explicitly registered in the previous Final Build Manifest."""
-    return _read_prev_manifest_dir_names(
+def _read_prev_manifest_xhs_entries(trip_dir: Path, xhs_dir: Path, *, manifest_path: Path) -> dict[str, tuple[str, str]]:
+    """Return `{basename: (rel_path, sha256)}` for PNG posters under xhs_dir owned by the previous Build Manifest."""
+    return _read_prev_manifest_dir_entries(
         trip_dir,
         xhs_dir,
         manifest_path=manifest_path,
         key_prefixes=("shopping_poster", "xhs_map_posters", "xhs_full_posters"),
+        suffix=".png",
     )
+
+
+def _unlink_manifest_owned(
+    target_path: Path,
+    parent_dir: Path,
+    *,
+    trip_dir: Path,
+    expected_rel: str,
+    expected_sha: str,
+    suffix: str,
+    allow_cache: bool,
+) -> bool:
+    """Delete a previous build artifact ONLY when path, exact relative location, and SHA-256 match unchanged ownership."""
+    from gate import file_sha256
+
+    if not expected_rel or not expected_sha:
+        return False
+    if _is_symlink_or_junction(target_path) or not target_path.is_file():
+        return False
+    try:
+        actual_rel = os.path.relpath(real_path(target_path), real_path(trip_dir)).replace("\\", "/")
+    except Exception:
+        return False
+    if actual_rel != expected_rel:
+        return False
+    if file_sha256(target_path).lower() != expected_sha.lower():
+        return False
+    safe_target = assert_safe_cleanup_target(target_path, parent_dir, allow_cache=allow_cache, suffix=suffix)
+    safe_target.unlink(missing_ok=True)
+    return True
 
 
 def _record_cache_build_history(
@@ -774,6 +1073,10 @@ def cmd_final(args: argparse.Namespace) -> int:
     if not args.confirmed:
         print("拦截：必须先经旅行者审阅 V1 并明确确认后，传入 --confirmed 方可生成 Final 定稿。", file=sys.stderr)
         return 3
+    html_only = bool(getattr(args, "html_only", False))
+    if html_only and (args.with_bookings_pdf or args.with_exec_cards):
+        print("错误：--html-only 纯 Python 模式不调用浏览器，不能与 --with-bookings-pdf 或 --with-exec-cards 同时使用。", file=sys.stderr)
+        return 2
 
     resolved_src = assert_trip_file(args.trip, allow_cache=args.allow_cache)
     frozen_source = freeze_source_digest(resolved_src)
@@ -790,10 +1093,33 @@ def cmd_final(args: argparse.Namespace) -> int:
         return 2
 
     trip_dir = resolved.parent
-    ok, reason, _ = verify_draft_receipt(trip_dir, trip, selected_option=args.option or "")
+    ok, reason, draft_receipt = verify_draft_receipt(trip_dir, trip, selected_option=args.option or "")
     if not ok:
         print(f"门禁阻断：{reason}", file=sys.stderr)
         return 4
+
+    layout = _output_layout(trip, getattr(args, "layout", None))
+    raw_out_dir = Path(args.out) if args.out else (trip_dir / layout["final_dir"])
+
+    # P0/P1 write-boundary guard BEFORE creating out_dir: reject any ancestor/descendant overlap with V1 draft dirs!
+    assert_no_link_ancestors(raw_out_dir, stop_at=trip_dir)
+    real_out_cand = real_path(raw_out_dir)
+    protected_draft_roots: list[Path] = [
+        real_path(trip_dir / "初稿"),
+        real_path(trip_dir / "draft"),
+    ]
+    draft_role_paths: set[str] = set()
+    for role_meta in ((draft_receipt or {}).get("roles") or {}).values():
+        if isinstance(role_meta, dict) and role_meta.get("path"):
+            rp = real_path(trip_dir / str(role_meta["path"]))
+            draft_role_paths.add(os.path.normcase(str(rp)))
+            protected_draft_roots.append(real_path(rp.parent))
+    for pd_root in protected_draft_roots:
+        if is_within(real_out_cand, pd_root) or is_within(pd_root, real_out_cand):
+            print("拦截：定稿输出目录不能指向、嵌套于或包含初稿目录（否则会破坏 V1 审阅收据文件），请更换 --out。", file=sys.stderr)
+            return 2
+
+    out_dir = assert_safe_output_subdir(raw_out_dir, trip_dir, allow_cache=args.allow_cache, create=True)
 
     record_confirmation(
         trip_dir,
@@ -806,44 +1132,21 @@ def cmd_final(args: argparse.Namespace) -> int:
     if "初稿" in rev_str:
         trip["revision"] = rev_str.replace("审阅初稿", "Final 定稿").replace("初稿", "定稿")
 
-    out_dir = assert_safe_output_subdir(args.out or (trip_dir / "定稿"), trip_dir, allow_cache=args.allow_cache, create=True)
-    xhs_dir = assert_safe_output_subdir(out_dir / "插画路线图", trip_dir, allow_cache=args.allow_cache, create=True)
-    exec_dir = out_dir / "详细执行图"
-    cache_dir = assert_safe_output_subdir(trip_dir / ".render-cache", trip_dir, allow_cache=args.allow_cache, create=True)
     prev_manifest_path = build_manifest_path(trip_dir, "full")
-    prev_manifest_xhs_names = _read_prev_manifest_xhs_names(
+    prev_manifest_bookings_pdfs = _read_prev_manifest_dir_entries(
         trip_dir,
-        xhs_dir,
+        out_dir,
         manifest_path=prev_manifest_path,
+        key_prefixes=("bookings_pdf",),
+        suffix=".pdf",
     )
-    prev_manifest_exec_names: set[str] = set()
-    if args.with_exec_cards:
-        exec_dir = assert_safe_output_subdir(exec_dir, trip_dir, allow_cache=args.allow_cache, create=True)
-        prev_manifest_exec_names = _read_prev_manifest_dir_names(
-            trip_dir,
-            exec_dir,
-            manifest_path=prev_manifest_path,
-            key_prefixes=("exec_cards",),
-        )
-    elif exec_dir.exists() or exec_dir.is_symlink():
-        # P1: never blindly rmtree(详细执行图); only delete generator-owned exec PNGs registered in previous manifest
-        safe_exec = assert_safe_output_subdir(exec_dir, trip_dir, allow_cache=args.allow_cache, create=False)
-        prev_manifest_exec_names = _read_prev_manifest_dir_names(
-            trip_dir,
-            safe_exec,
-            manifest_path=prev_manifest_path,
-            key_prefixes=("exec_cards",),
-        )
-        for old_name in sorted(prev_manifest_exec_names):
-            old_exec_png = safe_exec / old_name
-            if old_exec_png.exists() or old_exec_png.is_symlink():
-                safe_old = assert_safe_cleanup_target(old_exec_png, safe_exec, allow_cache=args.allow_cache, suffix=".png")
-                safe_old.unlink(missing_ok=True)
-        try:
-            if not any(safe_exec.iterdir()):
-                safe_exec.rmdir()
-        except OSError:
-            pass
+    prev_manifest_legacy_htmls = _read_prev_manifest_dir_entries(
+        trip_dir,
+        out_dir,
+        manifest_path=prev_manifest_path,
+        key_prefixes=("atlas_guide", "legacy_html", "interactive_map_html"),
+        suffix=".html",
+    )
 
     pub_trip = _sanitize_public_trip_view(trip)
     jobs: list[tuple[str, Path, int, int, str]] = []
@@ -857,117 +1160,188 @@ def cmd_final(args: argparse.Namespace) -> int:
     exec_rel_map: dict[int, list[str]] = {}
     expected_xhs_names: set[str] = set()
     expected_exec_names: set[str] = set()
-
-    for d_idx, day in enumerate(pub_trip.get("days") or [], 1):
-        d_hash = day_render_digest(pub_trip, day, d_idx)
-        day_tag = safe_name(str(day.get("date") or f"D{d_idx}"))
-        city_tag = safe_name(str(day.get("city") or f"Day{d_idx}"))
-
-        # Dual-version 1280px Hand-Drawn Route Posters (cached independently per day!):
-        # 1) 纯地图版 (*_纯地图.png): pixel-locked masthead + full-bleed hand-drawn map + legend footer
-        # 2) 完整长图版 (*_完整长图.png): map + full vertical expanded stop cards, dining, alternatives & notes
-        map_markups = render_xhs_posters_for_day(pub_trip, day, d_idx, ctx, map_only=True)
-        full_markups = render_xhs_posters_for_day(pub_trip, day, d_idx, ctx, map_only=False)
-        for p_idx, (map_mk, full_mk) in enumerate(zip(map_markups, full_markups), 1):
-            base_stem = f"{d_idx:02d}_{day_tag}_{city_tag}_{p_idx:02d}"
-
-            map_hash = hashlib.sha256(f"1280x1240\n{map_mk}".encode("utf-8")).hexdigest()[:24]
-            map_fname = f"{base_stem}_纯地图.png"
-            map_target = assert_exact_file_target(xhs_dir / map_fname, xhs_dir, map_fname, allow_cache=args.allow_cache)
-            map_cached = cache_dir / f"xhs-map-{map_hash}.png"
-            active_cache_names.append(map_cached.name)
-            map_png_map[(d_idx, p_idx)] = map_target
-            xhs_map_rel_map.setdefault(d_idx, []).append(f"插画路线图/{map_fname}")
-            expected_xhs_names.add(map_fname)
-            if map_cached.is_file() and not _is_symlink_or_junction(map_cached) and not args.no_cache:
-                safe_copy_file(map_cached, map_target, parent_dir=xhs_dir, allow_cache=args.allow_cache)
-            else:
-                jobs.append((map_mk, map_target, 1280, 1240, "poster"))
-                cache_copies.append((map_target, map_cached))
-
-            full_hash = hashlib.sha256(f"1280x1600\n{full_mk}".encode("utf-8")).hexdigest()[:24]
-            full_fname = f"{base_stem}_完整长图.png"
-            full_target = assert_exact_file_target(xhs_dir / full_fname, xhs_dir, full_fname, allow_cache=args.allow_cache)
-            full_cached = cache_dir / f"xhs-full-{full_hash}.png"
-            active_cache_names.append(full_cached.name)
-            png_map[(d_idx, p_idx)] = full_target
-            xhs_rel_map.setdefault(d_idx, []).append(f"插画路线图/{full_fname}")
-            expected_xhs_names.add(full_fname)
-            if full_cached.is_file() and not _is_symlink_or_junction(full_cached) and not args.no_cache:
-                safe_copy_file(full_cached, full_target, parent_dir=xhs_dir, allow_cache=args.allow_cache)
-            else:
-                jobs.append((full_mk, full_target, 1280, 1600, "poster"))
-                cache_copies.append((full_target, full_cached))
-
-        # Optional 1080 x 1920 Execution Cards (disabled by default; reuse XHS posters & HTML)
-        if args.with_exec_cards:
-            from exec_cards import render_execution_cards_for_day  # lazy: optional 1080x1920 cards only
-
-            exec_markups = render_execution_cards_for_day(pub_trip, day, d_idx, ctx)
-            for e_idx, markup in enumerate(exec_markups, 1):
-                fname = f"{d_idx:02d}_{day_tag}_{city_tag}_{e_idx:02d}.png"
-                target = assert_exact_file_target(exec_dir / fname, exec_dir, fname, allow_cache=args.allow_cache)
-                cached = cache_dir / f"exec-{d_hash}-{e_idx:02d}.png"
-                active_cache_names.append(cached.name)
-                exec_png_map[(d_idx, e_idx)] = target
-                expected_exec_names.add(fname)
-                exec_rel_map.setdefault(d_idx, []).append(f"详细执行图/{fname}")
-                if cached.is_file() and not _is_symlink_or_junction(cached) and not args.no_cache:
-                    safe_copy_file(cached, target, parent_dir=exec_dir, allow_cache=args.allow_cache)
-                else:
-                    jobs.append((markup, target, 1080, 1920, "card"))
-                    cache_copies.append((target, cached))
-
-    # Standalone 1280px Editorial Shopping Guide Poster (when trip.shopping[] is populated)
     shopping_png_path: Path | None = None
     shopping_rel = ""
-    shopping_mk = render_shopping_poster(pub_trip, ctx)
-    if shopping_mk:
-        shop_fname = "值得购物清单.png"
-        shopping_png_path = assert_exact_file_target(xhs_dir / shop_fname, xhs_dir, shop_fname, allow_cache=args.allow_cache)
-        shopping_rel = f"插画路线图/{shop_fname}"
-        expected_xhs_names.add(shop_fname)
-        shop_hash = hashlib.sha256(f"1280x1600\n{shopping_mk}".encode("utf-8")).hexdigest()[:24]
-        shop_cached = cache_dir / f"xhs-shop-{shop_hash}.png"
-        active_cache_names.append(shop_cached.name)
-        if shop_cached.is_file() and not _is_symlink_or_junction(shop_cached) and not args.no_cache:
-            safe_copy_file(shop_cached, shopping_png_path, parent_dir=xhs_dir, allow_cache=args.allow_cache)
+    bookings_pdf_path = out_dir / layout["bookings_pdf"]
+    generated_bookings_pdf = False
+    cache_dir: Path | None = None
+
+    if not html_only:
+        xhs_dir = assert_safe_output_subdir(out_dir / layout["posters_dir"], trip_dir, allow_cache=args.allow_cache, create=True)
+        exec_dir = out_dir / layout["exec_dir"]
+        cache_dir = assert_safe_output_subdir(trip_dir / ".render-cache", trip_dir, allow_cache=args.allow_cache, create=True)
+        prev_manifest_xhs_entries = _read_prev_manifest_xhs_entries(
+            trip_dir,
+            xhs_dir,
+            manifest_path=prev_manifest_path,
+        )
+        prev_manifest_exec_entries: dict[str, tuple[str, str]] = {}
+        if args.with_exec_cards:
+            exec_dir = assert_safe_output_subdir(exec_dir, trip_dir, allow_cache=args.allow_cache, create=True)
+            prev_manifest_exec_entries = _read_prev_manifest_dir_entries(
+                trip_dir,
+                exec_dir,
+                manifest_path=prev_manifest_path,
+                key_prefixes=("exec_cards",),
+                suffix=".png",
+            )
+        elif exec_dir.exists() or exec_dir.is_symlink():
+            # P0: delete ONLY manifest-registered exec PNGs whose exact relative path AND SHA-256 still match!
+            safe_exec = assert_safe_output_subdir(exec_dir, trip_dir, allow_cache=args.allow_cache, create=False)
+            prev_manifest_exec_entries = _read_prev_manifest_dir_entries(
+                trip_dir,
+                safe_exec,
+                manifest_path=prev_manifest_path,
+                key_prefixes=("exec_cards",),
+                suffix=".png",
+            )
+            for old_name, (old_rel, old_sha) in sorted(prev_manifest_exec_entries.items()):
+                _unlink_manifest_owned(
+                    safe_exec / old_name,
+                    safe_exec,
+                    trip_dir=trip_dir,
+                    expected_rel=old_rel,
+                    expected_sha=old_sha,
+                    suffix=".png",
+                    allow_cache=args.allow_cache,
+                )
+            try:
+                if not any(safe_exec.iterdir()):
+                    safe_exec.rmdir()
+            except OSError:
+                pass
+
+        for d_idx, day in enumerate(pub_trip.get("days") or [], 1):
+            d_hash = day_render_digest(pub_trip, day, d_idx)
+            day_tag = safe_name(str(day.get("date") or f"D{d_idx}"))
+            city_tag = safe_name(str(day.get("city") or f"Day{d_idx}"))
+
+            map_markups = render_xhs_posters_for_day(pub_trip, day, d_idx, ctx, map_only=True)
+            full_markups = render_xhs_posters_for_day(pub_trip, day, d_idx, ctx, map_only=False)
+            for p_idx, (map_mk, full_mk) in enumerate(zip(map_markups, full_markups), 1):
+                base_stem = (
+                    f"d{d_idx:02d}_p{p_idx:02d}"
+                    if layout["mode"] == "portable"
+                    else f"{d_idx:02d}_{day_tag}_{city_tag}_{p_idx:02d}"
+                )
+
+                map_hash = hashlib.sha256(f"1280x1240\n{map_mk}".encode("utf-8")).hexdigest()[:24]
+                map_fname = f"{base_stem}{layout['map_suffix']}"
+                map_target = assert_exact_file_target(xhs_dir / map_fname, xhs_dir, map_fname, allow_cache=args.allow_cache)
+                map_cached = cache_dir / f"xhs-map-{map_hash}.png"
+                active_cache_names.append(map_cached.name)
+                map_png_map[(d_idx, p_idx)] = map_target
+                xhs_map_rel_map.setdefault(d_idx, []).append(f"{layout['posters_dir']}/{map_fname}")
+                expected_xhs_names.add(map_fname)
+                if map_cached.is_file() and not _is_symlink_or_junction(map_cached) and not args.no_cache:
+                    safe_copy_file(map_cached, map_target, parent_dir=xhs_dir, allow_cache=args.allow_cache)
+                else:
+                    jobs.append((map_mk, map_target, 1280, 1240, "poster"))
+                    cache_copies.append((map_target, map_cached))
+
+                full_hash = hashlib.sha256(f"1280x1600\n{full_mk}".encode("utf-8")).hexdigest()[:24]
+                full_fname = f"{base_stem}{layout['full_suffix']}"
+                full_target = assert_exact_file_target(xhs_dir / full_fname, xhs_dir, full_fname, allow_cache=args.allow_cache)
+                full_cached = cache_dir / f"xhs-full-{full_hash}.png"
+                active_cache_names.append(full_cached.name)
+                png_map[(d_idx, p_idx)] = full_target
+                xhs_rel_map.setdefault(d_idx, []).append(f"{layout['posters_dir']}/{full_fname}")
+                expected_xhs_names.add(full_fname)
+                if full_cached.is_file() and not _is_symlink_or_junction(full_cached) and not args.no_cache:
+                    safe_copy_file(full_cached, full_target, parent_dir=xhs_dir, allow_cache=args.allow_cache)
+                else:
+                    jobs.append((full_mk, full_target, 1280, 1600, "poster"))
+                    cache_copies.append((full_target, full_cached))
+
+            if args.with_exec_cards:
+                from exec_cards import render_execution_cards_for_day  # lazy: optional 1080x1920 cards only
+
+                exec_markups = render_execution_cards_for_day(pub_trip, day, d_idx, ctx)
+                for e_idx, markup in enumerate(exec_markups, 1):
+                    fname = (
+                        f"d{d_idx:02d}_e{e_idx:02d}.png"
+                        if layout["mode"] == "portable"
+                        else f"{d_idx:02d}_{day_tag}_{city_tag}_{e_idx:02d}.png"
+                    )
+                    target = assert_exact_file_target(exec_dir / fname, exec_dir, fname, allow_cache=args.allow_cache)
+                    cached = cache_dir / f"exec-{d_hash}-{e_idx:02d}.png"
+                    active_cache_names.append(cached.name)
+                    exec_png_map[(d_idx, e_idx)] = target
+                    expected_exec_names.add(fname)
+                    exec_rel_map.setdefault(d_idx, []).append(f"{layout['exec_dir']}/{fname}")
+                    if cached.is_file() and not _is_symlink_or_junction(cached) and not args.no_cache:
+                        safe_copy_file(cached, target, parent_dir=exec_dir, allow_cache=args.allow_cache)
+                    else:
+                        jobs.append((markup, target, 1080, 1920, "card"))
+                        cache_copies.append((target, cached))
+
+        shopping_mk = render_shopping_poster(pub_trip, ctx)
+        if shopping_mk:
+            shop_fname = layout["shopping_png"]
+            shopping_png_path = assert_exact_file_target(xhs_dir / shop_fname, xhs_dir, shop_fname, allow_cache=args.allow_cache)
+            shopping_rel = f"{layout['posters_dir']}/{shop_fname}"
+            expected_xhs_names.add(shop_fname)
+            shop_hash = hashlib.sha256(f"1280x1600\n{shopping_mk}".encode("utf-8")).hexdigest()[:24]
+            shop_cached = cache_dir / f"xhs-shop-{shop_hash}.png"
+            active_cache_names.append(shop_cached.name)
+            if shop_cached.is_file() and not _is_symlink_or_junction(shop_cached) and not args.no_cache:
+                safe_copy_file(shop_cached, shopping_png_path, parent_dir=xhs_dir, allow_cache=args.allow_cache)
+            else:
+                jobs.append((shopping_mk, shopping_png_path, 1280, 1600, "poster"))
+                cache_copies.append((shopping_png_path, shop_cached))
+
+        if args.with_bookings_pdf and pub_trip.get("bookings"):
+            bookings_pdf_path = assert_exact_file_target(bookings_pdf_path, out_dir, layout["bookings_pdf"], allow_cache=args.allow_cache)
+            jobs.append((render_bookings_pdf(pub_trip), bookings_pdf_path, 960, 1360, "pdf"))
+            generated_bookings_pdf = True
         else:
-            jobs.append((shopping_mk, shopping_png_path, 1280, 1600, "poster"))
-            cache_copies.append((shopping_png_path, shop_cached))
+            for prev_pdf_name, (prev_rel, prev_sha) in sorted(prev_manifest_bookings_pdfs.items()):
+                _unlink_manifest_owned(
+                    out_dir / prev_pdf_name,
+                    out_dir,
+                    trip_dir=trip_dir,
+                    expected_rel=prev_rel,
+                    expected_sha=prev_sha,
+                    suffix=".pdf",
+                    allow_cache=args.allow_cache,
+                )
 
-    bookings_pdf_path = out_dir / "提前预约与购买清单.pdf"
-    if args.with_bookings_pdf and pub_trip.get("bookings"):
-        bookings_pdf_path = assert_exact_file_target(bookings_pdf_path, out_dir, "提前预约与购买清单.pdf", allow_cache=args.allow_cache)
-        jobs.append((render_bookings_pdf(pub_trip), bookings_pdf_path, 960, 1360, "pdf"))
-    elif bookings_pdf_path.exists() or bookings_pdf_path.is_symlink():
-        safe_bpdf = assert_safe_cleanup_target(bookings_pdf_path, out_dir, allow_cache=args.allow_cache, suffix=".pdf")
-        safe_bpdf.unlink(missing_ok=True)
+        if jobs:
+            with tempfile.TemporaryDirectory(prefix=".travel-final-", dir=trip_dir) as tmp:
+                rasterize(jobs, Path(tmp), allowed_root=trip_dir)
+            for src, dst in cache_copies:
+                if src.is_file():
+                    safe_copy_file(src, dst, parent_dir=cache_dir, allow_cache=args.allow_cache)
 
-    if jobs:
-        with tempfile.TemporaryDirectory(prefix=".travel-final-", dir=trip_dir) as tmp:
-            rasterize(jobs, Path(tmp), allowed_root=trip_dir)
-        for src, dst in cache_copies:
-            if src.is_file():
-                safe_copy_file(src, dst, parent_dir=cache_dir, allow_cache=args.allow_cache)
+        # P0-G2: Remove ONLY stale PNGs explicitly registered in the previous build manifest with matching SHA-256!
+        xhs_dir = assert_safe_output_subdir(out_dir / layout["posters_dir"], trip_dir, allow_cache=args.allow_cache, create=False)
+        for old_name in sorted(set(prev_manifest_xhs_entries) - expected_xhs_names):
+            old_rel, old_sha = prev_manifest_xhs_entries[old_name]
+            _unlink_manifest_owned(
+                xhs_dir / old_name,
+                xhs_dir,
+                trip_dir=trip_dir,
+                expected_rel=old_rel,
+                expected_sha=old_sha,
+                suffix=".png",
+                allow_cache=args.allow_cache,
+            )
+        if args.with_exec_cards and prev_manifest_exec_entries:
+            safe_exec_post = assert_safe_output_subdir(out_dir / layout["exec_dir"], trip_dir, allow_cache=args.allow_cache, create=False)
+            for old_name in sorted(set(prev_manifest_exec_entries) - expected_exec_names):
+                old_rel, old_sha = prev_manifest_exec_entries[old_name]
+                _unlink_manifest_owned(
+                    safe_exec_post / old_name,
+                    safe_exec_post,
+                    trip_dir=trip_dir,
+                    expected_rel=old_rel,
+                    expected_sha=old_sha,
+                    suffix=".png",
+                    allow_cache=args.allow_cache,
+                )
 
-    # P0-G2: Remove ONLY stale PNGs explicitly registered in the previous build manifest (never delete user-placed PNGs)
-    xhs_dir = assert_safe_output_subdir(out_dir / "插画路线图", trip_dir, allow_cache=args.allow_cache, create=False)
-    for old_name in sorted(prev_manifest_xhs_names - expected_xhs_names):
-        old_png = xhs_dir / old_name
-        if old_png.exists() or old_png.is_symlink():
-            safe_old = assert_safe_cleanup_target(old_png, xhs_dir, allow_cache=args.allow_cache, suffix=".png")
-            safe_old.unlink(missing_ok=True)
-    if args.with_exec_cards and prev_manifest_exec_names:
-        safe_exec_post = assert_safe_output_subdir(out_dir / "详细执行图", trip_dir, allow_cache=args.allow_cache, create=False)
-        for old_name in sorted(prev_manifest_exec_names - expected_exec_names):
-            old_png = safe_exec_post / old_name
-            if old_png.exists() or old_png.is_symlink():
-                safe_old = assert_safe_cleanup_target(old_png, safe_exec_post, allow_cache=args.allow_cache, suffix=".png")
-                safe_old.unlink(missing_ok=True)
-
-    # Plan A Lean Final: 1 single All-in-One offline interactive HTML + daily dual-version 1280px PNG posters (+ shopping poster)
-    handbook_path = assert_exact_file_target(out_dir / "行程总规划.html", out_dir, "行程总规划.html", allow_cache=args.allow_cache)
+    # Plan A Lean Final: 1 single All-in-One offline interactive HTML (+ optional daily 1280px PNG posters in full mode)
+    handbook_path = assert_exact_file_target(out_dir / layout["handbook_html"], out_dir, layout["handbook_html"], allow_cache=args.allow_cache)
     atomic_write_text(
         handbook_path,
         render_handbook(
@@ -982,12 +1356,24 @@ def cmd_final(args: argparse.Namespace) -> int:
         ),
     )
 
-    # Clean up redundant standalone HTML shells now merged into 行程总规划.html
+    # P0: Remove legacy standalone HTML shells ONLY when registered in the previous manifest with matching SHA-256
+    # (never delete untracked or user-modified HTML files solely by name!)
     for legacy_name in (LEGACY_ATLAS_GUIDE_FILE, "每日图册.html", "路线互动图.html"):
+        if legacy_name not in prev_manifest_legacy_htmls:
+            continue
         legacy_file = out_dir / legacy_name
-        if legacy_file.exists() or legacy_file.is_symlink():
-            safe_legacy = assert_safe_cleanup_target(legacy_file, out_dir, allow_cache=args.allow_cache, suffix=".html")
-            safe_legacy.unlink(missing_ok=True)
+        if os.path.normcase(str(real_path(legacy_file))) in draft_role_paths:
+            continue
+        leg_rel, leg_sha = prev_manifest_legacy_htmls[legacy_name]
+        _unlink_manifest_owned(
+            legacy_file,
+            out_dir,
+            trip_dir=trip_dir,
+            expected_rel=leg_rel,
+            expected_sha=leg_sha,
+            suffix=".html",
+            allow_cache=args.allow_cache,
+        )
 
     # Sync unidirectional human-readable itinerary.md
     if not args.no_markdown:
@@ -1002,14 +1388,14 @@ def cmd_final(args: argparse.Namespace) -> int:
     }
     if shopping_png_path and shopping_png_path.is_file():
         files_out["shopping_poster"] = str(shopping_png_path)
-    if args.with_bookings_pdf and bookings_pdf_path.is_file():
+    if generated_bookings_pdf and bookings_pdf_path.is_file():
         files_out["bookings_pdf"] = str(bookings_pdf_path)
     if args.with_exec_cards:
         files_out["exec_cards"] = sum(len(v) for v in exec_rel_map.values())
     if getattr(args, "with_kml", False):
         from extras_export import export_kml
 
-        extras_dir = assert_safe_output_subdir(trip_dir / "扩展导出", trip_dir, allow_cache=args.allow_cache, create=True)
+        extras_dir = assert_safe_output_subdir(trip_dir / layout["extras_dir"], trip_dir, allow_cache=args.allow_cache, create=True)
         kml_name = f"{safe_name(trip_dir.name)}-route.kml"
         kml_target = assert_exact_file_target(extras_dir / kml_name, extras_dir, kml_name, allow_cache=args.allow_cache)
         files_out["kml"] = str(export_kml(trip, kml_target))
@@ -1023,11 +1409,22 @@ def cmd_final(args: argparse.Namespace) -> int:
     }
     if shopping_png_path and shopping_png_path.is_file():
         manifest_files["shopping_poster"] = shopping_png_path
-    if args.with_bookings_pdf and bookings_pdf_path.is_file():
+    if generated_bookings_pdf and bookings_pdf_path.is_file():
         manifest_files["bookings_pdf"] = bookings_pdf_path
     if args.with_exec_cards and exec_png_map:
         manifest_files["exec_cards"] = [exec_png_map[k] for k in sorted(exec_png_map)]
     rparams = render_params_from(trip, source_trip={"art_tier": src_art, "revision": src_rev})
+    rparams["render_mode"] = "html-only" if html_only else "full"
+    rparams["layout"] = layout["mode"]
+    carried_owned: dict[str, dict[str, Any]] | None = None
+    if html_only:
+        cur_html_rel = os.path.relpath(real_path(handbook_path), real_path(trip_dir)).replace("\\", "/")
+        carried_owned = _collect_carried_prior_owned(
+            trip_dir,
+            prev_manifest_path,
+            {cur_html_rel},
+            allowed_parent_dir=out_dir,
+        )
     digest_val = plan_digest(trip)
     manifest_path = record_build_manifest(
         trip_dir,
@@ -1036,16 +1433,20 @@ def cmd_final(args: argparse.Namespace) -> int:
         files=manifest_files,
         source=frozen_source,
         render_params=rparams,
+        prior_owned_files=carried_owned,
     )
     files_out["build_manifest"] = str(manifest_path)
 
-    _record_cache_build_history(cache_dir, active_cache_names, plan_digest_val=digest_val, allow_cache=args.allow_cache)
+    if cache_dir is not None:
+        _record_cache_build_history(cache_dir, active_cache_names, plan_digest_val=digest_val, allow_cache=args.allow_cache)
     prune_info: dict[str, Any] | None = None
     if getattr(args, "prune_cache", False):
         prune_info = prune_render_cache(trip_dir, keep_builds=2, dry_run=False, allow_cache=args.allow_cache)
 
     result_obj: dict[str, Any] = {
         "stage": "final",
+        "render_mode": "html-only" if html_only else "full",
+        "layout": layout["mode"],
         "plan_digest": digest_val,
         "out_dir": str(out_dir),
         "rendered_new_pngs": len(jobs),
@@ -1095,7 +1496,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     resolved = assert_trip_file(args.trip, allow_cache=args.allow_cache)
     trip_dir = resolved.parent
-    handbook_path = assert_trip_dir_output(args.html or (trip_dir / "定稿" / "行程总规划.html"), trip_dir, allow_cache=args.allow_cache)
+    handbook_path = _resolve_handbook_html_path(
+        trip_dir,
+        explicit_html=args.html,
+        trip_path=resolved,
+        allow_cache=args.allow_cache,
+    )
     if not handbook_path.is_file():
         print(f"错误：找不到定稿手册 {handbook_path}，请先执行 final 定稿。", file=sys.stderr)
         return 1
@@ -1139,7 +1545,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         }, ensure_ascii=False, indent=2))
         return 5
 
-    pre_ok, pre_reason, pre_det = verify_build_manifest_match(manifest_path, handbook_path)
+    pre_ok, pre_reason, pre_det = verify_build_manifest_match(manifest_path, handbook_path, source_path=resolved)
     src_pre_errs = check_source_against_manifest(resolved, manifest_path, frozen=frozen_source)
     frozen_manifest_sha = str((pre_det or {}).get("manifest_sha256") or file_sha256(manifest_path))
     frozen_html_sha = str((pre_det or {}).get("actual_sha256") or file_sha256(handbook_path))
@@ -1179,7 +1585,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
         return 5
 
     # 2) Offline multi-viewport browser audit
-    proc = subprocess.run([node, str(VERIFY_CJS), str(handbook_path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    verify_env = dict(os.environ)
+    verify_env.setdefault("POCKETTRIP_HOME", str(PROJECT_ROOT))
+    proc = subprocess.run([node, str(VERIFY_CJS), str(handbook_path)], capture_output=True, text=True, encoding="utf-8", errors="replace", env=verify_env)
     if proc.stderr.strip():
         print(proc.stderr.strip(), file=sys.stderr)
     summary = _parse_verify_stdout(proc.stdout)
@@ -1187,7 +1595,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     ok = proc.returncode == 0 and bool(summary and summary.get("ok")) and not struct_errs
 
     # 3) Post-check: Build Manifest, audited HTML, AND on-disk trip.json source must all remain unchanged
-    post_ok, post_reason, post_det = verify_build_manifest_match(manifest_path, handbook_path)
+    post_ok, post_reason, post_det = verify_build_manifest_match(manifest_path, handbook_path, source_path=resolved)
     if post_ok and (
         not isinstance(post_det, dict)
         or post_det.get("manifest_sha256") != frozen_manifest_sha
@@ -1245,13 +1653,21 @@ def cmd_verify(args: argparse.Namespace) -> int:
         if code not in fails:
             fails.append(code)
     required_codes = tuple(getattr(gate_mod, "REQUIRED_VERIFY_CHECK_CODES", _FALLBACK_REQUIRED_VERIFY_CODES))
+    optional_na_codes = set(getattr(gate_mod, "OPTIONAL_NA_VERIFY_CHECK_CODES", ("meal_single_select", "done_auto_group")))
     receipt_summary = receipt_data.get("summary") if isinstance(receipt_data.get("summary"), dict) else {}
     receipt_checks = receipt_summary.get("check_codes") if isinstance(receipt_summary.get("check_codes"), dict) else {}
     for code in required_codes:
         val = receipt_checks.get(code)
-        if val != "PASS":
+        if val == "PASS" or (code in optional_na_codes and val == "NA"):
+            continue
+        receipt_ok = False
+        tag = f"MISSING_CHECK:{code}" if val is None else f"CHECK_FAILED:{code}"
+        if tag not in fails:
+            fails.append(tag)
+    for code, val in receipt_checks.items():
+        if val == "FAIL":
             receipt_ok = False
-            tag = f"MISSING_CHECK:{code}" if val is None else f"CHECK_FAILED:{code}"
+            tag = f"CHECK_FAILED:{code}"
             if tag not in fails:
                 fails.append(tag)
     if not receipt_matched and "BUILD_MANIFEST_MISMATCH" not in fails:
@@ -1279,7 +1695,8 @@ def cmd_export_extras(args: argparse.Namespace) -> int:
     trip, _, resolved = load_trip_with_context(args.trip, allow_cache=args.allow_cache)
     pub_trip = _sanitize_public_trip_view(trip)
     trip_dir = resolved.parent
-    out_dir = assert_safe_output_subdir(args.out or (trip_dir / "扩展导出"), trip_dir, allow_cache=args.allow_cache, create=True)
+    layout = _output_layout(trip, getattr(args, "layout", None))
+    out_dir = assert_safe_output_subdir(args.out or (trip_dir / layout["extras_dir"]), trip_dir, allow_cache=args.allow_cache, create=True)
     slug = safe_name(trip_dir.name)
     fmts = {f.strip().lower() for f in args.formats.split(",") if f.strip()}
     produced = {}
@@ -1293,28 +1710,39 @@ def cmd_export_extras(args: argparse.Namespace) -> int:
         produced["kml"] = str(export_kml(pub_trip, kml_target))
     ledger_info: dict[str, Any] | None = None
     if "xlsx" in fmts:
-        import ledger as ledger_mod
+        include_spend_summary = bool(getattr(args, "include_spend_summary", False))
+        public_ledger_summary = None
+        if include_spend_summary or args.private_ledger_detail:
+            import ledger as ledger_mod
 
-        ledger_summary = None
-        # v4.0: public 扩展导出/ XLSX gets aggregated numeric summary only (include_detail_sheet=False)
-        if ledger_mod.ledger_path(trip_dir).is_file():
-            ledger_summary = ledger_mod.summarize_ledger(ledger_mod.load_ledger(trip_dir, allow_cache=args.allow_cache), trip=trip)
-            ledger_info = {
-                "events_count": ledger_summary.get("events_count", 0),
-                "net_display": ledger_summary.get("net_display", ""),
-            }
+            if include_spend_summary and ledger_mod.ledger_path(trip_dir).is_file():
+                public_ledger_summary = ledger_mod.summarize_ledger(
+                    ledger_mod.load_ledger(trip_dir, allow_cache=args.allow_cache),
+                    trip=trip,
+                )
+                ledger_info = {
+                    "events_count": public_ledger_summary.get("events_count", 0),
+                    "net_display": public_ledger_summary.get("net_display", ""),
+                    "included_in_public_xlsx": True,
+                }
+        # Fail-closed default: public XLSX NEVER pulls private/ledger.json unless --include-spend-summary is explicitly passed
         xlsx_name = f"{slug}-budget-checklist.xlsx"
         xlsx_target = assert_exact_file_target(out_dir / xlsx_name, out_dir, xlsx_name, allow_cache=args.allow_cache)
         produced["xlsx"] = str(
-            export_xlsx(pub_trip, xlsx_target, ledger_summary=ledger_summary, include_detail_sheet=False)
+            export_xlsx(pub_trip, xlsx_target, ledger_summary=public_ledger_summary, include_detail_sheet=False)
         )
         if args.private_ledger_detail:
+            import ledger as ledger_mod
+
             priv_target = assert_private_output(trip_dir / "private" / f"{slug}-ledger-detail.xlsx", trip_dir, allow_cache=args.allow_cache)
             priv_target.parent.mkdir(parents=True, exist_ok=True)
-            detail_summary = ledger_summary or ledger_mod.summarize_ledger(ledger_mod.load_ledger(trip_dir, allow_cache=args.allow_cache), trip=trip)
+            detail_summary = public_ledger_summary or ledger_mod.summarize_ledger(
+                ledger_mod.load_ledger(trip_dir, allow_cache=args.allow_cache),
+                trip=trip,
+            )
             export_xlsx(trip, priv_target, ledger_summary=detail_summary, include_detail_sheet=True)
             produced["private_xlsx"] = _rel_to_trip(priv_target, trip_dir)
-    out: dict[str, Any] = {"stage": "export-extras", "files": produced}
+    out: dict[str, Any] = {"stage": "export-extras", "layout": layout["mode"], "files": produced}
     if ledger_info is not None:
         out["ledger"] = ledger_info
     print(json.dumps(out, ensure_ascii=False, indent=2))
@@ -1850,8 +2278,10 @@ def cmd_sync_calendar(args: argparse.Namespace) -> int:
         return 2
     fallback_target = None
     if args.fallback_ics:
-        fallback_target = assert_trip_dir_output(trip_dir / "扩展导出" / f"{safe_name(trip_dir.name)}-calendar-sync.ics", trip_dir, allow_cache=args.allow_cache)
-        fallback_target.parent.mkdir(parents=True, exist_ok=True)
+        cal_layout = _output_layout(trip, getattr(args, "layout", None))
+        fallback_dir = assert_safe_output_subdir(trip_dir / cal_layout["extras_dir"], trip_dir, allow_cache=args.allow_cache, create=True)
+        fb_name = f"{safe_name(trip_dir.name)}-calendar-sync.ics"
+        fallback_target = assert_exact_file_target(fallback_dir / fb_name, fallback_dir, fb_name, allow_cache=args.allow_cache)
     res = calendar_mod.apply_calendar_sync(plan, provider, trip_dir=trip_dir, fallback_ics_path=fallback_target, trip=trip)
     applied = {k: v for k, v in res.items() if not str(k).startswith("_")}
     for key in ("ics_path", "state_path"):
@@ -2486,11 +2916,875 @@ def cmd_home(args: argparse.Namespace) -> int:
     return 0 if res.get("ok", True) else 1
 
 
+# ---------------------------------------------------------------------------
+# v5.1 ergonomics: init, status, inspect, serve (all lazy-imported, boundary-guarded)
+# ---------------------------------------------------------------------------
+
+_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_RESERVED_SLUGS = frozenset({"private", "tickets", "passports", ".review", ".render-cache", "library"})
+
+
+def _build_scaffold_trip(
+    *,
+    slug: str,
+    template: str,
+    lang: str,
+    layout: str,
+    title: str,
+    destination: str,
+    region: str,
+    days_count: int,
+) -> dict[str, Any]:
+    import uuid
+
+    is_en = lang == "en"
+    today = datetime.now(timezone.utc).date().isoformat()
+    default_dest = ("Shanghai" if is_en else "上海") if region == "mainland" else ("Kyoto" if is_en else "京都")
+    dest = destination.strip() or default_dest
+    trip_title = title.strip() or (f"{dest} {days_count}-Day Pocket Trip" if is_en else f"{dest} {days_count}日极简自由行")
+    trip_id = f"trp_{uuid.uuid4().hex[:12]}"
+    currency = "USD" if is_en else "CNY"
+    zone = "Asia/Shanghai" if region == "mainland" else "Asia/Tokyo"
+
+    days: list[dict[str, Any]] = []
+    for i in range(1, days_count + 1):
+        lat_base = 35.0116 if region != "mainland" else 31.2304
+        lon_base = 135.7681 if region != "mainland" else 121.4737
+        stops: list[dict[str, Any]] = [
+            {
+                "stop_id": f"d{i}-s01",
+                "name": f"{dest} Morning Walk" if is_en else f"{dest} 早间核心步行点",
+                "local": f"{dest} Central Station" if is_en else f"{dest} 中心站",
+                "start": "09:00",
+                "end": "11:00",
+                "lat": round(lat_base + (i - 1) * 0.008, 5),
+                "lon": round(lon_base + (i - 1) * 0.006, 5),
+                "subtitle": "Starter anchor stop — replace with your actual place and coordinates" if is_en else "示例起始锚点 — 请替换为实际景点与坐标",
+                "action": "Verify opening hours before departing." if is_en else "出发前核实当日开放时间与入口。",
+            },
+            {
+                "stop_id": f"d{i}-s02",
+                "name": f"{dest} Afternoon Highlight" if is_en else f"{dest} 午后推荐片区",
+                "local": f"{dest} Historic District" if is_en else f"{dest} 老城区步行街",
+                "start": "13:30",
+                "end": "16:30",
+                "lat": round(lat_base + (i - 1) * 0.008 + 0.0045, 5),
+                "lon": round(lon_base + (i - 1) * 0.006 + 0.0052, 5),
+                "subtitle": "Walkable afternoon neighborhood" if is_en else "步行串联的午后片区",
+                "action": "Keep pace flexible; swap to indoor option if raining." if is_en else "节奏可弹性放缓，遇雨切换室内备选。",
+                "leg": {
+                    "mode": "Walk" if is_en else "步行",
+                    "duration": "15 min" if is_en else "约 15 分钟",
+                    "duration_min": [12, 18],
+                },
+            },
+        ]
+        if template == "standard":
+            stops.append({
+                "stop_id": f"d{i}-s03",
+                "name": f"{dest} Sunset Viewpoint" if is_en else f"{dest} 傍晚观景点（可选）",
+                "local": f"{dest} Observatory" if is_en else f"{dest} 展望台",
+                "start": "17:30",
+                "end": "19:00",
+                "lat": round(lat_base + (i - 1) * 0.008 + 0.0075, 5),
+                "lon": round(lon_base + (i - 1) * 0.006 + 0.0091, 5),
+                "optional": True,
+                "reason": "Skip directly to dinner if tired or overcast" if is_en else "体力不足或阴雨时可直接跳过回城吃晚饭",
+                "subtitle": "Optional golden-hour add-on" if is_en else "可选日落加餐站",
+                "leg": {
+                    "mode": "Transit" if is_en else "公共交通",
+                    "duration": "15 min" if is_en else "约 15 分钟",
+                    "duration_min": [12, 18],
+                },
+            })
+        day_obj: dict[str, Any] = {
+            "day_id": f"d{i}",
+            "date": f"Day {i}",
+            "city": dest,
+            "zone": zone,
+            "title": (f"Day {i} · {dest} Essentials" if is_en else f"第 {i} 天 · {dest} 精华线"),
+            "summary": ("Compact single-area loop — replace coordinates and venues with your plan." if is_en else "单片区不走回头路骨架 — 请替换为真实站点与坐标。"),
+            "stops": stops,
+            "notes": [
+                "Starter scaffold generated by pockettrip init — replace placeholder times and coordinates."
+                if is_en
+                else "由 pockettrip init 生成的起步骨架，请按实际规划替换占位时间与坐标。"
+            ],
+        }
+        if template == "standard":
+            day_obj["meals"] = [
+                {
+                    "meal": "Lunch" if is_en else "午餐",
+                    "after_stop": f"d{i}-s01",
+                    "picks": [
+                        {
+                            "name": f"{dest} Local Noodle Shop" if is_en else f"{dest} 在地口碑面馆",
+                            "local": f"{dest} Noodle House" if is_en else f"{dest} 面馆",
+                            "specialty": "Counter seating, solo-friendly" if is_en else "吧台单人友好、出餐快",
+                            "price": "$12" if is_en else "¥60",
+                        },
+                        {
+                            "name": f"{dest} Market Set Meal" if is_en else f"{dest} 市场定食屋",
+                            "local": f"{dest} Market Kitchen" if is_en else f"{dest} 市场食堂",
+                            "specialty": "Backup choice within 5 min walk" if is_en else "步行 5 分钟内备选",
+                            "price": "$15" if is_en else "¥80",
+                        },
+                    ],
+                }
+            ]
+        days.append(day_obj)
+
+    doc: dict[str, Any] = {
+        "schema_version": 3,
+        "trip_id": trip_id,
+        "lang": lang,
+        "title": trip_title,
+        "subtitle": (f"Scaffold for {slug}" if is_en else f"{slug} 行程起步骨架"),
+        "destination": dest,
+        "region": region,
+        "revision": f"{today} · Draft V1" if is_en else f"{today} · 审阅初稿",
+        "art_tier": "fast" if template == "minimal" else "curated",
+        "budget": {
+            "currency": currency,
+            "range": (f"{120 * days_count}–{220 * days_count}" if is_en else f"{600 * days_count}–{1200 * days_count}"),
+            "scope": "Solo backpacker (carry-on only)" if is_en else "单人背包客（无托运）",
+            "items": [
+                {"label": "Local transit & meals" if is_en else "市内交通与餐饮", "amount": f"{80 * days_count} {currency}" if is_en else f"¥{400 * days_count}"},
+                {"label": "Buffer & tickets" if is_en else "门票与机动备用", "amount": f"{40 * days_count} {currency}" if is_en else f"¥{200 * days_count}"},
+            ],
+        },
+        "tax_fx_rules": {"base_currency": currency},
+        "days": days,
+        "bookings": [],
+        "assumptions": [
+            {
+                "scope": "Scaffold" if is_en else "骨架占位",
+                "item": "Replace starter stops, opening hours, and coordinates with verified facts before final." if is_en else "定稿前请将占位站点、营业时间与坐标替换为核实后的真实信息。",
+                "fallback": "Run validate after editing trip.json." if is_en else "编辑 trip.json 后执行 validate 复核。",
+            }
+        ],
+        "sources": [
+            {
+                "topic": "Starter scaffold" if is_en else "初始模板",
+                "source": "pockettrip init (placeholder — replace with official venue sources)" if is_en else "pockettrip init（占位模板 — 请替换为官方核实来源）",
+                "checked": today,
+            }
+        ],
+        "emergency": {
+            "police": "110",
+            "ambulance": "120" if region == "mainland" else "119",
+            "embassy": "Local consular hotline / +86-10-12308",
+        },
+    }
+    if layout == "portable":
+        doc["output_layout"] = "portable"
+    return doc
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Scaffold a new trips/<slug>/trip.json (dry-run by default; --apply writes atomically, never overwrites)."""
+    from validator import validate_trip
+
+    apply = _exclusive_mode(args)
+    slug = str(args.slug or "").strip()
+    if not slug or not _SAFE_SLUG_RE.match(slug) or ".." in slug or slug.lower() in _RESERVED_SLUGS:
+        print(f"错误：非法行程目录名 {slug!r}（仅允许字母/数字/._-，且不能为保留名称）。", file=sys.stderr)
+        return 2
+    days_count = int((1 if args.template == "minimal" else 3) if args.days is None else args.days)
+    if days_count < 1 or days_count > 30:
+        print("错误：--days 必须在 1–30 之间。", file=sys.stderr)
+        return 2
+
+    if len(Path(slug).parts) != 1:
+        print(f"错误：非法行程目录名 {slug!r}（仅允许单级目录名）。", file=sys.stderr)
+        return 2
+    sub_root_name = ".travel-cache" if args.allow_cache else "trips"
+    allowed_root = CACHE_ROOT if args.allow_cache else TRIPS_ROOT
+    raw_base_root = RAW_PROJECT_ROOT / sub_root_name
+    raw_trip_dir = raw_base_root / slug
+
+    # P0 lexical boundary validation BEFORE any mkdir (reject linked workspace root, trips/ root, or target slug!)
+    if _is_symlink_or_junction(RAW_PROJECT_ROOT):
+        raise BoundaryError("安全拦截：工作区根目录不得为符号链接或目录联接。")
+    if _is_symlink_or_junction(raw_base_root):
+        raise BoundaryError(f"安全拦截：工作区 {sub_root_name}/ 目录不得为符号链接或目录联接。")
+    if _is_symlink_or_junction(raw_trip_dir):
+        raise BoundaryError(f"安全拦截：行程目录 {slug} 不得为符号链接或目录联接。")
+    assert_no_link_ancestors(raw_trip_dir, stop_at=RAW_PROJECT_ROOT)
+    if raw_base_root.exists() and not is_within(real_path(raw_base_root), allowed_root):
+        raise BoundaryError(f"安全拦截：{sub_root_name}/ 解析路径越出工作区边界。")
+    target_trip = raw_trip_dir / "trip.json"
+    if target_trip.exists() or _is_symlink_or_junction(target_trip):
+        print(f"拦截：目标行程 {slug}/trip.json 已存在，init 绝不覆盖已有 trip.json。", file=sys.stderr)
+        return 2
+
+    doc = _build_scaffold_trip(
+        slug=slug,
+        template=args.template,
+        lang=args.lang,
+        layout=args.layout or ("portable" if args.lang == "en" else "zh"),
+        title=args.title or "",
+        destination=args.destination or "",
+        region=args.region,
+        days_count=days_count,
+    )
+    rep = validate_trip(doc)
+    out: dict[str, Any] = {
+        "stage": "init",
+        "mode": "apply" if apply else "dry-run",
+        "slug": slug,
+        "template": args.template,
+        "lang": args.lang,
+        "layout": doc.get("output_layout", "zh"),
+        "days": days_count,
+        "target": f"{'/.travel-cache/' if args.allow_cache else 'trips/'}{slug}/trip.json".lstrip("/"),
+        "validation_ok": rep.ok,
+        "validation_errors": len(rep.errors),
+        "validation_warnings": len(rep.warnings),
+    }
+    if not apply:
+        out["hint"] = "预览模式未写盘；确认参数后追加 --apply 创建 trips/<slug>/trip.json。"
+        _print_json(out, brief=bool(getattr(args, "brief", False)))
+        return 0
+
+    raw_base_root.mkdir(parents=True, exist_ok=True)
+    if _is_symlink_or_junction(raw_base_root) or real_path(raw_base_root) != real_path(allowed_root):
+        raise BoundaryError(f"安全拦截：{sub_root_name}/ 路径校验失败。")
+    raw_trip_dir.mkdir(parents=True, exist_ok=True)
+    assert_no_link_ancestors(raw_trip_dir, stop_at=RAW_PROJECT_ROOT)
+    if _is_symlink_or_junction(raw_trip_dir) or real_path(raw_trip_dir).parent != real_path(raw_base_root):
+        raise BoundaryError(f"安全拦截：行程目录 {slug} 必须严格位于 {sub_root_name}/{slug}。")
+    safe_target = assert_exact_file_target(target_trip, raw_trip_dir, "trip.json", allow_cache=args.allow_cache)
+    lock_p = assert_exact_file_target(raw_trip_dir / ".trip.lock", raw_trip_dir, ".trip.lock", allow_cache=args.allow_cache)
+    with file_write_lock(lock_p):
+        assert_no_link_ancestors(safe_target, stop_at=RAW_PROJECT_ROOT)
+        if safe_target.exists():
+            print(f"拦截：目标行程 {slug}/trip.json 已存在，拒绝覆盖。", file=sys.stderr)
+            return 2
+        atomic_write_text(safe_target, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+    out["created"] = True
+    out["next_command"] = f"validate {out['target']}"
+    _print_json(out, brief=bool(getattr(args, "brief", False)))
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    """Read-only workflow state machine inspector: validate -> draft -> final -> verify -> next_action."""
+    from gate import (
+        build_manifest_path,
+        check_source_against_manifest,
+        check_v2_upgrade,
+        check_v3_upgrade,
+        plan_digest,
+        verify_build_manifest_match,
+        verify_draft_receipt,
+        verify_persisted_verify_receipt,
+        verify_receipt_path,
+    )
+    from schema_model import load_trip_with_context
+    from validator import validate_trip
+
+    trip, _, resolved = load_trip_with_context(args.trip, allow_cache=args.allow_cache)
+    trip_dir = resolved.parent
+    rep = validate_trip(trip, trip_dir=trip_dir)
+    dig = plan_digest(trip)
+
+    # Strictly read-only draft check (allow_v2_upgrade=False guarantees zero disk writes!)
+    draft_ok, draft_reason, draft_rec = verify_draft_receipt(trip_dir, trip, allow_v2_upgrade=False)
+    v3_up_ok = False
+    v2_up_ok = False
+    if not draft_ok:
+        v3_up_ok, _, _ = check_v3_upgrade(trip_dir, trip)
+        if not v3_up_ok:
+            v2_up_ok, _, _ = check_v2_upgrade(trip_dir, trip)
+    confirmed = bool(isinstance(draft_rec, dict) and isinstance(draft_rec.get("confirmation"), dict) and draft_rec["confirmation"].get("confirmed_at"))
+
+    m_path = build_manifest_path(trip_dir, "full")
+    manifest_present = m_path.is_file() and not _is_symlink_or_junction(m_path)
+    manifest_data: dict[str, Any] = {}
+    handbook_path = _resolve_handbook_html_path(trip_dir, trip_path=resolved, allow_cache=args.allow_cache)
+    handbook_exists = handbook_path.is_file()
+    html_matched = False
+    source_errors: list[str] = []
+    manifest_plan_match = False
+    render_mode = ""
+    if manifest_present:
+        try:
+            parsed_m = json.loads(m_path.read_text(encoding="utf-8-sig"))
+            if isinstance(parsed_m, dict):
+                manifest_data = parsed_m
+                manifest_plan_match = str(manifest_data.get("plan_digest") or "") == dig
+                rparams = manifest_data.get("render_params") if isinstance(manifest_data.get("render_params"), dict) else {}
+                render_mode = str(rparams.get("render_mode") or "full")
+        except Exception:
+            manifest_data = {}
+        if handbook_exists:
+            html_matched, _, _ = verify_build_manifest_match(m_path, handbook_path, trip=trip)
+        source_errors = check_source_against_manifest(resolved, m_path)
+    source_changed = bool(manifest_present and source_errors)
+    final_current = bool(manifest_present and handbook_exists and html_matched and not source_errors and manifest_plan_match)
+
+    v_path = verify_receipt_path(trip_dir, "full")
+    verify_present = v_path.is_file() and not _is_symlink_or_junction(v_path)
+    verify_current = False
+    verify_meta: dict[str, Any] = {"present": verify_present}
+    if verify_present:
+        v_ok, v_reason, vdata = verify_persisted_verify_receipt(
+            trip_dir,
+            trip,
+            m_path,
+            handbook_path,
+            v_path,
+            expected_variant="full",
+        )
+        verify_current = bool(final_current and v_ok)
+        if isinstance(vdata, dict):
+            verify_meta.update({
+                "ok": bool(vdata.get("ok")),
+                "current": verify_current,
+                "verified_at": str(vdata.get("verified_at") or ""),
+                "check_codes": ((vdata.get("summary") or {}).get("check_codes") or {}) if isinstance(vdata.get("summary"), dict) else {},
+            })
+            if not verify_current:
+                verify_meta["reason"] = v_reason if not v_ok else "final_not_current"
+        else:
+            verify_meta["corrupt"] = True
+            verify_meta["current"] = False
+            verify_meta["reason"] = v_reason
+
+    rel_trip = _rel_to_base(resolved, PROJECT_ROOT)
+    if not rep.ok:
+        next_action = "fix_validation_errors"
+        next_command = f"validate {rel_trip}"
+    elif not draft_ok and not (v3_up_ok or v2_up_ok):
+        next_action = "run_draft"
+        next_command = f"draft {rel_trip}"
+    elif not (draft_ok and confirmed):
+        next_action = "run_final" if (v3_up_ok or v2_up_ok) else "confirm_and_run_final"
+        next_command = f"final {rel_trip} --confirmed"
+    elif not final_current:
+        next_action = "run_final"
+        next_command = f"final {rel_trip} --confirmed"
+    elif not verify_current:
+        next_action = "run_verify"
+        next_command = f"verify {rel_trip}"
+    else:
+        next_action = "ready"
+        next_command = ""
+
+    out: dict[str, Any] = {
+        "stage": "status",
+        "trip": trip_dir.name,
+        "trip_id": str(trip.get("trip_id") or ""),
+        "lang": str(trip.get("lang") or "zh"),
+        "layout": _output_layout(trip)["mode"],
+        "plan_digest": dig,
+        "validate": {
+            "ok": rep.ok,
+            "errors": len(rep.errors),
+            "warnings": len(rep.warnings),
+        },
+        "draft": {
+            "valid": draft_ok,
+            "confirmed": confirmed,
+            "upgradable_from_legacy": bool(v3_up_ok or v2_up_ok),
+            "reason": "" if draft_ok else draft_reason,
+        },
+        "final": {
+            "manifest_present": manifest_present,
+            "handbook_rel": _rel_to_trip(handbook_path, trip_dir),
+            "handbook_exists": handbook_exists,
+            "html_matched": html_matched,
+            "source_changed": source_changed,
+            "source_errors": source_errors,
+            "render_mode": render_mode,
+            "current": final_current,
+        },
+        "verify": verify_meta,
+        "next_action": next_action,
+        "next_command": next_command,
+    }
+    _print_json(out, brief=bool(getattr(args, "brief", False)))
+    return 0
+
+
+def _strip_heavy_blobs(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {k: _strip_heavy_blobs(v) for k, v in obj.items() if k not in ("basemap", "overview_basemap", "atlas_basemaps", "_palette")}
+    if isinstance(obj, list):
+        return [_strip_heavy_blobs(x) for x in obj]
+    return obj
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    """Low-token read-only trip slicer for AI agents (--summary | --day | --stop | --pending)."""
+    from schema_model import load_trip_with_context
+    from stop_policy import evaluate_stop_policy, is_cancelled_status, is_optional_stop
+
+    trip, _, resolved = load_trip_with_context(args.trip, allow_cache=args.allow_cache)
+    trip_dir = resolved.parent
+    days = [d for d in (trip.get("days") or []) if isinstance(d, dict)]
+    brief = bool(getattr(args, "brief", False))
+
+    if args.day:
+        ref = str(args.day).strip()
+        id_matches: list[tuple[int, dict[str, Any], str]] = []
+        date_matches: list[tuple[int, dict[str, Any], str]] = []
+        for idx, d in enumerate(days, 1):
+            did = str(d.get("day_id") or f"d{idx}")
+            if ref == did or ref == str(idx) or ref == f"day-{idx}":
+                id_matches.append((idx, d, did))
+            elif ref and ref == str(d.get("date") or "").strip():
+                date_matches.append((idx, d, did))
+        matches = id_matches if id_matches else date_matches
+        if not matches:
+            print(f"错误：找不到匹配的日程 {ref!r}（可传 day_id 如 d1、序号 1 或日期 YYYY-MM-DD）。", file=sys.stderr)
+            return 2
+        if len(matches) > 1:
+            cands = ", ".join(m[2] for m in matches)
+            print(f"错误：日程选择器 {ref!r} 存在歧义（匹配到多个日程：{cands}），请改传唯一 day_id。", file=sys.stderr)
+            return 2
+        matched_idx, matched_day, _ = matches[0]
+        out = {
+            "stage": "inspect",
+            "mode": "day",
+            "trip": trip_dir.name,
+            "day_index": matched_idx,
+            "day": _strip_heavy_blobs(matched_day),
+        }
+        _print_json(out, brief=brief)
+        return 0
+
+    if args.stop:
+        target_raw = str(args.stop).strip()
+        qual_day = ""
+        target_id = target_raw
+        if ":" in target_raw:
+            left, right = target_raw.split(":", 1)
+            if left.strip() and right.strip():
+                qual_day = left.strip()
+                target_id = right.strip()
+        stop_matches: list[tuple[int, dict[str, Any], str, int, dict[str, Any], str]] = []
+        for d_idx, d in enumerate(days, 1):
+            did = str(d.get("day_id") or f"d{d_idx}")
+            if qual_day and qual_day not in (did, str(d_idx), f"day-{d_idx}", str(d.get("date") or "").strip()):
+                continue
+            for s_idx, s in enumerate(d.get("stops") or [], 1):
+                if not isinstance(s, dict):
+                    continue
+                sid = str(s.get("stop_id") or s.get("id") or f"{did}-s{s_idx:02d}")
+                if sid == target_id or str(s.get("name") or "").strip() == target_id:
+                    stop_matches.append((d_idx, d, did, s_idx, s, sid))
+        if not stop_matches:
+            print(f"错误：找不到匹配的站点 {target_raw!r}（跨日同名/同 ID 可传 day_id:stop_id 如 d2:s01）。", file=sys.stderr)
+            return 2
+        if len(stop_matches) > 1:
+            cands = ", ".join(f"{m[2]}:{m[5]}" for m in stop_matches)
+            print(f"错误：站点选择器 {target_raw!r} 存在歧义（匹配到多个站点：{cands}），请使用 day_id:stop_id 精确指定。", file=sys.stderr)
+            return 2
+        d_idx, d, did, s_idx, s, _ = stop_matches[0]
+        from stop_policy import stop_booking_refs
+
+        bk_ids = set(stop_booking_refs(s))
+        linked_bks = [
+            b for b in (trip.get("bookings") or [])
+            if isinstance(b, dict) and (str(b.get("id") or "") in bk_ids or str(b.get("booking_id") or "") in bk_ids)
+        ]
+        out = {
+            "stage": "inspect",
+            "mode": "stop",
+            "trip": trip_dir.name,
+            "day_index": d_idx,
+            "day_id": did,
+            "date": d.get("date"),
+            "city": d.get("city"),
+            "stop_index": s_idx,
+            "stop": _strip_heavy_blobs(s),
+            "policy": evaluate_stop_policy(s),
+            "linked_bookings": linked_bks,
+        }
+        _print_json(out, brief=brief)
+        return 0
+
+    if args.pending:
+        pending_bookings = [
+            {k: b.get(k) for k in ("id", "name", "when", "requirement", "action_by", "status") if b.get(k)}
+            for b in (trip.get("bookings") or [])
+            if isinstance(b, dict)
+            and not is_cancelled_status(b.get("status"))
+            and str(b.get("status") or "").strip().lower() not in ("booked", "confirmed", "已订", "已确认", "已购", "已出票")
+        ]
+        pending_stays = [
+            {k: st.get(k) for k in ("id", "name", "nights", "status", "free_cancel_until") if st.get(k)}
+            for st in (trip.get("stays") or [])
+            if isinstance(st, dict)
+            and not is_cancelled_status(st.get("status"))
+            and str(st.get("status") or "").strip().lower() not in ("booked", "confirmed", "已订", "已确认")
+        ]
+        missing_coords = []
+        for d_idx, d in enumerate(days, 1):
+            did = str(d.get("day_id") or f"d{d_idx}")
+            for s_idx, s in enumerate(d.get("stops") or [], 1):
+                if isinstance(s, dict) and (s.get("lat") is None or s.get("lon") is None):
+                    missing_coords.append({"day_id": did, "stop_id": s.get("stop_id") or f"{did}-s{s_idx:02d}", "name": s.get("name", "")})
+        out = {
+            "stage": "inspect",
+            "mode": "pending",
+            "trip": trip_dir.name,
+            "pending_bookings": pending_bookings,
+            "pending_stays": pending_stays,
+            "assumptions": trip.get("assumptions") or [],
+            "missing_coords": missing_coords,
+        }
+        _print_json(out, brief=brief)
+        return 0
+
+    day_rows = []
+    for idx, d in enumerate(days, 1):
+        stops = [s for s in (d.get("stops") or []) if isinstance(s, dict)]
+        day_rows.append({
+            "day_index": idx,
+            "day_id": str(d.get("day_id") or f"d{idx}"),
+            "date": d.get("date", ""),
+            "city": d.get("city", ""),
+            "title": d.get("title", ""),
+            "stops": len(stops),
+            "optional_stops": sum(1 for s in stops if is_optional_stop(s)),
+            "meals": len([m for m in (d.get("meals") or []) if isinstance(m, dict) and m.get("picks")]),
+        })
+    out = {
+        "stage": "inspect",
+        "mode": "summary",
+        "trip": trip_dir.name,
+        "trip_id": str(trip.get("trip_id") or ""),
+        "title": str(trip.get("title") or ""),
+        "destination": str(trip.get("destination") or ""),
+        "lang": str(trip.get("lang") or "zh"),
+        "layout": _output_layout(trip)["mode"],
+        "counts": {
+            "days": len(days),
+            "stops": sum(r["stops"] for r in day_rows),
+            "stays": len(trip.get("stays") or []),
+            "bookings": len(trip.get("bookings") or []),
+            "flights": len(trip.get("flights") or []),
+            "shopping": len(trip.get("shopping") or []),
+            "assumptions": len(trip.get("assumptions") or []),
+            "sources": len(trip.get("sources") or []),
+        },
+        "days": day_rows,
+    }
+    _print_json(out, brief=brief)
+    return 0
+
+
+def _detect_lan_ip() -> str:
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 80))
+            return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
+
+
+def _detect_lan_ipv6() -> str:
+    import ipaddress
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+            s.connect(("2001:4860:4860::8888", 80))
+            cand = str(s.getsockname()[0]).split("%", 1)[0]
+            ip = ipaddress.IPv6Address(cand)
+            if not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified:
+                return cand
+    except Exception:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
+            cand = str(info[4][0]).split("%", 1)[0]
+            ip = ipaddress.IPv6Address(cand)
+            if not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified:
+                return cand
+    except Exception:
+        pass
+    return ""
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    """Strictly read-only single-file HTTP server for opening/saving ONLY the manifest-verified finalized HTML."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    from urllib.parse import unquote
+    from gate import (
+        build_manifest_path,
+        check_source_against_manifest,
+        describe_source_errors,
+        verify_build_manifest_match,
+    )
+
+    resolved = assert_trip_file(args.trip, allow_cache=args.allow_cache)
+    trip_dir = resolved.parent
+    manifest_path = build_manifest_path(trip_dir, "full")
+    assert_no_link_ancestors(manifest_path, stop_at=trip_dir)
+    if not manifest_path.is_file() or _is_symlink_or_junction(manifest_path):
+        print("拦截：找不到定稿构建清单（.review/build-manifest-full.json），请先执行 final 定稿。", file=sys.stderr)
+        return 5
+
+    try:
+        mdata = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        print("拦截：构建清单 JSON 损坏，请重新执行 final 定稿。", file=sys.stderr)
+        return 5
+    h_entry = (mdata.get("files") or {}).get("handbook_html") if isinstance(mdata, dict) else None
+    manifest_rel = str(h_entry.get("path") or "").strip().replace("\\", "/") if isinstance(h_entry, dict) else ""
+    if not manifest_rel or not manifest_rel.lower().endswith(".html"):
+        print("拦截：构建清单缺少合法的 handbook_html（.html）记录，请重新执行 final 定稿。", file=sys.stderr)
+        return 5
+    manifest_html_path = assert_trip_dir_output(trip_dir / manifest_rel, trip_dir, allow_cache=args.allow_cache)
+    if manifest_html_path.name not in ("行程总规划.html", "handbook.html"):
+        print(f"拦截：构建清单 handbook_html 文件名不被允许（{manifest_html_path.name}）。", file=sys.stderr)
+        return 5
+
+    if args.html is not None:
+        explicit_path = assert_trip_dir_output(args.html, trip_dir, allow_cache=args.allow_cache)
+        if explicit_path.suffix.lower() != ".html" or os.path.normcase(str(real_path(explicit_path))) != os.path.normcase(str(real_path(manifest_html_path))):
+            print("拦截：serve 仅允许托管当前构建清单登记的定稿 HTML（拒绝任意 --html 文件路径）。", file=sys.stderr)
+            return 2
+        handbook_path = explicit_path
+    else:
+        handbook_path = manifest_html_path
+
+    if not handbook_path.is_file() or _is_symlink_or_junction(handbook_path):
+        print(f"错误：找不到有效定稿手册 {handbook_path.name}，请先执行 final 定稿。", file=sys.stderr)
+        return 1
+
+    m_ok, m_reason, m_det = verify_build_manifest_match(manifest_path, handbook_path, source_path=resolved)
+    if not m_ok:
+        print(f"拦截：{m_reason}", file=sys.stderr)
+        return 5
+    src_errs = check_source_against_manifest(resolved, manifest_path)
+    if src_errs:
+        print(f"拦截：{describe_source_errors(src_errs)}", file=sys.stderr)
+        return 5
+
+    payload = handbook_path.read_bytes()
+    expected_sha = str((m_det or {}).get("expected_sha256") or "")
+    if not expected_sha or hashlib.sha256(payload).hexdigest() != expected_sha:
+        print("拦截：定稿手册读取期间哈希不一致，已中止托管。", file=sys.stderr)
+        return 5
+    allowed_paths = {"/", f"/{handbook_path.name}", "/handbook.html"}
+    stop_event = threading.Event()
+    once = bool(getattr(args, "once", False))
+    once_lock = threading.Lock()
+    once_state = {"claimed": False, "completed": False}
+
+    class _SingleFileHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *msg_args: Any) -> None:  # noqa: A002
+            return
+
+        def _handle(self, send_body: bool) -> None:
+            raw_path = unquote(self.path.split("?", 1)[0])
+            if raw_path not in allowed_paths:
+                self.send_error(404, "Not Found")
+                return
+            claimed_this_get = False
+            if once:
+                with once_lock:
+                    if not send_body:
+                        if once_state["completed"]:
+                            self.send_error(410, "Gone")
+                            return
+                    else:
+                        if once_state["claimed"] or once_state["completed"]:
+                            self.send_error(410, "Gone (single-use transfer already claimed)")
+                            return
+                        once_state["claimed"] = True
+                        claimed_this_get = True
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                if send_body:
+                    self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                if claimed_this_get:
+                    with once_lock:
+                        if not once_state["completed"]:
+                            once_state["claimed"] = False
+                return
+            if claimed_this_get:
+                with once_lock:
+                    once_state["completed"] = True
+                stop_event.set()
+
+        def do_GET(self) -> None:
+            self._handle(True)
+
+        def do_HEAD(self) -> None:
+            self._handle(False)
+
+    import ipaddress
+    import socket
+
+    raw_host = str(args.host or "127.0.0.1").strip()
+    clean_host = raw_host[1:-1] if (raw_host.startswith("[") and raw_host.endswith("]")) else raw_host
+    port = int(args.port or 0)
+    bind_host = clean_host
+    addr_family = socket.AF_INET
+    is_loopback = False
+    is_wildcard = False
+
+    if clean_host.lower() == "localhost":
+        is_loopback = True
+        addr_family = socket.AF_INET
+    else:
+        try:
+            ip_obj = ipaddress.ip_address(clean_host.split("%", 1)[0])
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(clean_host, port or 0, type=socket.SOCK_STREAM)
+            except OSError as exc:
+                print(f"错误：无法解析或绑定监听地址 --host {raw_host!r}：{exc}", file=sys.stderr)
+                return 2
+            if not infos:
+                print(f"错误：无法解析监听地址 --host {raw_host!r}。", file=sys.stderr)
+                return 2
+            addr_family = infos[0][0]
+            try:
+                is_loopback = all(
+                    ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]).is_loopback
+                    for info in infos
+                )
+            except ValueError:
+                is_loopback = False
+        else:
+            addr_family = socket.AF_INET6 if isinstance(ip_obj, ipaddress.IPv6Address) else socket.AF_INET
+            is_loopback = bool(ip_obj.is_loopback)
+            is_wildcard = bool(ip_obj.is_unspecified)
+
+    class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+
+    server_cls = _IPv6ThreadingHTTPServer if addr_family == socket.AF_INET6 else ThreadingHTTPServer
+    try:
+        server = server_cls((bind_host, port), _SingleFileHandler)
+    except OSError as exc:
+        print(f"错误：无法绑定监听地址 {raw_host}:{port}：{exc}", file=sys.stderr)
+        return 2
+
+    actual_port = server.server_address[1]
+    is_lan = not is_loopback
+    url_placeholder = False
+    if is_wildcard:
+        if addr_family == socket.AF_INET:
+            display_host = _detect_lan_ip()
+        else:
+            detected_v6 = _detect_lan_ipv6()
+            if detected_v6:
+                display_host = detected_v6
+            else:
+                display_host = "<your-ipv6-address>"
+                url_placeholder = True
+    else:
+        display_host = clean_host
+    url_host = f"[{display_host}]" if (":" in display_host or url_placeholder) else display_host
+    url = f"http://{url_host}:{actual_port}/"
+    if url_placeholder:
+        hint = (
+            "LAN mode active (IPv6 wildcard bind): no globally/LAN-routable IPv6 interface address was auto-detected. "
+            "Replace <your-ipv6-address> with this computer's LAN IPv6 address (or re-run with --host 0.0.0.0 --once on IPv4 Wi-Fi). "
+            "Use ONLY on trusted private Wi-Fi. Press Ctrl+C to stop."
+        )
+    elif is_lan:
+        hint = (
+            "LAN mode active: externally reachable bind — use ONLY on trusted private Wi-Fi (prefer --once so server exits immediately after download). "
+            "Open in Safari/Chrome -> Share -> Save to Files / Add to Home Screen. Press Ctrl+C to stop."
+        )
+    else:
+        hint = (
+            "Localhost only: open in browser or pass --host 0.0.0.0 --once on trusted private Wi-Fi to transfer to phone. Press Ctrl+C to stop."
+        )
+    info = {
+        "stage": "serve",
+        "trip": trip_dir.name,
+        "handbook_rel": _rel_to_trip(handbook_path, trip_dir),
+        "bytes": len(payload),
+        "url": url,
+        "url_placeholder": url_placeholder,
+        "host": clean_host,
+        "port": actual_port,
+        "lan_mode": is_lan,
+        "read_only": True,
+        "hint": hint,
+    }
+    print(json.dumps(info, ensure_ascii=False, indent=2), flush=True)
+
+    timeout_s = float(getattr(args, "timeout", 0) or 0)
+    if timeout_s > 0:
+        timer = threading.Timer(timeout_s, server.shutdown)
+        timer.daemon = True
+        timer.start()
+    if once:
+        watcher = threading.Thread(target=lambda: (stop_event.wait(), server.shutdown()), daemon=True)
+        watcher.start()
+    try:
+        server.serve_forever(poll_interval=0.1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="travel_cli", description="Travel workspace workflow CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("doctor", help="环境自检（uv依赖/Playwright/浏览器/边界根）")
+    p_doc = sub.add_parser("doctor", help="环境自检（uv依赖/Playwright/浏览器/边界根）")
+    p_doc.add_argument("--smoke", action="store_true", help="真正启动无头 Chromium 做一次端到端渲染冒烟测试")
+
+    p_init = sub.add_parser("init", help="创建可立即校验的 trips/<slug>/trip.json 起步骨架（默认预览，加 --apply 落盘）")
+    p_init.add_argument("slug", help="新行程目录名（如 2026-10-kyoto，仅允许字母/数字/._-）")
+    p_init.add_argument("--template", choices=["minimal", "standard"], default="minimal", help="minimal=1天2站极简骨架 / standard=含备选站与选餐骨架")
+    p_init.add_argument("--lang", choices=["en", "zh"], default="zh", help="行程语言（en / zh）")
+    p_init.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（zh=中文目录 / portable=ASCII 英文目录）")
+    p_init.add_argument("--region", choices=["overseas", "mainland"], default="overseas", help="导航分流区域（overseas=Google/Apple / mainland=高德/Apple）")
+    p_init.add_argument("--title", default="", help="行程标题")
+    p_init.add_argument("--destination", default="", help="目的地名称")
+    p_init.add_argument("--days", type=int, default=None, help="行程天数（默认 minimal=1 / standard=3）")
+    p_init.add_argument("--dry-run", action="store_true", help="仅预览不写盘（默认行为）")
+    p_init.add_argument("--apply", action="store_true", help="确认创建 trips/<slug>/trip.json（绝不覆盖已有文件）")
+    p_init.add_argument("--brief", action="store_true", help="输出紧凑 JSON")
+    p_init.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
+
+    p_st = sub.add_parser("status", help="只读检查行程工作流状态（validate / draft / final / verify 及下一步建议）")
+    p_st.add_argument("trip", type=Path)
+    p_st.add_argument("--brief", action="store_true", help="输出紧凑 JSON")
+    p_st.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
+
+    p_ins = sub.add_parser("inspect", help="低 token 只读切片查看行程（--summary / --day / --stop / --pending）")
+    p_ins.add_argument("trip", type=Path)
+    ins_grp = p_ins.add_mutually_exclusive_group()
+    ins_grp.add_argument("--summary", action="store_true", help="查看行程与每日概览（默认）")
+    ins_grp.add_argument("--day", default=None, help="按 day_id（d1）、序号（1）或日期（YYYY-MM-DD）切片查看单日")
+    ins_grp.add_argument("--stop", default=None, help="按 stop_id 或站名切片查看单站详情与策略")
+    ins_grp.add_argument("--pending", action="store_true", help="查看待确认预约、待确认住宿、待核假设与缺失坐标")
+    p_ins.add_argument("--brief", action="store_true", help="输出紧凑 JSON")
+    p_ins.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
+
+    p_srv = sub.add_parser("serve", help="严格只读单文件 HTTP 服务，仅传输定稿 HTML 便于手机 Safari/Chrome 保存离线手册")
+    p_srv.add_argument("trip", type=Path)
+    p_srv.add_argument("--html", type=Path, default=None, help="可选：显式指定定稿 HTML 路径")
+    p_srv.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1；手机同 Wi-Fi 传输可设 0.0.0.0）")
+    p_srv.add_argument("--port", type=int, default=0, help="监听端口（默认 0 自动分配可用端口）")
+    p_srv.add_argument("--timeout", type=float, default=0, help="可选：自动停止秒数（0 表示持续运行至 Ctrl+C）")
+    p_srv.add_argument("--once", action="store_true", help="服务一次完整 GET 下载后自动退出")
+    p_srv.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     p_val = sub.add_parser("validate", help="机械校验 trip.json（ERROR阻断 / WARN提示）")
     p_val.add_argument("trip", type=Path)
@@ -2505,6 +3799,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dr = sub.add_parser("draft", help="生成 V1 初稿三件套（方案PDF + 总路线图PNG + 互动地图HTML）并写审阅收据")
     p_dr.add_argument("trip", type=Path)
     p_dr.add_argument("--out", type=Path)
+    p_dr.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
     p_dr.add_argument("--no-markdown", action="store_true")
     p_dr.add_argument("--no-basemaps", action="store_true", help="跳过自动拉取 OpenFreeMap 街区底图")
     p_dr.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
@@ -2515,6 +3810,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_fn.add_argument("--decision", default="", help="记录确认摘要")
     p_fn.add_argument("--option", default="", help="记录选中的 V1 备选方案")
     p_fn.add_argument("--art-tier", choices=["fast", "curated", "deluxe"], default=None)
+    p_fn.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
+    p_fn.add_argument("--html-only", action="store_true", help="纯 Python 快速定稿：仅输出单文件离线 HTML（内置 SVG 路线图，零 Node/Playwright/Chrome 依赖）")
     p_fn.add_argument("--out", type=Path)
     p_fn.add_argument("--no-cache", action="store_true")
     p_fn.add_argument("--with-bookings-pdf", action="store_true", help="按需额外导出独立《提前预约与购买清单.pdf》（默认关闭，HTML 内已自带预约清单与打印样式）")
@@ -2530,14 +3827,16 @@ def build_parser() -> argparse.ArgumentParser:
         description="断网多视口（360/390/412/1440px）自动验收定稿 行程总规划.html",
     )
     p_vf.add_argument("trip", type=Path)
-    p_vf.add_argument("--html", type=Path, help="可选：覆盖待验收 HTML 路径（默认 trips/<slug>/定稿/行程总规划.html）")
+    p_vf.add_argument("--html", type=Path, help="可选：覆盖待验收 HTML 路径（默认按构建清单或 output_layout 自动定位）")
     p_vf.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     p_ex = sub.add_parser("export-extras", help="按需导出 .ics 日历 / .kml 离线地图 / .xlsx 预算表")
     p_ex.add_argument("trip", type=Path)
     p_ex.add_argument("--formats", default="ics,kml,xlsx")
+    p_ex.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
     p_ex.add_argument("--out", type=Path)
-    p_ex.add_argument("--private-ledger-detail", action="store_true", help="可选：额外向当前行程 private/ 输出含个人实付明细页的私密 XLSX（扩展导出/ 默认仅含汇总数值）")
+    p_ex.add_argument("--include-spend-summary", action="store_true", help="显式将 private/ledger.json 聚合净支出汇总写入公开 XLSX（默认严格不引入私密账本数据）")
+    p_ex.add_argument("--private-ledger-detail", action="store_true", help="可选：额外向当前行程 private/ 输出含个人实付明细页的私密 XLSX")
     p_ex.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     p_cp = sub.add_parser("cache-prune", help="v5.0.1 受控清理 .render-cache 过期 PNG（默认预览，保留当前清单与最近 N 版）")
@@ -2571,6 +3870,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_of.add_argument("--checkout", default="")
     p_of.add_argument("--guests", type=int, default=1)
     p_of.add_argument("--currency", default="CNY")
+    p_of.add_argument("--filter-currency", default=None, help="可选：将排序与最低总价评选筛选到单一币种（如 JPY / USD / CNY）")
     p_of.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     # ---- v4.0 solo backpacker: vouchers, price watch, recheck, calendar, personal ledger ----
@@ -2751,11 +4051,74 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _ensure_utf8_stdio() -> None:
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
+def _resolve_workspace_path_args(args: argparse.Namespace) -> None:
+    """Anchor workspace-relative CLI path arguments to RAW_PROJECT_ROOT when POCKETTRIP_HOME / --workspace is active."""
+    explicit_home = bool(os.environ.get("POCKETTRIP_HOME", "").strip())
+
+    def _resolve_one(val: Any, *, require_existing: bool = False, trip_base: Path | None = None) -> Any:
+        if val is None or isinstance(val, bool) or not isinstance(val, (Path, str)) or val == "":
+            return val
+        if isinstance(val, str) and val.lstrip().startswith(("{", "[")):
+            return val
+        is_path = isinstance(val, Path)
+        p = val if is_path else Path(val)
+        if p.is_absolute():
+            return val
+        ws_cand = RAW_PROJECT_ROOT / p
+        if explicit_home:
+            if not require_existing or ws_cand.exists():
+                return ws_cand if is_path else str(ws_cand)
+            if trip_base is not None:
+                trip_cand = trip_base / p
+                try:
+                    if is_within(real_path(trip_cand), real_path(RAW_PROJECT_ROOT)) and trip_cand.exists():
+                        return trip_cand if is_path else str(trip_cand)
+                except Exception:
+                    pass
+            # Always anchor inside the explicit workspace (NEVER fall back to an unrelated process CWD!)
+            return ws_cand if is_path else str(ws_cand)
+        if not p.exists() and ws_cand.exists():
+            return ws_cand if is_path else str(ws_cand)
+        return val
+
+    for attr in ("trip", "out", "html", "library_dir", "trip_dir", "archive"):
+        if hasattr(args, attr):
+            setattr(args, attr, _resolve_one(getattr(args, attr), require_existing=False))
+
+    trip_base: Path | None = None
+    for t_attr in ("trip_dir", "trip"):
+        t_val = getattr(args, t_attr, None)
+        if isinstance(t_val, (Path, str)) and str(t_val).strip():
+            tp = Path(t_val)
+            trip_base = tp.parent if tp.suffix.lower() == ".json" else tp
+            break
+
+    for attr in ("raw_file", "pack", "draft", "file", "gmail_payload", "checkins", "add_json", "fixture"):
+        if hasattr(args, attr):
+            setattr(args, attr, _resolve_one(getattr(args, attr), require_existing=True, trip_base=trip_base))
+
+
 def main() -> None:
+    _ensure_utf8_stdio()
     parser = build_parser()
     args = parser.parse_args()
+    _resolve_workspace_path_args(args)
     handlers = {
         "doctor": cmd_doctor,
+        "init": cmd_init,
+        "status": cmd_status,
+        "inspect": cmd_inspect,
+        "serve": cmd_serve,
         "validate": cmd_validate,
         "prepare-basemaps": cmd_prepare_basemaps,
         "draft": cmd_draft,

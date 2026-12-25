@@ -1,0 +1,140 @@
+name: Deploy Live Demo (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "trips/demo-tokyo-yokohama-4d/**"
+      - "trips/demo-tokyo-yokohama-4d-en/**"
+      - "trips/demo-minimal-1d/**"
+      - ".agents/skills/travel-planner/scripts/**"
+      - ".agents/skills/travel-planner/assets/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync Python dependencies
+        run: uv sync --frozen
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build & verify synthetic public demos
+        shell: bash
+        run: |
+          set -euo pipefail
+          for demo in \
+            trips/demo-tokyo-yokohama-4d-en/trip.json \
+            trips/demo-tokyo-yokohama-4d/trip.json \
+            trips/demo-minimal-1d/trip.json; do
+            uv run --frozen pockettrip validate "$demo"
+            uv run --frozen pockettrip draft "$demo" --no-basemaps
+            uv run --frozen pockettrip final "$demo" --confirmed --decision "GitHub Pages Live Demo"
+            uv run --frozen pockettrip verify "$demo"
+          done
+
+          mkdir -p _site/en _site/zh _site/minimal
+          cp "trips/demo-tokyo-yokohama-4d-en/定稿/行程总规划.html" "_site/en/index.html"
+          cp "trips/demo-tokyo-yokohama-4d/定稿/行程总规划.html" "_site/zh/index.html"
+          cp "trips/demo-minimal-1d/final/handbook.html" "_site/minimal/index.html"
+          touch _site/.nojekyll
+
+          cat > _site/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>PocketTrip — Live Offline Travel Handbook Demos</title>
+            <style>
+              :root{--bg:#f6faf8;--card:#fff;--ink:#17191c;--muted:#586069;--accent:#137554;--border:#dce5e0}
+              @media(prefers-color-scheme:dark){:root{--bg:#111715;--card:#18211e;--ink:#eef3f0;--muted:#a2b0a9;--accent:#4cc394;--border:#273530}}
+              *{box-sizing:border-box}
+              body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6}
+              main{max-width:780px;margin:0 auto;padding:48px 20px}
+              h1{font-size:2rem;margin:0 0 8px}
+              p.lede{color:var(--muted);margin:0 0 28px}
+              .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+              a.card{display:block;padding:20px;background:var(--card);border:1px solid var(--border);border-radius:14px;text-decoration:none;color:inherit;transition:transform .12s ease,border-color .12s ease}
+              a.card:hover{transform:translateY(-2px);border-color:var(--accent)}
+              .badge{display:inline-block;font-size:.75rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(19,117,84,.12);color:var(--accent);margin-bottom:10px}
+              h2{font-size:1.1rem;margin:0 0 6px}
+              .card p{font-size:.9rem;color:var(--muted);margin:0}
+              footer{margin-top:36px;font-size:.85rem;color:var(--muted)}
+              footer a{color:var(--accent)}
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>PocketTrip Live Demos</h1>
+              <p class="lede">Every link below is a single, self-contained HTML file verified offline across 360 / 390 / 412 / 1440px viewports. Save any page to your phone and open it in airplane mode.</p>
+              <div class="grid">
+                <a class="card" href="./en/">
+                  <span class="badge">English · 4 Days</span>
+                  <h2>Tokyo &amp; Yokohama Demo</h2>
+                  <p>Full 25-stop itinerary with offline Leaflet map, meal single-select, queue margin, carry-on weight tracker &amp; dark mode.</p>
+                </a>
+                <a class="card" href="./zh/">
+                  <span class="badge">简体中文 · 4 日</span>
+                  <h2>东京—横滨示范手册</h2>
+                  <p>完整 4 天中文离线交互路书，含手绘路线图、餐馆单选、排队余量、大站出口卡与伴手礼图鉴。</p>
+                </a>
+                <a class="card" href="./minimal/">
+                  <span class="badge">Minimal · 1 Day</span>
+                  <h2>Kyoto 1-Day Starter</h2>
+                  <p>Minimal 2-stop starter template proving clean zero-meal / zero-flight builds and portable ASCII layout.</p>
+                </a>
+              </div>
+              <footer>
+                Built automatically from synthetic public demos by <a href="https://github.com/suirinx/pockettrip">suirinx/pockettrip</a>. Zero personal data.
+              </footer>
+            </main>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

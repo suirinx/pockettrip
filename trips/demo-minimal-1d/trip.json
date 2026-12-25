@@ -1,0 +1,87 @@
+{
+  "schema_version": 3,
+  "trip_id": "trp_demo_min1d",
+  "data_revision": 1,
+  "lang": "en",
+  "output_layout": "portable",
+  "title": "Kyoto · 1-Day Minimal Walk (Starter)",
+  "subtitle": "Minimal 2-stop starter template — zero flights, zero shopping, zero extra setup",
+  "revision": "v1 Starter",
+  "destination": "Kyoto",
+  "region": "Japan",
+  "theme": "kyoto-moss",
+  "travelers": "1 · Independent Traveler",
+  "budget": {
+    "currency": "USD",
+    "range": "40–60",
+    "scope": "1-day light walk",
+    "items": [
+      { "category": "Local Transit", "estimate": "$8", "note": "Subway + Keihan Line" },
+      { "category": "Temple Admission", "estimate": "$10", "note": "Kiyomizu-dera" },
+      { "category": "Coffee & Meals", "estimate": "$25–40", "note": "Flexible street picks" }
+    ]
+  },
+  "days": [
+    {
+      "day_id": "d1",
+      "date": "2027-05-01",
+      "city": "Kyoto",
+      "local": "Higashiyama & Fushimi",
+      "zone": "Asia/Tokyo",
+      "tab_label": "Kyoto",
+      "title": "Fushimi Inari Morning → Kiyomizu-dera Hill Walk",
+      "summary": "Calm two-anchor half-day loop with zero backtracking",
+      "stops": [
+        {
+          "stop_id": "d1-s01",
+          "name": "Fushimi Inari Taisha",
+          "short_name": "Fushimi Inari",
+          "local": "伏見稲荷大社 · Fushimi Inari",
+          "start": "07:30",
+          "end": "09:15",
+          "lat": 34.9671,
+          "lon": 135.7727,
+          "status": "Core",
+          "cost": "Free",
+          "action": "Start early before tour buses arrive; turn back at Yotsutsuji viewpoint for an easy loop"
+        },
+        {
+          "stop_id": "d1-s02",
+          "name": "Kiyomizu-dera & Ninenzaka",
+          "short_name": "Kiyomizu-dera",
+          "local": "清水寺 · Kiyomizu-dera",
+          "start": "10:00",
+          "end": "12:30",
+          "lat": 34.9949,
+          "lon": 135.7850,
+          "status": "Core",
+          "cost": "¥500",
+          "action": "Walk north from Kiyomizu-Gojo station up the wooden stage, then descend via Ninenzaka"
+        }
+      ],
+      "route_legs": [
+        {
+          "leg_id": "d1-l01",
+          "from": "d1-s01",
+          "to": "d1-s02",
+          "mode": "train",
+          "line": "Keihan Main Line",
+          "duration_min": [20, 25],
+          "fare_minor": 220,
+          "currency": "JPY",
+          "basis": "Fushimi-Inari to Kiyomizu-Gojo + 12 min uphill walk"
+        }
+      ],
+      "notes": [
+        "Minimal starter example: duplicate this folder to start your own trip in 2 minutes."
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "title": "Starter Demo Template",
+      "url": "https://www.kiyomizudera.or.jp/en/",
+      "checked": "2027-04-01"
+    }
+  ]
+}

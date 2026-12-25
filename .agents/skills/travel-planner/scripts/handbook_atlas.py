@@ -20,6 +20,22 @@ from handbook_media import (
 )
 from maps import route_map
 from route_legs import build_legs
+from stop_policy import is_en_lang
+
+_MODE_ZH_TO_EN: dict[str, str] = {
+    "步行": "Walk",
+    "地铁": "Subway",
+    "巴士": "Bus",
+    "火车": "Train",
+    "航班": "Flight",
+    "打车": "Taxi",
+    "公交轨交": "Transit",
+    "驾车": "Drive",
+    "渡轮": "Ferry",
+    "骑行": "Bike",
+    "交通": "Transit",
+    "交通待定": "Transit TBD",
+}
 
 
 def _finite_coord(val: Any) -> float | None:
@@ -70,6 +86,7 @@ def build_day_posters_and_stage(
     trip_dir: Path | None = None,
     allow_cache: bool = False,
     nav_provider: str = "",
+    lang: str = "zh",
 ) -> tuple[list[dict[str, Any]], str]:
     """Build interactive poster leg payloads (P0-B safe) and the collapsible poster stage HTML."""
     sheets_for_day: list[dict[str, Any]] = []
@@ -200,6 +217,16 @@ def build_day_posters_and_stage(
             elif dl_raw is not None:
                 dl_clean = dl_raw
 
+            en_mode = is_en_lang(lang)
+            raw_mode = str(leg["mode"] or "")
+            disp_mode = _MODE_ZH_TO_EN.get(raw_mode, raw_mode) if en_mode else raw_mode
+            disp_line = _sanitize_text_urls(leg.get("line", ""))
+            if en_mode and disp_line.strip().lower() == disp_mode.strip().lower():
+                disp_line = ""
+            raw_nav_lbl = str(leg.get("nav_label") or "")
+            disp_nav_lbl = (
+                "Navigate" if (en_mode and (not raw_nav_lbl or raw_nav_lbl == "在线导航")) else (raw_nav_lbl or "在线导航")
+            )
             leg_rec: dict[str, Any] = {
                 "id": f"d{idx}-p{p_idx}-l{l_i}",
                 "from": leg["from"],
@@ -210,14 +237,14 @@ def build_day_posters_and_stage(
                 "to_stop_id": to_sid,
                 "origin": _sanitize_text_urls(leg["origin"]),
                 "destination": _sanitize_text_urls(leg["destination"]),
-                "mode": leg["mode"],
-                "line": _sanitize_text_urls(leg.get("line", "")),
+                "mode": disp_mode,
+                "line": disp_line,
                 "via": _sanitize_text_urls(leg.get("via", "")),
                 "duration": _sanitize_text_urls(leg.get("duration", "")),
                 "optional": bool(leg.get("optional")),
                 "url": sanitize_public_url(leg.get("url", ""), allow_nav_query=True),
                 "to_from_me_url": to_from_me,
-                "nav_label": leg.get("nav_label", "在线导航"),
+                "nav_label": disp_nav_lbl,
                 "navigation_note": _sanitize_text_urls(leg.get("navigation_note", "")),
                 "steps": clean_steps,
                 "deadline": dl_clean,
@@ -256,7 +283,7 @@ def build_day_posters_and_stage(
         thumb_mid = media.register(thumb_uri) if thumb_uri else ""
         sheets_for_day.append({
             "id": f"d{idx}-p{p_idx}",
-            "label": page.get("city") or day.get("city") or f"第 {p_idx} 幅",
+            "label": _sanitize_text_urls(page.get("city") or day.get("city") or f"第 {p_idx} 幅"),
             "file": p_path.name,
             "rel": rel_href,
             "media_id": full_mid,
@@ -342,7 +369,7 @@ def build_day_posters_and_stage(
               <summary>{_ic("map", 15)}<span>展开当日路线示意图</span>{_ic("chevron-down", 14)}</summary>
               <div class="map-box">
                 <div class="box-head"><strong>当日路线示意</strong><button type="button" class="chip-btn zoom-map-btn">{_ic("expand", 13)}<span>全屏放大</span></button></div>
-                <div class="map-inner">{route_map([dict(day, _overview_day=idx)], pal, width=1020, height=580, compact=False, basemap_art=next(iter((day.get("atlas_basemaps") or {}).values()), day.get("basemap_art")), art_fn=art_fn, media_register=media.register)}</div>
+                <div class="map-inner">{route_map([dict(day, _overview_day=idx)], pal, width=1020, height=580, compact=False, basemap_art=next(iter((day.get("atlas_basemaps") or {}).values()), day.get("basemap_art")), art_fn=art_fn, media_register=media.register, lang=lang)}</div>
               </div>
             </details>
             """

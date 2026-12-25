@@ -303,7 +303,16 @@ def _infer_over_budget_category(
     top_cat, top_minor = ranked[0]
     net_minor = int(ledger_summary.get("net_base_minor") or 0)
     bmax = budget_info.get("max_minor")
-    if isinstance(bmax, int) and bmax > 0 and net_minor > bmax and budget_info.get("currency") == base_currency:
+    bcur = str(budget_info.get("currency") or "").strip().upper()
+    if not (isinstance(bmax, int) and bmax > 0):
+        return top_cat, f"最高支出分类为「{top_cat}」（{format_minor(top_minor, base_currency)}；行程未设明确预算上限，预算状态未知）"
+    if bcur and bcur != base_currency:
+        return (
+            top_cat,
+            f"最高支出分类为「{top_cat}」（{format_minor(top_minor, base_currency)}；"
+            f"预算币种 {bcur} 与账本本币 {base_currency} 不一致且无换算汇率，暂无法判定是否超支）",
+        )
+    if net_minor > bmax:
         over = net_minor - bmax
         return top_cat, f"总净支出超预算上限 {format_minor(over, base_currency)}；主力支出为「{top_cat}」（{format_minor(top_minor, base_currency)}）"
     return top_cat, f"最高支出分类为「{top_cat}」（{format_minor(top_minor, base_currency)}，整体在预算内）"
@@ -480,17 +489,21 @@ def build_trip_recap(
 
     bmax = budget_info.get("max_minor")
     bmin = budget_info.get("min_minor")
+    bcur = str(budget_info.get("currency") or "").strip().upper()
     variance_vs_max: int | None = None
     used_pct: float | None = None
-    if has_ledger and isinstance(bmax, int) and bmax > 0 and budget_info.get("currency") == base_currency:
+    budget_status = "unknown"
+    if has_ledger and isinstance(bmax, int) and bmax > 0 and (not bcur or bcur == base_currency):
         variance_vs_max = net_minor - bmax
         used_pct = round(net_minor * 100.0 / bmax, 1)
+        budget_status = "exceeded" if net_minor > bmax else "within"
 
     spend_section = {
         "has_ledger": has_ledger,
         "base_currency": base_currency,
         "budget_raw": budget_info.get("raw") or "",
         "budget_currency": budget_info.get("currency") or "",
+        "budget_status": budget_status,
         "budget_min_minor": bmin,
         "budget_max_minor": bmax,
         "spent_base_minor": spent_minor,
@@ -957,21 +970,28 @@ def _plan_library_archive(
     chk = parse_checkins(checkins_data, trip, trip_dir=trip_dir)
     visit_evidence = chk["evidence"]
 
-    # Validate explicit flown_flight_ids against trip flights if given
-    known_fids = {
-        str(flt.get("flight_id") or "").strip() or f"flt-{idx:02d}"
-        for idx, flt in enumerate(trip.get("flights") or [], 1)
-        if isinstance(flt, dict)
-    }
+    # Validate explicit flown_flight_ids against trip flights if given (accepting both canonical and tokenized public IDs)
+    from stop_policy import safe_public_entity_token
+
+    pub_tid = resolve_trip_identity(trip).public_trip_id
+    flight_alias_to_canonical: dict[str, str] = {}
+    for idx, flt in enumerate(trip.get("flights") or [], 1):
+        if isinstance(flt, dict):
+            cfid = str(flt.get("flight_id") or "").strip() or f"flt-{idx:02d}"
+            flight_alias_to_canonical[cfid] = cfid
+            pfid = safe_public_entity_token(pub_tid, cfid, fallback=f"flt-{idx:02d}", prefix="flt")
+            if pfid and pfid not in flight_alias_to_canonical:
+                flight_alias_to_canonical[pfid] = cfid
     flown_set: set[str] = set()
     if flown_flight_ids:
         for fid in flown_flight_ids:
             s = str(fid or "").strip()
             if not s:
                 continue
-            if s not in known_fids:
+            resolved_fid = flight_alias_to_canonical.get(s)
+            if resolved_fid is None:
                 raise ValueError(f"flown_flight_ids 包含当前行程中不存在的航段 ID：{s}")
-            flown_set.add(s)
+            flown_set.add(resolved_fid)
 
     eff_recap = recap if isinstance(recap, dict) else build_trip_recap(
         trip,

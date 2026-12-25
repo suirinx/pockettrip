@@ -10,7 +10,13 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,6 +30,9 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
+      - name: Verify uv lockfile is up to date
+        run: uv lock --check
+
       - name: Sync Python dependencies
         run: uv sync --frozen
 
@@ -35,11 +44,26 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Check rendering environment
-        run: uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py doctor
+      - name: Verify CLI & headless browser smoke check
+        run: uv run --frozen pockettrip doctor --smoke
 
       - name: Run frontend JS unit tests
         run: node --test .agents/skills/travel-planner/tests/test_handbook_js.cjs
 
       - name: Run Python unit & integration tests
         run: uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py" -v
+
+      - name: End-to-end demo build & 4-viewport offline verify (EN + Minimal)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for demo in trips/demo-tokyo-yokohama-4d-en/trip.json trips/demo-minimal-1d/trip.json; do
+            uv run --frozen pockettrip validate "$demo"
+            uv run --frozen pockettrip draft "$demo" --no-basemaps
+            uv run --frozen pockettrip final "$demo" --confirmed --decision "CI E2E check"
+            uv run --frozen pockettrip verify "$demo"
+            uv run --frozen pockettrip status "$demo" --brief
+          done
+          uv run --frozen pockettrip final trips/demo-minimal-1d/trip.json --confirmed --html-only --layout portable
+          uv run --frozen pockettrip verify trips/demo-minimal-1d/trip.json

@@ -6,14 +6,16 @@ API 100% backward-compatible.
 """
 from __future__ import annotations
 
+import base64
 from datetime import date
+import hashlib
 import json
 from pathlib import Path
 import re
 from typing import Any
 
 from handbook_day import merge_day_timeline as _merge_day_timeline, render_day_pages
-from handbook_i18n import localize_handbook_html
+from handbook_i18n import localize_handbook_html, t as _i18n_t
 from handbook_media import (
     _TRANSPARENT_GIF,
     _MediaStore,
@@ -93,7 +95,13 @@ def _render_overview_page(
     s_idx_global: int,
 ) -> str:
     date_span = f"{format_day_date(days[0], 1, short=True)} — {format_day_date(days[-1], len(days), short=True)}" if days else "待定"
-    cities = " → ".join(dict.fromkeys(str(d.get("city", "")) for d in days if d.get("city")))
+    # Collapse only consecutive duplicate cities so round-trip return city is preserved (e.g. Tokyo -> Yokohama -> Tokyo)
+    city_seq: list[str] = []
+    for d in days:
+        c = _sanitize_text_urls(str(d.get("city") or "")).strip()
+        if c and (not city_seq or city_seq[-1] != c):
+            city_seq.append(c)
+    cities = " → ".join(city_seq)
     budget = trip.get("budget")
     if isinstance(budget, dict):
         b_cur = str(budget.get("currency") or "").strip()
@@ -105,7 +113,7 @@ def _render_overview_page(
 
     assump_html = ""
     if assumptions:
-        scopes = " · ".join(dict.fromkeys(str(a.get("scope") or "").strip() for a in assumptions if a.get("scope")))
+        scopes = " · ".join(dict.fromkeys(_sanitize_text_urls(str(a.get("scope") or "")).strip() for a in assumptions if a.get("scope")))
         items = "".join(
             f'<li><strong>{_e_safe(a.get("scope"))} · {_e_safe(a.get("item"))}</strong>'
             + (f'<span>兜底：{_e_safe(a["fallback"])}</span>' if a.get("fallback") else "")
@@ -129,9 +137,9 @@ def _render_overview_page(
         cards = "".join(
             f'<article class="info-card">'
             f'<div class="info-meta">{_ic("bed", 14)}<span>{_e_safe(h.get("area", "住宿"))}</span>'
-            + (f'<em>{_e(h.get("nights", ""))}</em>' if h.get("nights") else "")
+            + (f'<em>{_e_safe(h.get("nights", ""))}</em>' if h.get("nights") else "")
             + f'</div><h3>{_e_safe(h.get("name", ""))}</h3>'
-            + (f'<div class="meta-chip">{_e(h["price"])}</div>' if h.get("price") else "")
+            + (f'<div class="meta-chip">{_e_safe(h["price"])}</div>' if h.get("price") else "")
             + f'<p>{_e_safe(h.get("reason", ""))}</p></article>'
             for h in hotels
         )
@@ -164,7 +172,7 @@ def _render_overview_page(
           <a href="#day-{idx}" class="folio-card" data-view="day-{idx}">
             <div class="folio-num">{idx:02d}</div>
             <div class="folio-main">
-              <strong>{_e(d.get("city", ""))}</strong>
+              <strong>{_e_safe(d.get("city", ""))}</strong>
               {f'<span class="folio-sub">{_e_safe(d.get("title", ""))}</span>' if d.get("title") else ''}
               <div class="folio-meta">
                 <span>{_e(" · ".join(meta_bits))}</span>
@@ -186,9 +194,9 @@ def _render_overview_page(
             <span class="tel-sep" aria-hidden="true">/</span>
             <span>{len(days)} 天 · {total_stops_all} 站</span>
             <span class="tel-sep" aria-hidden="true">/</span>
-            <span class="tel-budget">{_e(budget_text)}</span>
+            <span class="tel-budget">{_e_safe(budget_text)}</span>
           </div>
-          <div class="ov-route-line">{_ic("route", 14)}<span>{_e(cities or f"{len(days)} 天行程")}</span></div>
+          <div class="ov-route-line">{_ic("route", 14)}<span>{_e_safe(cities or f"{len(days)} 天行程")}</span></div>
           <div class="ov-actions">
             <a href="#day-1" data-view="day-1" class="btn-solid">{_ic("compass", 15)}<span>进入 Day 1</span></a>
             <a href="#map-view" data-view="map-view" class="btn-ghost">{_ic("map", 15)}<span>互动地图</span></a>
@@ -200,7 +208,7 @@ def _render_overview_page(
       </header>
       <section class="sec-block sec-chapters">
         <h2 class="sec-h">逐日行程目录</h2>
-        <ol class="folio-grid">{"".join(overview_rows)}</ol>
+        <ol class="folio-grid{' cols-2' if len(days) in (2, 4) else ''}">{"".join(overview_rows)}</ol>
       </section>
       {assump_html}
       <section class="sec-block">
@@ -209,7 +217,7 @@ def _render_overview_page(
             <strong>全程路线总览</strong>
             <button type="button" class="chip-btn zoom-map-btn">{_ic("expand", 13)}<span>全屏放大</span></button>
           </div>
-          <div class="map-inner">{route_map([dict(d, _overview_day=i) for i, d in enumerate(days, 1)], pal, width=1020, height=560, compact=False, basemap_art=trip.get("overview_basemap"), art_fn=art_fn, media_register=media.register)}</div>
+          <div class="map-inner">{route_map([dict(d, _overview_day=i) for i, d in enumerate(days, 1)], pal, width=1020, height=560, compact=False, basemap_art=trip.get("overview_basemap"), art_fn=art_fn, media_register=media.register, lang=str(trip.get("lang") or "zh"))}</div>
         </div>
       </section>
       {f'<section class="sec-block"><h2 class="sec-h">主线策略与节奏</h2><div class="surface-pad">' + (_render_structured_prose(trip["recommendation"], day_colors) if trip.get("recommendation") else '') + (f'<div class="hair-div"></div>' + _render_structured_prose(trip["pace_note"], day_colors, compact=True) if trip.get("pace_note") else '') + '</div></section>' if (trip.get("recommendation") or trip.get("pace_note")) else ''}
@@ -428,10 +436,12 @@ def render_handbook(
     trip_json = json.dumps({"search_index": search_index}, ensure_ascii=False).replace("</", "<\\/")
     clerk_local, clerk_zh = _clerk_phrase_for(region)
     ident = resolve_trip_identity(trip)
+    pub_trip_id = ident.public_trip_id
+    pub_legacy_ids = list(ident.public_legacy_ids)
     raw_trip_id = str(trip.get("trip_id") or "").strip()
     safe_title_prefix = _sanitize_text_urls(str(trip.get("title", "trip")))[:24]
     legacy_storage_key = "travel-chk-" + safe_title_prefix
-    storage_key = f"travel-chk-{raw_trip_id}" if raw_trip_id else legacy_storage_key
+    storage_key = f"travel-chk-{pub_trip_id}" if raw_trip_id else legacy_storage_key
     raw_lkm = trip.get("legacy_key_map") if isinstance(trip.get("legacy_key_map"), dict) else {}
     legacy_key_map = {
         _sanitize_text_urls(str(k)): (_sanitize_text_urls(str(v)) if isinstance(v, str) else v)
@@ -443,19 +453,22 @@ def render_handbook(
     if tax_fx.get("note"):
         tax_fx["note"] = _sanitize_text_urls(tax_fx["note"])
     solo_meta = ledger_client_meta(trip)
-    solo_meta["trip_id"] = ident.trip_id
-    solo_meta["storage_key"] = f"travel:{ident.trip_id}:solo-ledger:v1"
+    solo_meta["trip_id"] = pub_trip_id
+    solo_meta["legacy_trip_ids"] = pub_legacy_ids
+    solo_meta["storage_key"] = f"travel:{pub_trip_id}:solo-ledger:v1"
     solo_tools_html = _solo_tools_dialog(tax_fx)
     data_rev = trip.get("data_revision") if type(trip.get("data_revision")) is int else 1
 
+    app_lang = str(trip.get("lang") or "zh").strip() or "zh"
     app_payload: dict[str, Any] = {
+        "lang": app_lang,
         "media": media.table,
         "posters": posters_payload,
         "imap": {"days": imap_days_payload, "offline_overlay": offline_overlay},
         "products": shop_bundle["prod_meta_map"],
         "clerk_phrase": {"local": clerk_local, "zh": clerk_zh},
-        "trip_id": ident.trip_id,
-        "legacy_trip_ids": list(ident.legacy_ids),
+        "trip_id": pub_trip_id,
+        "legacy_trip_ids": pub_legacy_ids,
         "data_revision": data_rev,
         "storage_key": storage_key,
         "legacy_storage_key": legacy_storage_key,
@@ -478,12 +491,12 @@ def render_handbook(
     # Clean 1-row sticky subnav with zero truncation
     day_nav_links = ['<a href="#overview" class="nav-pill active" data-view="overview" aria-current="page">总览</a>']
     for idx, d in enumerate(days, 1):
-        tab_lbl = str(d.get("tab_label") or "").strip()
+        tab_lbl = _sanitize_text_urls(str(d.get("tab_label") or "")).strip()
         if not tab_lbl:
-            raw_c = str(d.get("city") or "")
+            raw_c = _sanitize_text_urls(str(d.get("city") or "")).strip()
             tab_lbl = raw_c.split("·")[-1].strip() if "·" in raw_c else raw_c
             tab_lbl = re.split(r"[、，,与及/]", tab_lbl, maxsplit=1)[0].strip()[:8]
-        day_nav_links.append(f'<a href="#day-{idx}" class="nav-pill" data-view="day-{idx}"><b>D{idx}</b> {_e(tab_lbl)}</a>')
+        day_nav_links.append(f'<a href="#day-{idx}" class="nav-pill" data-view="day-{idx}"><b>D{idx}</b> {_e_safe(tab_lbl)}</a>')
     day_nav_links.append('<a href="#map-view" class="nav-pill" data-view="map-view">互动地图</a>')
     if has_shopping:
         day_nav_links.append('<a href="#shopping" class="nav-pill" data-view="shopping">带回国</a>')
@@ -493,11 +506,34 @@ def render_handbook(
     p_primary = pal.get("primary", "#1E3246")
     p_accent = pal.get("accent", "#B83B2A")
     handbook_css = render_handbook_css(p_primary, p_accent, _font_inline_css())
+    hb_js_body = f"\n{_load_handbook_js()}\n"
+
+    def _csp_sha256(script_inner: str) -> str:
+        return "sha256-" + base64.b64encode(hashlib.sha256(script_inner.encode("utf-8")).digest()).decode("ascii")
+
+    script_hashes: list[str] = []
+    m_leaf = re.match(r"^<script>(.*)</script>$", leaflet_js_tag, flags=re.S)
+    if m_leaf:
+        script_hashes.append(f"'{_csp_sha256(m_leaf.group(1))}'")
+    script_hashes.append(f"'{_csp_sha256(hb_js_body)}'")
+    csp_content = (
+        "default-src 'none'; "
+        f"script-src {' '.join(script_hashes)}; "
+        "style-src 'unsafe-inline'; "
+        "img-src 'self' data: blob: https://server.arcgisonline.com; "
+        "font-src data:; "
+        "connect-src 'none'; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "form-action 'none'"
+    )
+    noscript_msg = _i18n_t("noscript_banner", app_lang)
 
     license_notice_parts: list[str] = [
         "PocketTrip offline travel handbook | Bundled third-party assets: Leaflet 1.9.4 (BSD-2-Clause), Figtree & JetBrains Mono (SIL OFL 1.1)",
     ]
-    _lic_dir = Path(__file__).resolve().parents[4] / "licenses"
+    _bundled_lic = Path(__file__).resolve().parent.parent / "licenses"
+    _lic_dir = _bundled_lic if _bundled_lic.is_dir() else (Path(__file__).resolve().parents[4] / "licenses")
     for _lic_name in ("Leaflet-BSD-2-Clause.txt", "Figtree-OFL-1.1.txt", "JetBrains-Mono-OFL-1.1.txt"):
         _lic_file = _lic_dir / _lic_name
         if _lic_file.is_file():
@@ -513,13 +549,16 @@ def render_handbook(
 {license_comment}
 -->
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="{csp_content.replace('&', '&amp;').replace('"', '&quot;')}">
 <meta name="theme-color" content="#F6FAF8" id="meta-theme-color">
 <title>{_e_safe(trip.get("title", "旅行手册"))} · 离线旅行指南</title>
 {leaflet_css_tag}
 <style>{handbook_css}</style>
+<noscript><style>.page{{display:block!important}}.mobile-bar,.fab-top,.search-trigger,.theme-btn,.poster-stage,.imap-shell,.done-compact-bar{{display:none!important}}.noscript-banner{{max-width:1160px;margin:12px auto 0;padding:12px 16px;border-radius:12px;background:#FFF4E5;border:1px solid #F2C98A;color:#6E3806;font-size:13px;line-height:1.55}}</style></noscript>
 </head>
 <body>
 <a href="#main-content" class="skip-link">跳到正文内容</a>
+<noscript><div class="noscript-banner" role="alert">{_e(noscript_msg)}</div></noscript>
 <header class="topbar">
   <div class="topbar-in">
     <div class="brand"><span class="brand-glyph" aria-hidden="true">{_ic("plane", 16)}</span><span class="brand-txt">{_e_safe(trip.get("title", "旅行总规划"))}</span></div>
@@ -536,6 +575,10 @@ def render_handbook(
 <div class="viewer-warn no-print" id="viewer-warn-banner" role="alert">
   <div><strong>当前处于微信或内置查看器预览，地图跳转可能被拦截</strong>：点右上角「在浏览器中打开 → 选 <b>Chrome</b> / Safari」即可直接唤起地图导航；也可点「复制」粘贴进地图搜索。</div>
   <button type="button" id="viewer-warn-close" aria-label="关闭提示">知道了</button>
+</div>
+<div class="viewer-warn no-print" id="storage-warn-banner" role="status" aria-live="polite">
+  <div id="storage-warn-msg"></div>
+  <button type="button" id="storage-warn-close" aria-label="关闭提示">知道了</button>
 </div>
 
 <main id="main-content" class="wrap">
@@ -615,10 +658,8 @@ def render_handbook(
 <script id="trip-data" type="application/json">{trip_json}</script>
 <script id="app-data" type="application/json">{app_data_json}</script>
 {leaflet_js_tag}
-<script>
-{_load_handbook_js()}
-</script>
+<script>{hb_js_body}</script>
 </body>
 </html>
 """
-    return localize_handbook_html(html, str(trip.get("lang") or "zh"))
+    return localize_handbook_html(html, app_lang)

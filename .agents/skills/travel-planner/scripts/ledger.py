@@ -858,10 +858,13 @@ def summarize_ledger(
         amt = int(ev.get("amount_minor") or 0)
         cur = str(ev.get("currency") or base)
         cat = str(ev.get("category") or "其他")
+        linked = str(ev.get("linked_entity_id") or "").strip()
         if kind == "refund":
             origin = by_id.get(str(ev.get("reverses_event_id") or ""))
             if origin is not None:
                 cat = str(origin.get("category") or cat)
+                if not linked:
+                    linked = str(origin.get("linked_entity_id") or "").strip()
         c_bucket = by_cat.setdefault(cat, {"spent_base_minor": 0, "refunded_base_minor": 0, "net_base_minor": 0})
         u_bucket = by_cur.setdefault(cur, {"spent_minor": 0, "refunded_minor": 0, "net_minor": 0})
         if kind == "refund":
@@ -887,7 +890,7 @@ def summarize_ledger(
             "base_amount_minor": b_amt,
             "signed_base_minor": sign * b_amt,
             "note": ev.get("note", ""),
-            "linked_entity_id": ev.get("linked_entity_id", ""),
+            "linked_entity_id": linked,
             "reverses_event_id": ev.get("reverses_event_id", ""),
             "source": ev.get("source", "manual"),
         })
@@ -917,23 +920,36 @@ def summarize_ledger(
 _REGION_DEFAULTS: tuple[tuple[tuple[str, ...], dict[str, Any]], ...] = (
     (("japan", "日本", "东京", "大阪", "京都", "北海道", "札幌", "冲绳", "福冈", "名古屋", "tokyo", "osaka", "kyoto"),
      {"local_currency": "JPY", "tax_free_threshold_minor": 5500, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "10", "handling_fee_pct": "1.55", "tipping_rule": "日本无小费习惯，餐厅账单一般不需另付小费",
-      "note": "2026-11-01 起日本免税改为「先含税付款、离境海关确认后退税」，以门店/官方现行规则为准"}),
+      "tax_rate_pct": "10", "handling_fee_pct": "1.55",
+      "tipping_rule": "日本无小费习惯，餐厅账单一般不需另付小费",
+      "tipping_rule_en": "No tipping culture in Japan; restaurant bills do not require extra tips",
+      "note": "2026-11-01 起日本免税改为「先含税付款、离境海关确认后退税」，以门店/官方现行规则为准",
+      "note_en": "From Nov 1, 2026, Japan tax-free switches to pay tax-inclusive upfront and refund after departure customs confirmation; verify current store/official rules"}),
     (("korea", "韩国", "首尔", "釜山", "济州", "seoul", "busan"),
      {"local_currency": "KRW", "tax_free_threshold_minor": 15000, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "10", "handling_fee_pct": "0", "tipping_rule": "韩国一般无需小费"}),
+      "tax_rate_pct": "10", "handling_fee_pct": "0",
+      "tipping_rule": "韩国一般无需小费",
+      "tipping_rule_en": "Tipping is generally not expected in South Korea"}),
     (("taiwan", "台湾", "台北", "高雄", "台中", "taipei"),
      {"local_currency": "TWD", "tax_free_threshold_minor": 2000, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "5", "handling_fee_pct": "0", "tipping_rule": "台湾一般无需小费（部分餐厅含 10% 服务费）"}),
+      "tax_rate_pct": "5", "handling_fee_pct": "0",
+      "tipping_rule": "台湾一般无需小费（部分餐厅含 10% 服务费）",
+      "tipping_rule_en": "Tipping is generally not expected in Taiwan (some restaurants add 10% service charge)"}),
     (("thailand", "泰国", "曼谷", "清迈", "普吉", "bangkok"),
      {"local_currency": "THB", "tax_free_threshold_minor": 200000, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "7", "handling_fee_pct": "0", "tipping_rule": "泰国小费随意，按摩/酒店常见 20–100 THB"}),
+      "tax_rate_pct": "7", "handling_fee_pct": "0",
+      "tipping_rule": "泰国小费随意，按摩/酒店常见 20–100 THB",
+      "tipping_rule_en": "Tipping is optional in Thailand (20–100 THB is common for massage/hotel staff)"}),
     (("singapore", "新加坡"),
      {"local_currency": "SGD", "tax_free_threshold_minor": 10000, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "9", "handling_fee_pct": "0", "tipping_rule": "新加坡一般无需小费（账单多含 10% 服务费）"}),
+      "tax_rate_pct": "9", "handling_fee_pct": "0",
+      "tipping_rule": "新加坡一般无需小费（账单多含 10% 服务费）",
+      "tipping_rule_en": "Tipping is generally not expected in Singapore (bills often include 10% service charge)"}),
     (("hong kong", "香港", "hongkong"),
      {"local_currency": "HKD", "tax_free_threshold_minor": 0, "threshold_basis": "tax_inclusive",
-      "tax_rate_pct": "0", "handling_fee_pct": "0", "tipping_rule": "香港餐厅通常已含 10% 服务费"}),
+      "tax_rate_pct": "0", "handling_fee_pct": "0",
+      "tipping_rule": "香港餐厅通常已含 10% 服务费",
+      "tipping_rule_en": "Hong Kong restaurants typically include a 10% service charge"}),
 )
 _DEFAULT_FX_TO_CNY = {
     "JPY": "0.048", "KRW": "0.0052", "TWD": "0.22", "VND": "0.00028", "THB": "0.21", "SGD": "5.4",
@@ -1051,6 +1067,9 @@ def normalize_tax_fx_rules(trip: dict[str, Any]) -> dict[str, Any]:
         thr = int(region_defaults.get("tax_free_threshold_minor") or 0)
     explicit_keys = {"fx_rate", "tax_free_threshold_minor", "tax_rate_pct", "handling_fee_pct"}
     verified = bool(explicit.get("verified_at")) and bool(fx_str) and explicit_keys.issubset(explicit.keys())
+    is_en = str(trip.get("lang") or "").strip().lower().startswith("en")
+    default_tipping = region_defaults.get("tipping_rule_en" if is_en else "tipping_rule") or region_defaults.get("tipping_rule") or ""
+    default_note = region_defaults.get("note_en" if is_en else "note") or region_defaults.get("note") or ""
     return {
         "base_currency": base,
         "local_currency": local,
@@ -1065,10 +1084,10 @@ def normalize_tax_fx_rules(trip: dict[str, Any]) -> dict[str, Any]:
         "threshold_basis": str(explicit.get("threshold_basis") or region_defaults.get("threshold_basis") or "tax_inclusive"),
         "tax_rate_pct": _pct_str(explicit.get("tax_rate_pct"), str(region_defaults.get("tax_rate_pct") or "0")),
         "handling_fee_pct": _pct_str(explicit.get("handling_fee_pct"), str(region_defaults.get("handling_fee_pct") or "0")),
-        "tipping_rule": str(explicit.get("tipping_rule") or region_defaults.get("tipping_rule") or "").strip()[:120],
+        "tipping_rule": str(explicit.get("tipping_rule") or default_tipping).strip()[:120],
         "source": _sanitize_public_source(explicit.get("source"), max_len=200),
         "verified_at": str(explicit.get("verified_at") or "").strip()[:32],
-        "note": str(explicit.get("note") or region_defaults.get("note") or "").strip()[:200],
+        "note": str(explicit.get("note") or default_note).strip()[:200],
         "inferred": not verified,
     }
 

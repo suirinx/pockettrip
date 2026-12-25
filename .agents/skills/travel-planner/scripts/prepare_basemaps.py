@@ -11,7 +11,9 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+import http.client
 from io import BytesIO
+import ipaddress
 import json
 from math import asinh, atan, ceil, cos, degrees, floor, isfinite, log2, pi, radians, sinh, tan
 from pathlib import Path
@@ -19,6 +21,7 @@ from threading import Lock
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from PIL import Image, ImageDraw
@@ -88,7 +91,26 @@ class Source:
             raise ValueError("地图服务器的 TileJSON 响应超出预期。")
         self.transfer += len(raw)
         data = json.loads(raw)
-        self.template = next(t for t in data["tiles"] if t.startswith("https://"))
+        tiles = data.get("tiles") if isinstance(data, dict) else None
+        template = None
+        for cand in (tiles if isinstance(tiles, list) else []):
+            if not isinstance(cand, str) or not cand.startswith("https://"):
+                continue
+            parsed = urlsplit(cand)
+            host = (parsed.hostname or "").strip().lower()
+            if not host or host == "localhost":
+                continue
+            try:
+                ip_obj = ipaddress.ip_address(host)
+                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified:
+                    continue
+            except ValueError:
+                pass
+            template = cand
+            break
+        if not template:
+            raise RuntimeError("地图服务器 TileJSON 缺少有效的公开 HTTPS 瓦片模板。")
+        self.template = template
         self.snapshot = hashlib.sha256(self.template.encode()).hexdigest()[:14]
         self.maxzoom = int(data.get("maxzoom", 14))
 
@@ -111,12 +133,15 @@ class Source:
                     while True:
                         with self.lock:
                             allowance = MAX_BYTES - self.transfer
-                            if allowance <= 0:
-                                raise ValueError("本次下载已达到 OpenFreeMap 50 MB 上限。")
-                            chunk = resp.read(min(65_536, allowance))
-                            self.transfer += len(chunk)
+                        if allowance <= 0:
+                            raise ValueError("本次下载已达到 OpenFreeMap 50 MB 上限。")
+                        chunk = resp.read(min(65_536, allowance))
                         if not chunk:
                             break
+                        with self.lock:
+                            if self.transfer + len(chunk) > MAX_BYTES:
+                                raise ValueError("本次下载已达到 OpenFreeMap 50 MB 上限。")
+                            self.transfer += len(chunk)
                         pieces.append(chunk)
                     raw = b"".join(pieces)
                 _atomic_write(path, raw)
@@ -127,7 +152,7 @@ class Source:
                 if exc.code not in (408, 429, 500, 502, 503, 504):
                     raise
                 error = exc
-            except (URLError, TimeoutError) as exc:
+            except (URLError, TimeoutError, http.client.HTTPException, OSError) as exc:
                 error = exc
             if attempt < 2:
                 time.sleep(1.2 * (attempt + 1))

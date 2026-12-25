@@ -417,9 +417,11 @@ class TestLedgerXlsxAndIcs(unittest.TestCase):
         self.assertEqual(len(re.findall(r"^SUMMARY:免费取消截止", txt, re.M)), 1)
         # Exactly 1 flight departure VEVENT (not 2 or 3!)
         self.assertEqual(len(re.findall(r"^SUMMARY:航班 NH NH968", txt, re.M)), 1)
-        self.assertNotIn("s-dep-dup", txt)
-        # Pre-departure check-in stop preserved
-        self.assertIn("s-checkin", txt)
+        self.assertNotIn("NH968 起飞", txt)
+        # Pre-departure check-in stop preserved with opaque deterministic UID (non-internal slug hashed)
+        from stop_policy import safe_public_entity_token
+        self.assertIn("SUMMARY:上海 · 浦东值机 NH968", txt)
+        self.assertIn(f"UID:trp_ics_01:{safe_public_entity_token('trp_ics_01', 's-checkin')}:stop@travel.local", txt)
 
 
 class TestHandbookDrawer(unittest.TestCase):

@@ -12,15 +12,20 @@ _A = 6378245.0
 _EE = 0.00669342162296594323
 
 _CHINA_KEYWORDS = (
-    "中国", "china", "北京", "上海", "广州", "深圳", "成都", "重庆", "杭州", "苏州",
-    "南京", "西安", "武汉", "长沙", "厦门", "青岛", "昆明", "丽江", "大理", "拉萨",
-    "乌鲁木齐", "哈尔滨", "沈阳", "大连", "天津", "桂林", "三亚", "海口", "张家界",
+    "中国", "china",
+    "北京", "beijing", "上海", "shanghai", "广州", "guangzhou", "深圳", "shenzhen",
+    "成都", "chengdu", "重庆", "chongqing", "杭州", "hangzhou", "苏州", "suzhou",
+    "南京", "nanjing", "西安", "xi'an", "xian", "武汉", "wuhan", "长沙", "changsha",
+    "厦门", "xiamen", "青岛", "qingdao", "昆明", "kunming", "丽江", "lijiang",
+    "大理", "dali", "拉萨", "lhasa", "乌鲁木齐", "urumqi", "哈尔滨", "harbin",
+    "沈阳", "shenyang", "大连", "dalian", "天津", "tianjin", "桂林", "guilin",
+    "三亚", "sanya", "海口", "haikou", "珠海", "zhuhai", "张家界", "zhangjiajie",
     "九寨沟", "川西", "新疆", "西藏", "云南", "贵州", "四川", "浙江", "江苏", "福建",
     "广东", "广西", "湖南", "湖北", "陕西", "甘肃", "青海", "内蒙古", "辽宁", "吉林",
     "黑龙江", "山东", "山西", "河南", "河北", "安徽", "江西", "宁夏", "海南",
 )
 _NON_MAINLAND_KEYWORDS = (
-    "香港", "hong kong", "澳门", "macau", "macao", "台湾", "taiwan", "台北", "高雄",
+    "香港", "hong kong", "澳门", "macau", "macao", "台湾", "taiwan", "台北", "taipei", "高雄", "kaohsiung",
     "东京", "tokyo", "京都", "kyoto", "大阪", "osaka", "日本", "japan", "韩国", "korea",
     "新加坡", "singapore", "巴黎", "paris", "伦敦", "london", "罗马", "rome",
 )
@@ -31,14 +36,68 @@ def _out_of_china_bbox(lat: float, lon: float) -> bool:
 
 
 def is_hk_mo_tw(lat: float, lon: float) -> bool:
-    """Rough boxes for Hong Kong, Macau, and Taiwan where Google Maps works natively."""
-    if 22.13 <= lat <= 22.57 and 113.82 <= lon <= 114.45:  # Hong Kong
-        return True
-    if 22.10 <= lat <= 22.22 and 113.52 <= lon <= 113.60:  # Macau
+    """Refined geographic boundaries for Hong Kong, Macau, and Taiwan where Google Maps works natively.
+
+    Splits the northern Hong Kong border along Shenzhen Bay / Sham Chun River so central Shenzhen
+    (Nanshan, Futian 22.5431/114.0579, Luohu 22.548/114.131) and Zhuhai are NOT misclassified.
+    """
+    if 22.13 <= lat <= 22.555 and 113.82 <= lon <= 114.45:  # Hong Kong
+        if lon < 113.97:
+            if lat <= 22.47:
+                return True
+        elif lon < 114.10:
+            if lat <= 22.515:
+                return True
+        elif lon < 114.18:
+            if lat <= 22.532:
+                return True
+        else:
+            if lat <= 22.555:
+                return True
+    if 22.10 <= lat <= 22.215 and 113.52 <= lon <= 113.60:  # Macau (south of Gongbei border)
         return True
     if 21.85 <= lat <= 25.35 and 119.30 <= lon <= 122.10:  # Taiwan
         return True
     return False
+
+
+# Approximate Mongolia territory polygon (lat, lon) traced along the China-Mongolia border
+# so northern Xinjiang (Altay/Turpan/Hami) and Inner Mongolia (Erenhot/Xilinhot/Manzhouli)
+# remain inside Mainland China while Mongolia (Ulaanbaatar/Khovd/Dalanzadgad/Choibalsan) is excluded.
+_MONGOLIA_POLY: tuple[tuple[float, float], ...] = (
+    (49.15, 87.80),  # Altai Tavan Bogd tripoint (CN/MN/RU)
+    (48.10, 89.20),
+    (46.80, 91.00),
+    (45.10, 93.20),
+    (44.30, 95.80),
+    (42.75, 97.50),
+    (42.65, 100.50),
+    (41.60, 105.00),  # Southernmost Gobi border
+    (42.50, 109.00),
+    (43.80, 111.75),  # Just north of Erenhot (43.65, 111.98)
+    (44.95, 113.50),
+    (45.65, 116.50),  # North of Xilinhot (43.93, 116.05) & Dong Ujimqin
+    (46.65, 119.65),  # Easternmost Khalkhyn Gol tip
+    (47.90, 118.20),
+    (48.80, 116.50),  # South of Manzhouli (49.60, 117.45)
+    (49.85, 116.65),  # CN/MN/RU eastern tripoint
+    (52.20, 112.00),  # Northern Russian border envelope
+    (52.20, 98.00),
+    (50.60, 90.00),
+)
+
+
+def _point_in_polygon(lat: float, lon: float, poly: tuple[tuple[float, float], ...]) -> bool:
+    inside = False
+    n = len(poly)
+    j = n - 1
+    for i in range(n):
+        yi, xi = poly[i]
+        yj, xj = poly[j]
+        if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / (yj - yi) + xi):
+            inside = not inside
+        j = i
+    return inside
 
 
 def is_mainland_china_coord(lat: float | None, lon: float | None) -> bool:
@@ -55,9 +114,20 @@ def is_mainland_china_coord(lat: float | None, lon: float | None) -> bool:
         return False
     if lon < 105.0 and lat < 21.0:  # Vietnam / Laos
         return False
-    if lat > 42.5 and 88.0 < lon < 119.5:  # Mongolia
+    if lat > 41.5 and 87.5 <= lon <= 120.0 and _point_in_polygon(lat, lon, _MONGOLIA_POLY):
         return False
     return True
+
+
+_EXPLICIT_MAINLAND_TOKENS = frozenset({
+    "mainland", "mainland_china", "mainland-china", "china_mainland",
+    "中国内地", "中国大陆", "内地", "大陆",
+})
+_BROAD_CHINA_TOKENS = frozenset({"cn", "chn", "china", "prc", "中国"})
+_EXPLICIT_OVERSEAS_TOKENS = frozenset({
+    "overseas", "international", "intl", "abroad",
+    "海外", "境外", "港澳台",
+})
 
 
 def is_mainland_china(
@@ -73,9 +143,24 @@ def is_mainland_china(
         return True
     if p in ("google", "apple"):
         return False
+    city_low = (city or "").strip().lower()
+    reg = (region or "").strip().lower()
+    # 1) Explicit city-level non-mainland indicator (e.g. Hong Kong / Macau / Taiwan / Tokyo)
+    if city_low and any(k in city_low for k in _NON_MAINLAND_KEYWORDS):
+        return False
+    # 2) Explicit regional overrides (mainland / overseas) take priority over coarse geographic heuristics
+    if reg in _EXPLICIT_MAINLAND_TOKENS:
+        return True
+    if reg in _EXPLICIT_OVERSEAS_TOKENS:
+        return False
+    # 3) Geographic HK/MO/TW exclusions apply before broad country labels ("China", "cn", "中国")
+    if lat is not None and lon is not None and is_hk_mo_tw(lat, lon):
+        return False
     text = f"{city} {region}".lower()
     if any(k in text for k in _NON_MAINLAND_KEYWORDS):
         return False
+    if reg in _BROAD_CHINA_TOKENS:
+        return True
     if any(k in text for k in _CHINA_KEYWORDS):
         return True
     return is_mainland_china_coord(lat, lon)

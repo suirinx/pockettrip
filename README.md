@@ -9,12 +9,12 @@
 <sub>🇨🇳 把一整趟旅行装进一个离线网页，装进口袋轻装出发（零服务器 · 飞行模式可用 · 离线地图 · 美食单选 · 机酒真实总价对比 · 原生支持中英双语界面）</sub>
 
 [![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v5.0.1-137554.svg)](https://github.com/suirinx/pockettrip)
+[![Release](https://img.shields.io/badge/release-v5.1.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![Offline First](https://img.shields.io/badge/Offline-100%25%20Single%20HTML-137554.svg)](#why-pockettrip)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [Design System](DESIGN.md) · [Security & Privacy](SECURITY.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Live Demo (Pages)](https://suirinx.github.io/pockettrip/) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [AI Agents](docs/AGENT_COMPATIBILITY.md) · [Security & Privacy](SECURITY.md)
 
 </div>
 
@@ -27,7 +27,7 @@
   <img src="docs/screenshots/mobile-day1.png" alt="PocketTrip Mobile Day 1 (English UI)" width="28%" />
 </p>
 
-> Generated directly from [`trips/demo-tokyo-yokohama-4d-en/trip.json`](trips/demo-tokyo-yokohama-4d-en/trip.json) (`"lang": "en"`, with Simplified Chinese `"lang": "zh"` also built in) — self-hosted Figtree & JetBrains Mono fonts, embedded Leaflet 1.9.4 + deduplicated WebP maps, Light & Dark modes, verified offline across 4 viewports (`360 / 390 / 412 / 1440px`).
+> Generated directly from [`trips/demo-tokyo-yokohama-4d-en/trip.json`](trips/demo-tokyo-yokohama-4d-en/trip.json) (`"lang": "en"`, with Simplified Chinese `"lang": "zh"` and a 1-day minimal starter [`trips/demo-minimal-1d/trip.json`](trips/demo-minimal-1d/trip.json) also built in) — self-hosted Figtree & JetBrains Mono fonts, embedded Leaflet 1.9.4 + deduplicated WebP maps, strict SHA-256 CSP, Light & Dark modes, verified offline across 4 viewports (`360 / 390 / 412 / 1440px`).
 
 ### Editorial Route Poster & Shopping Guide Showcase
 
@@ -36,7 +36,7 @@
   <img src="docs/screenshots/xhs-shopping-poster-reference-en.png" alt="PocketTrip Editorial Souvenir Shopping Guide Poster Reference (English)" width="48%" />
 </p>
 
-> Built directly by PocketTrip's deterministic 1280px bilingual (`"lang": "en"` / `"zh"`) poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). **Using Codex / Claude Code / Antigravity to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) (5-ingredient recipe, illustration prompts, `bottom_groups` character budgets & anti-pattern checklist) — never hand-code ad-hoc HTML/SVG posters from scratch. *(Chinese poster previews are shown in [`README.zh-CN.md`](README.zh-CN.md).)*
+> Built directly by PocketTrip's deterministic 1280px bilingual (`"lang": "en"` / `"zh"`) poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). The right image illustrates a full 12-item editorial souvenir layout (the synthetic 4-day starter demo ships with 4 lightweight placeholder items). **Using Antigravity / Codex / Claude Code to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) — never hand-code ad-hoc HTML/SVG posters from scratch. *(Chinese previews are in [`README.zh-CN.md`](README.zh-CN.md).)*
 
 ---
 
@@ -46,7 +46,7 @@ Ever stood underground in Tokyo, Paris, or Seoul with zero cell signal, trying t
 
 Most travel tools ask you to spin up a Docker stack, pay for a cloud subscription, or stay glued to mobile roaming. **PocketTrip** was built for **independent travelers who want calm, effortless days on the road**:
 
-- **Zero Servers, Zero API Keys, One File in Your Pocket**: One clean `trip.json` compiles into a single self-contained offline HTML handbook. AirDrop it, USB-copy it, or drop it in Google Drive — open it in Safari or Chrome even in airplane mode.
+- **Zero Servers, Zero API Keys, One File in Your Pocket**: One clean `trip.json` compiles into a single self-contained offline HTML handbook — with strict SHA-256 Content-Security-Policy, progressive `<noscript>` readability, resilient `localStorage` fallback with visible backup warnings, and full `trip-pack/v1` export/restore between devices.
 - **Designed for Real Streets, Not Spreadsheets**:
   - **Navigate from where you stand (Region-Smart Maps)**: Every primary CTA routes from **your current GPS location → that stop** — automatically prioritizing **Google Maps / Apple Maps** for overseas trips (including HK/MO/TW) and **Amap / Apple Maps** for Mainland China trips (set `"nav_provider": "apple"` to make Apple Maps primary).
   - **Check off and clear the clutter**: Mark a stop done and it folds neatly into a slim bar; 2+ consecutive done stops group together so your next highlight always stays at the top of your screen.
@@ -56,62 +56,12 @@ Most travel tools ask you to spin up a Docker stack, pay for a cloud subscriptio
   2. **Never get lost in mega-stations (Last-300m Exit Card)**: Tucked inside transit popups — oversized local-script exit sign, first landmark you'll spot outside, and a quick recovery path if you surface at the wrong exit.
   3. **Is that transit pass actually worth it?**: Compares single-ride totals (both full plan and with optional stops skipped) right against 24h/48h pass prices.
   4. **Stress-free souvenir shopping & carry-on tracker**: Real product packaging photos + fullscreen **"Show Staff"** helper card + live cabin-bag weight deduction so you never get hit with surprise gate fees.
-  5. **Honest flight & stay comparison**: Compares flights and stays separately on true door-to-door totals — factoring in late-night transit, check-in cutoffs, and how many hours you'll actually get to sleep.
+  5. **Honest flight & stay comparison**: Compares flights and stays separately on true door-to-door totals — factoring in late-night transit, check-in cutoffs, currency filtering (`--filter-currency`), and how many hours you'll actually get to sleep.
 - **3 Everyday Road Rescues**:
-  - **One-Tap "Skip Stop"**: Feeling tired or lingering at a cafe? Tap Skip on any optional stop to advance cleanly with pre-planned connecting transit.
+  - **One-Tap "Skip Stop"**: Tap Skip on any optional stop to advance cleanly with pre-planned connecting transit (warns before skipping stops carrying hard bookings/deadlines).
   - **One-Tap Hotel & Airport Rescue Card**: Topbar emergency button displaying an oversized local-language taxi address card for your stay, plus your return terminal and cutoff.
   - **10 KB Offline KML Pin Pack**: Export clean WGS-84 folders (`Day 1..N`, food, stays) for 1-tap import into free offline **Organic Maps**.
-- **Built-In Offline Ledger, FX/Tax-Free & Post-Trip Archive**: Track spending and tax-free refunds with zero signal, export a `trip-pack/v1` JSON when you get home, and archive city tips into your private local `library/`.
-- **AI-Agent Native Skill (EN & ZH)**: Ships with ready-to-use `AGENTS.md` + `.agents/skills/travel-planner/SKILL.md` so AI assistants verify real official hours, protect you from backtracking, and pass automated browser QA before handing over your guide.
-
----
-
-## How PocketTrip Compares
-
-| Feature | **PocketTrip** | Self-Hosted Apps (TREK / AdventureLog) | Cloud Docs (Notion / Google Docs) |
-|---|---|---|---|
-| **Setup & hosting** | **Zero server** (one portable `.html` file) | Docker + DB + Auth | Cloud account required |
-| **Works in airplane mode** | **100% interactive** (maps, search, ledger, dark mode) | Limited / PWA cache | Read-only or broken |
-| **Bilingual UI & AI Skill** | Built-in `en` / `zh` UI + `AGENTS.md` + `SKILL.md` | MCP / manual | Manual copy-paste |
-| **On-the-street helpers** | Queue margin, exit cards, pass check, carry-on weight, taxi rescue | General trip planning | Manual tables |
-| **Offline GPS export** | 10 KB KML 2.2 → **Organic Maps** | GPX / web map | None |
-| **Privacy model** | Strict local `private/` + fail-closed public sanitizer | Server DB | Cloud hosted |
-
----
-
-## Architecture
-
-```text
-pockettrip/
-├── AGENTS.md                         # Concise AI collaboration rules & privacy guardrails
-├── BEGINNER_GUIDE.md                 # Plain-English step-by-step guide (+ Chinese version)
-├── DESIGN.md                         # "Matcha & Coral Holiday" design system specification
-├── preferences.example.md            # Copy to preferences.md locally (gitignored)
-├── wishlist.example.md               # Copy to wishlist.md locally (gitignored)
-├── templates/trip.schema.json        # Formal JSON Schema for trip.json (supports lang: en|zh)
-├── trips/
-│   ├── demo-tokyo-yokohama-4d-en/    # 100% synthetic 4-day English demo trip
-│   └── demo-tokyo-yokohama-4d/       # 100% synthetic 4-day Chinese demo trip
-└── .agents/skills/travel-planner/
-    ├── SKILL.md                      # 5-phase AI travel planning workflow
-    ├── references/                   # On-demand CLI, QA & visual design references
-    ├── assets/                       # Offline Leaflet 1.9.4, WOFF2 fonts, airports, modular JS
-    ├── scripts/                      # Python CLI, time/route engine, i18n renderer, Playwright QA
-    └── tests/                        # 310 Python unittest cases + 15 Node.js frontend tests
-```
-
-### Workflow Pipeline
-
-```mermaid
-flowchart LR
-    A["1. Align Skeleton<br/>(preferences.md)"] --> B["2. Research & Author<br/>trip.json"]
-    B --> C["3. validate + draft<br/>V1 PDF / Map / DIGEST v3"]
-    C --> D{"Looks<br/>Good?"}
-    D -- "Tweak" --> B
-    D -- "Finalize" --> E["4. final --confirmed<br/>Single Offline HTML (+ optional KML)"]
-    E --> F["5. verify<br/>4-Viewport Offline QA"]
-    F --> G["6. On the Road & Home<br/>late / flight-delay / home"]
-```
+- **AI-Agent Native Skill (EN & ZH)**: Ships with `AGENTS.md`, `CLAUDE.md`, `.agents/skills/travel-planner/SKILL.md`, and low-token `pockettrip status` / `inspect` / `init` commands for Antigravity, Codex CLI, Claude Code, and Cursor. See [`docs/AGENT_COMPATIBILITY.md`](docs/AGENT_COMPATIBILITY.md).
 
 ---
 
@@ -119,8 +69,8 @@ flowchart LR
 
 ### Prerequisites
 
-- **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/)
-- **Node.js 20+** and local Chrome / Edge / Chromium (for deterministic PDF/PNG rendering & 4-viewport offline Playwright verification)
+- **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/) (enough by itself for `init`, `validate`, `status`, `inspect`, `final --html-only`, `export-extras`, `serve`, `recheck`, `late`, `offers`, and `home`!)
+- **Node.js 20+** and local Chrome / Edge / Chromium *(optional — required for V1 PDF/PNG posters and 4-viewport headless Playwright `verify`)*
 
 ### 1. Install Dependencies
 
@@ -129,7 +79,8 @@ git clone https://github.com/suirinx/pockettrip.git
 cd pockettrip
 
 uv sync --frozen
-npm ci
+npm ci                          # required for V1 PDF/PNG `draft`, full `final` posters, and Playwright `verify`
+uv run --frozen pockettrip doctor --smoke
 ```
 
 Copy the personal templates locally (both are `.gitignore`d by default):
@@ -139,73 +90,85 @@ cp preferences.example.md preferences.md
 cp wishlist.example.md wishlist.md
 ```
 
-### 2. Build & Verify the 4-Day English Demo
+### 2. Build & Verify a Demo in 60 Seconds
 
 ```bash
-# Bash / zsh helper function
-pockettrip() {
-  uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py "$@"
-}
+# 1. Start from the 1-day minimal portable starter (ASCII filenames: draft/, final/handbook.html)
+uv run --frozen pockettrip validate trips/demo-minimal-1d/trip.json
+uv run --frozen pockettrip draft    trips/demo-minimal-1d/trip.json --no-basemaps
+uv run --frozen pockettrip final    trips/demo-minimal-1d/trip.json --confirmed --decision "Minimal demo"
+uv run --frozen pockettrip verify   trips/demo-minimal-1d/trip.json
 
-# 1. Validate schema & route logic
-pockettrip validate trips/demo-tokyo-yokohama-4d-en/trip.json
-
-# 2. Fetch muted watercolor basemaps (recommended for magazine-grade posters; omit only when offline)
-pockettrip prepare-basemaps trips/demo-tokyo-yokohama-4d-en/trip.json
-
-# 3. Generate V1 review bundle (PDF + route map + interactive map + DIGEST v3 receipt)
-pockettrip draft trips/demo-tokyo-yokohama-4d-en/trip.json --no-basemaps
-
-# 4. Build Final single-file offline handbook + 1280px editorial route/shopping posters
-pockettrip final trips/demo-tokyo-yokohama-4d-en/trip.json --confirmed --decision "Demo verified"
-
-# 5. Run 4-viewport offline Playwright QA (360 / 390 / 412 / 1440px, 32/32 tab checks)
-pockettrip verify trips/demo-tokyo-yokohama-4d-en/trip.json
-
-# 6. Export offline KML 2.2 pin pack for Organic Maps (plus .ics / .xlsx)
-pockettrip export-extras trips/demo-tokyo-yokohama-4d-en/trip.json --formats kml,ics,xlsx
+# Or build the full 4-day Tokyo–Yokohama English demo:
+uv run --frozen pockettrip validate trips/demo-tokyo-yokohama-4d-en/trip.json
+uv run --frozen pockettrip draft    trips/demo-tokyo-yokohama-4d-en/trip.json --no-basemaps
+uv run --frozen pockettrip final    trips/demo-tokyo-yokohama-4d-en/trip.json --confirmed --decision "Demo verified"
+uv run --frozen pockettrip verify   trips/demo-tokyo-yokohama-4d-en/trip.json
+uv run --frozen pockettrip export-extras trips/demo-tokyo-yokohama-4d-en/trip.json --formats kml,ics,xlsx
 ```
 
-On Windows PowerShell 5.1+:
+**Fast HTML-only final rebuilds?** Once a trip has a confirmed V1 `draft` receipt, pass `--html-only` to `final` for a pure-Python single-file HTML build with inline SVG route maps (skipping PNG poster rasterization; Node + Chromium is still required to generate V1 `draft` artifacts and run Playwright `verify`).
+**Want portable ASCII folder names (`draft/`, `final/handbook.html`, `exports/`)?** Set `"output_layout": "portable"` in `trip.json` or pass `--layout portable`.
+**Starting your own trip?**
 
-```powershell
-function Invoke-PocketTrip {
-  uv run --frozen python -X utf8 .agents/skills/travel-planner/scripts/travel_cli.py @args
-}
-Invoke-PocketTrip validate trips/demo-tokyo-yokohama-4d-en/trip.json
+```bash
+uv run --frozen pockettrip init 2027-06-kyoto --template standard --lang en --layout portable --apply
+uv run --frozen pockettrip status trips/2027-06-kyoto/trip.json --brief
 ```
 
-Open `trips/demo-tokyo-yokohama-4d-en/定稿/行程总规划.html` directly in any browser! *(For the Chinese UI demo, run the same commands with `trips/demo-tokyo-yokohama-4d/trip.json`.)*
+### 3. Opening Offline on iPhone & Android
+
+> **Important mobile browser tip**: Previewing a local `.html` file inside iOS **Files QuickLook** or a chat app WebView (WeChat, WhatsApp) restricts JavaScript and `localStorage`!
+
+- **iPhone (Safari — recommended)**: Run `uv run --frozen pockettrip serve trips/<slug>/trip.json --host 0.0.0.0` on the same Wi-Fi, open the printed `http://<LAN-IP>:<port>/` URL in **Safari**, then tap **Share → Add to Home Screen** or **Save to Files → Web Archive / Safari Reader**. The server is strictly read-only and serves ONLY the single finalized HTML file (404 for everything else).
+- **Android (Chrome / Firefox)**: Transfer the `.html` file via USB / Drive / `pockettrip serve` and open directly in **Chrome** or **Firefox**.
+- **Device switching & backups**: If a restricted viewer runs in session-only mode, PocketTrip displays a clear top banner (`#storage-warn-banner`). Open the wallet drawer → **Export Trip Pack (`trip-pack/v1`)** and re-import that same JSON file on any device to restore check-ins, meal locks, shopping ticks, and ledger entries.
 
 ---
 
-## Daily 9-Command CLI Cheat Sheet
+## Architecture & CLI Cheat Sheet
 
-Write boundaries follow 3 explicit classes (matching [`AGENTS.md`](AGENTS.md)): **read-only** (`validate`, `late`, `recheck` without `--write-cache`), **derived renders** (`draft`, `final`, `export-extras`), and **state mutations** (default `--dry-run` preview, require `--apply`, except volatile `offers` → `quotes.json` and `prepare-basemaps` basemap patch).
+```text
+pockettrip/
+├── AGENTS.md                         # AI collaboration rules & write boundaries (Antigravity / Codex)
+├── CLAUDE.md                         # Thin Claude Code entry pointer -> AGENTS.md + SKILL.md
+├── CONTRIBUTING.md                   # Contributor setup, tests & privacy checklist
+├── BEGINNER_GUIDE.md                 # Plain-English step-by-step guide (+ Chinese version)
+├── DESIGN.md                         # "Matcha & Coral Holiday" design system specification
+├── pockettrip/                       # Installable `pockettrip` CLI package (supports --workspace / POCKETTRIP_HOME)
+├── templates/trip.schema.json        # Official Draft 2020-12 JSON Schema for trip.json
+├── trips/
+│   ├── demo-minimal-1d/              # 1-day 2-stop minimal starter (portable ASCII layout)
+│   ├── demo-tokyo-yokohama-4d-en/    # 100% synthetic 4-day English demo trip
+│   └── demo-tokyo-yokohama-4d/       # 100% synthetic 4-day Chinese demo trip
+└── .agents/skills/travel-planner/
+    ├── SKILL.md                      # 5-phase AI travel planning workflow
+    ├── assets/                       # Offline Leaflet 1.9.4, WOFF2 fonts, locales (en/zh), modular JS
+    ├── scripts/                      # Python engine, StopPolicy, HTML-safe i18n, Playwright QA
+    └── tests/                        # 320+ Python tests (incl. Draft 2020-12 schema) + 19 Node.js JS tests
+```
 
-| Command | Purpose |
-|---|---|
-| `validate <trip>` | Schema, time, coordinate, ID-collision & soft-quality checks (read-only) |
-| `offers <trip> --summary` | Separate flight vs stay true door-to-door cost & sleep-hours comparison |
-| `draft <trip>` | V1 review bundle + DIGEST v3 confirmation receipt |
-| `final <trip> --confirmed` | Single-file offline HTML handbook with WebP deduplication & build cache |
-| `verify <trip>` | 4-viewport (`360/390/412/1440px`) offline QA + hotspot coord parity + privacy scan |
-| `recheck <trip> --window T-1 --brief` | Pre-trip weather, assumption expiry & flight-delay cascade check (read-only by default) |
-| `late <trip> --delay-min 45 --brief` | Instant on-trip delay rescue (protects bookings & last trains, suggests optional stops to drop) |
-| `flight-delay <trip> <flt> --eta "00:20+1d" [--apply]` | Cross-midnight flight delay snapshot + last-train/check-in cutoff check |
-| `home <trip> <trip-pack.json> [--apply]` | Merge phone ledger, check-ins, flown flights & city cards into local `library/` |
-
-> 15 additional advanced/maintenance commands (`doctor`, `prepare-basemaps`, `export-extras`, `migrate-ids`, `import-booking`, `watch`, `sync-calendar`, `merge-ledger`, `ledger`, `advise-route`, `flight-status`, `intake`, `city-cards`, `archive`, `cache-prune`) are documented in [`.agents/skills/travel-planner/references/schema-and-cli.md`](.agents/skills/travel-planner/references/schema-and-cli.md).
+| Command | Class | Purpose |
+|---|---|---|
+| `pockettrip init <slug> [--apply]` | Mutation (dry-run default) | Scaffold a schema-valid `trips/<slug>/trip.json` (`minimal` or `standard`) |
+| `pockettrip status <trip> [--brief]` | Read-only | Inspect validate/draft/final/verify state & exact `next_action` |
+| `pockettrip inspect <trip> --day d2` | Read-only | Low-token structured slicer (`--summary` / `--day` / `--stop` / `--pending`) |
+| `pockettrip validate <trip>` | Read-only | Schema, time, flight-cutoff, coordinate & route checks |
+| `pockettrip offers <trip> --summary` | Volatile (`quotes.json`) | Separate flight/stay true door-to-door ranking (`--filter-currency JPY`) |
+| `pockettrip draft <trip>` | Derived render | V1 review bundle + DIGEST v4 confirmation receipt |
+| `pockettrip final <trip> --confirmed` | Derived render | Single-file offline HTML (+ optional `--html-only`, `--layout portable`) |
+| `pockettrip verify <trip>` | Read-only + receipt | 4-viewport (`360/390/412/1440px`) offline QA + hash routing + privacy audit |
+| `pockettrip serve <trip>` | Read-only | Single-file local/LAN HTTP server to open/save handbook on phone |
+| `pockettrip export-extras <trip>` | Derived render | Export `.ics`, `.kml`, `.xlsx` (fail-closed private spend unless `--include-spend-summary`) |
+| `pockettrip recheck / late / flight-delay / home` | On-trip & archival | Weather/delay cascade, delay rescue, and `trip-pack/v1` post-trip archival |
 
 ---
 
 ## Running Tests
 
 ```bash
-# Frontend JS unit tests (15 tests)
+uv lock --check
 node --test .agents/skills/travel-planner/tests/test_handbook_js.cjs
-
-# Full Python unit & integration suite (310 tests)
 uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py" -v
 ```
 
@@ -213,11 +176,11 @@ uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-pla
 
 ## Privacy & Safety Guarantees
 
-- **Physical separation**: Booking vouchers, PNRs, passport notes, and `private/ledger.json` live strictly under `trips/<slug>/private/` (`.gitignore`d and enforced by `boundary.py`).
-- **Fail-closed public sanitizer**: Every public HTML, PDF, poster, Markdown, KML, ICS, XLSX, calendar description, and city-card export strips private booking URLs, query tokens, and labeled order/PNR/passport identifiers. Embedded local raster images are re-encoded without EXIF/GPS/XMP metadata.
-- **Tamper-evident builds & OS locks**: Cross-platform OS file locks (`io_primitives.py`), crash-recoverable `.ops/` journals, corrupt-JSON fail-closed loaders, and SHA-256 Build Manifest verification.
+- **Physical separation**: Booking vouchers, PNRs, passport notes, and `private/ledger.json` live strictly under `trips/<slug>/private/` (`.gitignore`d and enforced by `boundary.py`). Public `export-extras --formats xlsx` never reads `private/ledger.json` unless `--include-spend-summary` is explicitly passed.
+- **Fail-closed public sanitizer & strict CSP**: Every public deliverable scrubs private URLs, query tokens, labeled PNR/order/passport identifiers, and raster EXIF/GPS/XMP metadata. Generated handbooks ship with a strict SHA-256 `<meta http-equiv="Content-Security-Policy">` header and fail closed if offline Leaflet assets are missing.
+- **Tamper-evident builds & OS locks**: Cross-platform OS file locks (`io_primitives.py`), crash-recoverable `.ops/` journals, corrupt-JSON fail-closed loaders, Windows NTFS Junction guards (tested on Windows CI), and DIGEST v4 + SHA-256 Build Manifest verification.
 
-See [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
+See [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.
 
 ---
 

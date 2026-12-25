@@ -215,35 +215,57 @@ def day_stay(trip: dict[str, Any], day: dict[str, Any]) -> dict[str, Any] | None
 
 
 def stop_bookings(trip: dict[str, Any], item: dict[str, Any]) -> list[dict[str, Any]]:
-    ids = item.get("booking_ids") or []
+    from stop_policy import stop_booking_refs
+
+    ids = stop_booking_refs(item)
     if not ids:
         return []
-    by_id = {b.get("id"): b for b in (trip.get("bookings") or []) if isinstance(b, dict) and b.get("id")}
+    by_id: dict[str, dict[str, Any]] = {}
+    for b in trip.get("bookings") or []:
+        if not isinstance(b, dict):
+            continue
+        for k in (b.get("id"), b.get("booking_id")):
+            ks = str(k or "").strip()
+            if ks:
+                by_id[ks] = b
     return [by_id[k] for k in ids if k in by_id]
 
 
 def collect_pending_assumptions(trip: dict[str, Any]) -> list[dict[str, str]]:
     """Aggregate all explicit assumptions & unverified items so they propagate to every deliverable."""
+    from stop_policy import is_en_lang
+
+    en = is_en_lang(trip)
+    default_status = "Verify with official source before departure" if en else "待出行前官方复核"
+    default_scope = "Whole Trip" if en else "全程"
     items: list[dict[str, str]] = []
     for raw in trip.get("assumptions") or []:
         if isinstance(raw, str) and raw.strip():
-            items.append({"item": raw.strip(), "status": "待出行前官方复核", "fallback": "", "scope": "全程"})
+            items.append({"item": raw.strip(), "status": default_status, "fallback": "", "scope": default_scope})
         elif isinstance(raw, dict):
             items.append({
                 "item": str(raw.get("item") or raw.get("title") or "").strip(),
-                "status": str(raw.get("status") or "待出行前官方复核").strip(),
+                "status": str(raw.get("status") or default_status).strip(),
                 "fallback": str(raw.get("fallback") or raw.get("plan_b") or "").strip(),
                 "deadline": str(raw.get("deadline") or raw.get("recheck_by") or "").strip(),
-                "scope": str(raw.get("scope") or "全程").strip(),
+                "scope": str(raw.get("scope") or default_scope).strip(),
             })
 
     for day_idx, day in enumerate(trip.get("days") or [], 1):
         day_label = f"Day {day_idx} · {day.get('city', '')}"
         if day.get("is_tbd_date"):
             items.append({
-                "item": f"{day_label} 尚未确定具体出发日期，闭馆日与放票节点暂跳过自动校验",
-                "status": "日期待定",
-                "fallback": "定档日期后请重跑 validate 并复核星期闭馆规则",
+                "item": (
+                    f"{day_label} has no fixed calendar date yet; closed-day and ticket-release checks are deferred"
+                    if en
+                    else f"{day_label} 尚未确定具体出发日期，闭馆日与放票节点暂跳过自动校验"
+                ),
+                "status": "Date TBD" if en else "日期待定",
+                "fallback": (
+                    "Re-run validate and verify weekday closures once travel dates are locked"
+                    if en
+                    else "定档日期后请重跑 validate 并复核星期闭馆规则"
+                ),
                 "scope": day_label,
             })
         for stop in day.get("stops") or []:
@@ -251,7 +273,7 @@ def collect_pending_assumptions(trip: dict[str, Any]) -> list[dict[str, str]]:
             if any(k in st for k in ("待核实", "待确认", "未定", "待官方", "待定", "假设")):
                 items.append({
                     "item": f"{stop.get('name')}：{st}",
-                    "status": "待出行前官方复核",
+                    "status": default_status,
                     "fallback": str(stop.get("fallback") or ""),
                     "scope": day_label,
                 })
@@ -311,8 +333,7 @@ def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) 
                             mode = _src.mode
                         else:
                             _src = _im
-                        clean = _PILImage.new(mode, _src.size)
-                        clean.putdata(list(_src.getdata()))
+                        clean = _PILImage.frombytes(mode, _src.size, _src.tobytes())
                         buf = _io.BytesIO()
                         fmt = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}[mime]
                         save_kw = {"quality": 90} if fmt in ("JPEG", "WEBP") else {}

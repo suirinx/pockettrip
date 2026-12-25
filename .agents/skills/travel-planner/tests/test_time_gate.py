@@ -419,10 +419,13 @@ class TestTimeClockAndGate(unittest.TestCase):
         uids2 = re.findall(r"^UID:(.+)$", ics2, re.M)
         self.assertGreaterEqual(len(uids1), 4)
         self.assertEqual(uids1, uids2)
+        from stop_policy import safe_public_entity_token
+
         self.assertIn("trp_a1b2c3d4:chk-visa:due@travel.local", uids1)
         self.assertIn("trp_a1b2c3d4:flt-01:flight@travel.local", uids1)
-        self.assertIn("trp_a1b2c3d4:hamarikyu:stop@travel.local", uids1)
-        self.assertIn("trp_a1b2c3d4:redeye-check:stop@travel.local", uids1)
+        # Custom non-internal slugs map deterministically to opaque tokens (no external ID leakage)
+        self.assertIn(f"trp_a1b2c3d4:{safe_public_entity_token('trp_a1b2c3d4', 'hamarikyu')}:stop@travel.local", uids1)
+        self.assertIn(f"trp_a1b2c3d4:{safe_public_entity_token('trp_a1b2c3d4', 'redeye-check')}:stop@travel.local", uids1)
 
         # Verify VALUE=DATE, IANA TZID, and cross-day DTEND
         self.assertIn("DTSTART;VALUE=DATE:20261130", ics1)
@@ -675,6 +678,8 @@ class TestTimeClockAndGate(unittest.TestCase):
                 "doneAutoGroup": {"groupBarCount": 1, "groupedHiddenCount": 2},
                 "darkModeToggle": "dark",
                 "offlineMap": {"hasLeaflet": True, "markers": 2, "polylines": 1, "badMapCardNav": []},
+                "privacy": {"ok": True, "leakCount": 0, "leaks": []},
+                "hashRouting": {"ok": True, "day1Active": ["day-1"], "skipActive": ["day-1"], "overviewActive": ["overview"]},
             },
             "failures": [],
         }

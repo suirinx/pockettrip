@@ -9,6 +9,10 @@ const checkin = require(path.join(JS_DIR, "checkin.js"));
 const meal = require(path.join(JS_DIR, "meal.js"));
 const luggage = require(path.join(JS_DIR, "luggage.js"));
 const ledger = require(path.join(JS_DIR, "ledger.js"));
+const i18n = require(path.join(JS_DIR, "i18n.js"));
+const storage = require(path.join(JS_DIR, "storage.js"));
+const router = require(path.join(JS_DIR, "router.js"));
+const tripPack = require(path.join(JS_DIR, "trip_pack.js"));
 
 function makeMemStorage(init = {}) {
   const map = new Map(Object.entries(init));
@@ -491,4 +495,691 @@ test("P0-D ledger: buildTripPack exports flown_flights route snapshots alongside
   assert.deepEqual(pack.flown_flights, [
     { flight_id: "flt-01", origin: "PVG", destination: "HND", dep_date: "2027-04-10", flight_no: "NH920" },
   ]);
+});
+
+test("v5.1 router: #day-1/#day-2 resolve to exact pages and #main-content never blanks active page", () => {
+  const pages = ["overview", "day-1", "day-2", "map-view", "shopping", "prep"];
+  assert.deepEqual(router.resolveHashTarget("#day-1", pages), { pageId: "day-1", scrollTargetId: null, isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#day-2", pages), { pageId: "day-2", scrollTargetId: null, isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#overview", pages), { pageId: "overview", scrollTargetId: null, isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#main-content", pages), { pageId: null, scrollTargetId: "main-content", isSkipLink: true });
+  assert.deepEqual(router.resolveHashTarget("#stop-d2-3", pages), { pageId: "day-2", scrollTargetId: "stop-d2-3", isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#d2-alts", pages), { pageId: "day-2", scrollTargetId: "d2-alts", isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#prep-flights", pages), { pageId: "prep", scrollTargetId: "prep-flights", isSkipLink: false });
+  assert.deepEqual(router.resolveHashTarget("#nonexistent-anchor", pages), { pageId: "overview", scrollTargetId: null, isSkipLink: false });
+});
+
+test("v5.1 storage: handles throwing getter (session-only) and QuotaExceededError without silently dropping dirty edits", () => {
+  // 1) Restricted window.localStorage getter throwing SecurityError
+  const statuses = [];
+  const restricted = storage.createSafeStorage(
+    () => {
+      const err = new Error("Access is denied");
+      err.name = "SecurityError";
+      throw err;
+    },
+    { onStatusChange: (s) => statuses.push(s.status) }
+  );
+  assert.equal(restricted.getStatus().status, "session-only");
+  assert.equal(restricted.isBackingAvailable(), false);
+  const wRes = restricted.setItem("k1", JSON.stringify({ done: true }));
+  assert.equal(wRes.persisted, false);
+  assert.equal(restricted.getItem("k1"), JSON.stringify({ done: true }));
+
+  // 2) QuotaExceededError on write: dirty memory value MUST win over stale backing store on read
+  const raw = makeMemStorage({ stops: '{"d1:stop:s1":"done"}' });
+  let failWrites = false;
+  const quotaStore = {
+    getItem: (k) => raw.getItem(k),
+    removeItem: (k) => raw.removeItem(k),
+    setItem: (k, v) => {
+      if (failWrites) {
+        const err = new Error("Quota exceeded");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      raw.setItem(k, v);
+    },
+  };
+  const safe = storage.createSafeStorage(quotaStore);
+  assert.equal(safe.getStatus().status, "saved");
+  failWrites = true;
+  const qRes = safe.setItem("stops", '{"d1:stop:s1":"done","d1:stop:s2":"done"}');
+  assert.equal(qRes.ok, false);
+  assert.equal(qRes.status, "quota-exceeded");
+  assert.equal(safe.hasDirtyKeys(), true);
+  // Reading back MUST return the dirty in-memory edit, NOT the stale underlying storage value!
+  assert.equal(safe.getItem("stops"), '{"d1:stop:s1":"done","d1:stop:s2":"done"}');
+});
+
+test("v5.1 storage: strict ledger adapter prevents multi-tab quota data loss & blocks unreadable storage", async () => {
+  // 1) Two-tab quota recovery: Tab A hits quota adding A -> Tab B commits B -> space frees -> Tab A commits C.
+  //    Resulting durable ledger MUST contain B and C (never lose Tab B's commit!).
+  const backing = new Map();
+  let tabAQuotaFail = true;
+  const tabARaw = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => {
+      if (tabAQuotaFail) {
+        const err = new Error("Quota exceeded");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      backing.set(k, String(v));
+    },
+    removeItem: (k) => backing.delete(k),
+  };
+  const tabBRaw = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+  };
+
+  const tabAStatuses = [];
+  const tabAStorage = storage.createStrictLedgerStorage(() => tabARaw, {
+    onStatusChange: (s) => tabAStatuses.push(s.status),
+  });
+  const tabBStorage = storage.createStrictLedgerStorage(() => tabBRaw);
+
+  let lockChain = Promise.resolve();
+  const sharedLocks = {
+    request: (_name, _opts, fn) => {
+      const next = lockChain.then(() => fn());
+      lockChain = next.catch(() => {});
+      return next;
+    },
+  };
+  const cfg = { tripId: "trp_2tab", baseCurrency: "USD" };
+  const key = "travel:trp_2tab:solo-ledger:v1";
+  const mkEv = (id, amt) => ({
+    event_id: id,
+    ts: "2027-04-10T10:00:00Z",
+    kind: "expense",
+    amount_minor: amt,
+    currency: "USD",
+    fx_to_base: "1",
+    base_currency: "USD",
+    base_amount_minor: amt,
+    category: "Food",
+    note: id,
+  });
+
+  // Tab A fails with QuotaExceededError -> MUST propagate storageError:true and NOT leave dirty shadow
+  const rA1 = await ledger.commitLedgerMutation(tabAStorage, key, cfg, { type: "add", event: mkEv("ev_A", 500) }, { locks: sharedLocks });
+  assert.equal(rA1.ok, false);
+  assert.equal(rA1.storageError, true);
+  assert.ok(tabAStatuses.includes("quota-exceeded"));
+
+  // Tab B durably commits event B
+  const rB = await ledger.commitLedgerMutation(tabBStorage, key, cfg, { type: "add", event: mkEv("ev_B", 900) }, { locks: sharedLocks });
+  assert.equal(rB.ok, true);
+
+  // Quota clears; Tab A commits event C -> MUST reconcile live durable state [B] -> [B, C]
+  tabAQuotaFail = false;
+  const rC = await ledger.commitLedgerMutation(tabAStorage, key, cfg, { type: "add", event: mkEv("ev_C", 700) }, { locks: sharedLocks });
+  assert.equal(rC.ok, true);
+  const persisted = JSON.parse(backing.get(key));
+  assert.deepEqual(
+    persisted.events.map((e) => e.event_id),
+    ["ev_B", "ev_C"]
+  );
+
+  // 2) Unreadable storage (getItem throws SecurityError) MUST block ledger writes (never treat as empty!)
+  let writeAttempted = false;
+  const unreadableRaw = {
+    getItem: () => {
+      const err = new Error("Read denied");
+      err.name = "SecurityError";
+      throw err;
+    },
+    setItem: () => {
+      writeAttempted = true;
+    },
+  };
+  const unreadableStorage = storage.createStrictLedgerStorage(() => unreadableRaw);
+  const rBlock = await ledger.commitLedgerMutation(unreadableStorage, key, cfg, { type: "add", event: mkEv("ev_X", 100) }, { locks: sharedLocks });
+  assert.equal(rBlock.ok, false);
+  assert.equal(rBlock.blocked, true);
+  assert.equal(rBlock.code, "storage_unreadable");
+  assert.equal(writeAttempted, false);
+});
+
+test("v5.1 trip_pack: full checkin -> export -> import -> getStopState -> re-export round-trip + strict identity validation", () => {
+  // Start from real checkin module state
+  let doneMap = {};
+  doneMap = checkin.toggleStopDone(doneMap, "d1:stop:d1-s01", "2027-04-10T09:15:00+09:00").doneMap;
+  doneMap = checkin.toggleStopSkipped(doneMap, "d1:stop:d1-s02").doneMap;
+
+  const toCheckinsList = (dm) => [
+    { day_id: "d1", stop_id: "d1-s01", ...checkin.normalizeCheckinEntry(dm["d1:stop:d1-s01"]) },
+    { day_id: "d1", stop_id: "d1-s02", ...checkin.normalizeCheckinEntry(dm["d1:stop:d1-s02"]) },
+  ];
+
+  const exported = ledger.buildTripPack({
+    tripId: "trp_roundtrip",
+    dataRevision: 2,
+    baseCurrency: "USD",
+    ledgerState: {
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_roundtrip",
+      base_currency: "USD",
+      events: [{ event_id: "ev_1", kind: "expense", amount_minor: 1500, currency: "USD", category: "food" }],
+    },
+    checkins: toCheckinsList(doneMap),
+    mealChoices: [{ day_id: "d1", meal_id: "d1-m01", cand_id: "d1-m01-c02" }],
+    purchases: [{ item_id: "shop-01", qty: 2 }],
+    flownFlightIds: ["flt-01"],
+  });
+
+  const parsed = tripPack.parseImportPayload(JSON.stringify(exported), { tripId: "trp_roundtrip", baseCurrency: "USD" });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.kind, "trip-pack");
+  assert.equal(parsed.ledgerEvents.length, 1);
+  assert.equal(parsed.checkins.length, 2);
+
+  // Restore into empty doneMap -> MUST interoperate with checkin.getStopState & re-export cleanly!
+  const ci = tripPack.mergeRestoredCheckins({}, parsed.checkins);
+  assert.equal(ci.applied, 2);
+  assert.deepEqual(ci.doneMap["d1:stop:d1-s01"], { state: "visited", visited_at: "2027-04-10T09:15:00+09:00" });
+  assert.deepEqual(ci.doneMap["d1:stop:d1-s02"], { state: "skipped" });
+  assert.equal(checkin.getStopState(ci.doneMap, "d1:stop:d1-s01"), "visited");
+  assert.equal(checkin.getStopState(ci.doneMap, "d1:stop:d1-s02"), "skipped");
+
+  // Re-export after restore preserves both check-ins intact
+  const reExported = ledger.buildTripPack({
+    tripId: "trp_roundtrip",
+    dataRevision: 2,
+    baseCurrency: "USD",
+    ledgerState: exported.ledger,
+    checkins: toCheckinsList(ci.doneMap),
+  });
+  assert.deepEqual(reExported.checkins, exported.checkins);
+
+  // Legacy state='done' in external payload also normalizes to 'visited'
+  const legCi = tripPack.mergeRestoredCheckins({}, [{ day_id: "d1", stop_id: "d1-s03", state: "done", visited_at: "2027-04-10T11:00:00+09:00" }]);
+  assert.equal(checkin.getStopState(legCi.doneMap, "d1:stop:d1-s03"), "visited");
+
+  const ml = tripPack.mergeRestoredMeals({}, parsed.mealChoices);
+  assert.equal(ml.applied, 1);
+  assert.equal(ml.mealChoices["d1:meal:d1-m01"], "d1-m01-c02");
+
+  const pu = tripPack.mergeRestoredPurchases({}, parsed.purchases);
+  assert.equal(pu.applied, 1);
+  assert.equal(pu.shopBought["shop-01"], 2);
+
+  // Strict outer + nested identity & currency rejections
+  const badTid = tripPack.parseImportPayload(JSON.stringify(exported), { tripId: "trp_other", baseCurrency: "USD" });
+  assert.equal(badTid.ok, false);
+  assert.equal(badTid.code, "trip_id_mismatch");
+
+  const badCur = tripPack.parseImportPayload(JSON.stringify(exported), { tripId: "trp_roundtrip", baseCurrency: "CNY" });
+  assert.equal(badCur.ok, false);
+  assert.equal(badCur.code, "currency_mismatch");
+
+  // Outer trip_id matches, but nested ledger.trip_id belongs to another trip -> MUST REJECT!
+  const crossLedgerPack = JSON.parse(JSON.stringify(exported));
+  crossLedgerPack.ledger.trip_id = "trp_other_trip";
+  const badInner = tripPack.parseImportPayload(JSON.stringify(crossLedgerPack), { tripId: "trp_roundtrip", baseCurrency: "USD" });
+  assert.equal(badInner.ok, false);
+  assert.equal(badInner.code, "trip_id_mismatch");
+
+  // Missing outer trip_id -> MUST REJECT!
+  const missingOuter = JSON.parse(JSON.stringify(exported));
+  delete missingOuter.trip_id;
+  const badMissingOuter = tripPack.parseImportPayload(JSON.stringify(missingOuter), { tripId: "trp_roundtrip", baseCurrency: "USD" });
+  assert.equal(badMissingOuter.ok, false);
+  assert.equal(badMissingOuter.code, "trip_id_mismatch");
+
+  // Missing inner ledger.trip_id -> MUST REJECT!
+  const missingInner = JSON.parse(JSON.stringify(exported));
+  delete missingInner.ledger.trip_id;
+  const badMissingInner = tripPack.parseImportPayload(JSON.stringify(missingInner), { tripId: "trp_roundtrip", baseCurrency: "USD" });
+  assert.equal(badMissingInner.ok, false);
+  assert.equal(badMissingInner.code, "trip_id_mismatch");
+});
+
+test("v5.1 i18n & clock: English queue margin and provider label localization", () => {
+  const tEn = i18n.createTranslator("en");
+  assert.equal(tEn("copied", { text: "Shibuya" }), "Copied: Shibuya");
+  assert.equal(i18n.localizeProviderLabel("Google 地图", "en"), "Google Maps");
+  assert.equal(i18n.localizeProviderLabel("高德地图", "en"), "Amap");
+  assert.equal(i18n.localizeProviderLabel("Google 地图", "zh"), "Google 地图");
+
+  const now = Date.parse("2027-04-10T03:00:00Z");
+  assert.equal(clock.computeQueueMargin("2027-04-10T03:25:00Z", now, "en").text, "25m queue margin");
+  assert.equal(clock.computeQueueMargin("2027-04-10T02:50:00Z", now, "en").text, "Overdue by 10m");
+  assert.equal(clock.computeQueueMargin("2027-04-10T03:25:00Z", now, "zh").text, "还能排队 25 分钟");
+
+  // Poster, hotspot, luggage, and progress-only Trip Pack EN keys contain zero CJK
+  const cjk = /[\u4e00-\u9fff]/;
+  for (const key of [
+    "poster_btn_to_full", "poster_hint_map", "leg_nav_to", "leg_jump_card",
+    "lug_stat_over", "lug_note_over", "lug_note_unknown", "lug_note_empty",
+    "export_pack_progress_only_ok", "import_done_pack_progress_only", "import_persist_warn",
+  ]) {
+    const val = tEn(key, { n: 2, dest: "Senso-ji", known: "6.5kg", limit: 7, over: "500g", count: 1, checkins: 1, meals: 1, purchases: 1 });
+    assert.equal(cjk.test(val), false, `EN key ${key} leaked CJK: ${val}`);
+  }
+});
+
+test("Astra R2 P0 #4: two-tab trip-pack import live-merges all 4 progress types, skips empty sections & propagates write errors", async () => {
+  const backing = new Map();
+  const writes = [];
+  const rawStore = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => {
+      writes.push(k);
+      backing.set(k, String(v));
+    },
+    removeItem: (k) => backing.delete(k),
+  };
+  let lockChain = Promise.resolve();
+  const sharedLocks = {
+    request: (_name, _opts, fn) => {
+      const next = lockChain.then(() => fn());
+      lockChain = next.catch(() => {});
+      return next;
+    },
+  };
+  const keys = {
+    doneKey: "chk-stops",
+    mealChoiceKey: "chk-meals",
+    shopKey: "chk-shop",
+    flownKey: "chk-flown",
+    lockName: "travel-progress:test",
+  };
+
+  // Tab A boots with empty local maps; Tab B later commits check-in, meal, purchase & flown flight to shared durable storage!
+  const tabAStaleMaps = { doneStops: {}, mealChoices: {}, shopSaved: {}, flownSaved: {} };
+  backing.set(keys.doneKey, JSON.stringify({ "d1:stop:s2": { state: "visited", visited_at: "2027-04-10T11:00:00+09:00" } }));
+  backing.set(keys.mealChoiceKey, JSON.stringify({ "d1:meal:m1": "m1-c2" }));
+  backing.set(keys.shopKey, JSON.stringify({ "sh-02": 3 }));
+  backing.set(keys.flownKey, JSON.stringify({ "flt-01": { flight_id: "flt-01", origin: "PVG", destination: "HND" } }));
+
+  // 1) Tab A imports a valid trip-pack with EMPTY progress sections -> ZERO rewrites, Tab B edits 100% preserved!
+  const emptyParsed = tripPack.parseImportPayload(
+    JSON.stringify({
+      schema: "trip-pack/v1",
+      trip_id: "trp_2tab",
+      ledger: { schema: "solo-ledger-draft/v1", trip_id: "trp_2tab", base_currency: "USD", events: [] },
+      checkins: [],
+      meal_choices: [],
+      purchases: [],
+      flown_flight_ids: [],
+      flown_flights: [],
+    }),
+    { tripId: "trp_2tab", baseCurrency: "USD" }
+  );
+  assert.equal(emptyParsed.ok, true);
+  const resEmpty = await tripPack.commitProgressRestoreLocked(rawStore, keys, emptyParsed, {
+    locks: sharedLocks,
+    currentMaps: tabAStaleMaps,
+  });
+  assert.equal(resEmpty.ok, true);
+  assert.equal(writes.length, 0, "Empty imported sections MUST NOT rewrite durable storage keys");
+  assert.equal(checkin.getStopState(resEmpty.doneMap, "d1:stop:s2"), "visited");
+  assert.equal(resEmpty.mealChoices["d1:meal:m1"], "m1-c2");
+  assert.equal(resEmpty.shopBought["sh-02"], 3);
+  assert.ok(resEmpty.flownSaved["flt-01"]);
+
+  // 2) Tab A imports a pack with non-empty check-in s1 + purchase sh-01 -> merges WITH Tab B's s2 & sh-02!
+  const partialParsed = tripPack.parseImportPayload(
+    JSON.stringify({
+      schema: "trip-pack/v1",
+      trip_id: "trp_2tab",
+      ledger: null,
+      ledger_omitted_reason: "storage_unreadable",
+      checkins: [{ day_id: "d1", stop_id: "s1", state: "visited", visited_at: "2027-04-10T09:00:00+09:00" }],
+      meal_choices: [],
+      purchases: [{ item_id: "sh-01", qty: 1 }],
+      flown_flight_ids: [],
+      flown_flights: [],
+    }),
+    { tripId: "trp_2tab", baseCurrency: "USD" }
+  );
+  assert.equal(partialParsed.ok, true);
+  assert.equal(partialParsed.ledgerOmitted, true);
+  const resMerged = await tripPack.commitProgressRestoreLocked(rawStore, keys, partialParsed, {
+    locks: sharedLocks,
+    currentMaps: tabAStaleMaps,
+  });
+  assert.equal(resMerged.ok, true);
+  assert.deepEqual(writes.sort(), [keys.doneKey, keys.shopKey].sort());
+  const durableDone = JSON.parse(backing.get(keys.doneKey));
+  assert.equal(checkin.getStopState(durableDone, "d1:stop:s1"), "visited");
+  assert.equal(checkin.getStopState(durableDone, "d1:stop:s2"), "visited");
+  const durableShop = JSON.parse(backing.get(keys.shopKey));
+  assert.equal(durableShop["sh-01"], true);
+  assert.equal(durableShop["sh-02"], 3);
+
+  // 3) Persistence failure MUST propagate ok=false, persisted=false, persistErrors non-empty!
+  const failingSafe = storage.createSafeStorage(() => {
+    const err = new Error("Access denied");
+    err.name = "SecurityError";
+    throw err;
+  });
+  const resFail = await tripPack.commitProgressRestoreLocked(failingSafe, keys, partialParsed, {
+    locks: sharedLocks,
+    currentMaps: tabAStaleMaps,
+  });
+  assert.equal(resFail.ok, false);
+  assert.equal(resFail.persisted, false);
+  assert.ok(resFail.persistErrors.length >= 2);
+});
+
+test("Astra R2 P0 #5: restricted storage allows progress-only Trip Pack export/restore while genuine corrupt ledger stays blocked", () => {
+  const brokenStrict = storage.createStrictLedgerStorage(() => {
+    const err = new Error("SecurityError");
+    err.name = "SecurityError";
+    throw err;
+  });
+  const unreadableState = ledger.loadStateFromStorage(brokenStrict, "travel:trp_res:solo-ledger:v1", {
+    tripId: "trp_res",
+    baseCurrency: "CNY",
+  });
+  assert.equal(unreadableState._corrupt, true);
+  assert.equal(unreadableState._corruptCode, "storage_unreadable");
+
+  // Progress-only Trip Pack succeeds ONLY with allowOmittedLedger=true and emits explicit ledger: null (never fake events: [])
+  const pack = ledger.buildTripPack({
+    tripId: "trp_res",
+    dataRevision: 2,
+    baseCurrency: "CNY",
+    ledgerState: unreadableState,
+    allowOmittedLedger: true,
+    checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", visited_at: "2027-04-10T10:00:00+09:00" }],
+    mealChoices: [{ day_id: "d1", meal_id: "d1-m01", cand_id: "c1" }],
+    purchases: [{ item_id: "sh-01", qty: 2 }],
+    flownFlightIds: ["flt-01"],
+  });
+  assert.equal(pack.ledger, null);
+  assert.equal(pack.ledger_omitted_reason, "storage_unreadable");
+  assert.equal(pack.checkins.length, 1);
+
+  const parsed = tripPack.parseImportPayload(JSON.stringify(pack), { tripId: "trp_res", baseCurrency: "CNY" });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.kind, "trip-pack");
+  assert.equal(parsed.ledgerOmitted, true);
+  assert.equal(parsed.ledgerOmittedReason, "storage_unreadable");
+  assert.equal(parsed.checkins.length, 1);
+
+  // Genuine corrupt ledger on disk MUST STILL THROW even if allowOmittedLedger=true!
+  const corruptRaw = makeMemStorage({ "travel:trp_res:solo-ledger:v1": "{broken-json" });
+  const corruptState = ledger.loadStateFromStorage(corruptRaw, "travel:trp_res:solo-ledger:v1", {
+    tripId: "trp_res",
+    baseCurrency: "CNY",
+  });
+  assert.equal(corruptState._corruptCode, "corrupt_json");
+  assert.throws(
+    () =>
+      ledger.buildTripPack({
+        tripId: "trp_res",
+        baseCurrency: "CNY",
+        ledgerState: corruptState,
+        allowOmittedLedger: true,
+        checkins: [],
+      }),
+    /corrupt|异常|损坏|禁止/i
+  );
+});
+
+test("Astra R2 P1 #22: combineStorageStatuses keeps warning visible when UI has dirty keys after ledger save", () => {
+  const combined1 = storage.combineStorageStatuses(
+    { status: "quota-exceeded", error: "QuotaExceededError", dirtyCount: 1 },
+    { status: "saved", error: "", dirtyCount: 0 }
+  );
+  assert.equal(combined1.status, "quota-exceeded");
+  assert.equal(combined1.dirtyCount, 1);
+
+  // Even if UI status somehow reported saved with dirtyCount > 0, combined status cannot hide warning
+  const combined2 = storage.combineStorageStatuses(
+    { status: "saved", error: "", dirtyCount: 2 },
+    { status: "saved", error: "", dirtyCount: 0 }
+  );
+  assert.notEqual(combined2.status, "saved");
+
+  // Corrupt ledger overrides quota-exceeded UI
+  const combined3 = storage.combineStorageStatuses(
+    { status: "quota-exceeded", error: "quota", dirtyCount: 1 },
+    { status: "corrupt", error: "corrupt_json", dirtyCount: 0 }
+  );
+  assert.equal(combined3.status, "corrupt");
+});
+
+test("Astra R2 P1 #19: verify_handbook.cjs scanPublicTextSecrets matches Python boundary corpus (redacted)", () => {
+  const { scanPublicTextSecrets } = require(path.join(__dirname, "..", "scripts", "verify_handbook.cjs"));
+  const positives = [
+    ["Order ID: FAKE42", "FAKE42"],
+    ["PNR=AB1234", "AB1234"],
+    ["PNR AB1234", "AB1234"],
+    ["Booking Ref #Xy9876", "Xy9876"],
+    ["Reservation: aB12cD34", "aB12cD34"],
+    ["Ticket No: 123-4567890123", "123-4567890123"],
+    ["Bare e-ticket 1234567890123 here", "1234567890123"],
+    ["订单号：ORD-998877", "ORD-998877"],
+  ];
+  for (const [sample, rawSecret] of positives) {
+    const hits = scanPublicTextSecrets("test", sample);
+    assert.ok(hits.length >= 1, `Expected secret hit for: ${sample}`);
+    for (const h of hits) {
+      assert.equal(h.includes(rawSecret), false, `Secret output must be redacted, leaked ${rawSecret} in ${h}`);
+    }
+  }
+  const negatives = [
+    "Reservation Required before 09:30 on 2027-04-10",
+    "Passport control takes 30 min; fee ¥1,200",
+    "Confirmation email arrives in 2027",
+    "Emergency call 110 or 119",
+  ];
+  for (const clean of negatives) {
+    assert.deepEqual(scanPublicTextSecrets("test", clean), [], `False positive on: ${clean}`);
+  }
+});
+
+test("Astra R3 P0 #7: quota-dirty createSafeStorage never shadows Tab B durable purchase & unreadable storage blocks persistence", async () => {
+  const backing = new Map();
+  let failWrites = true;
+  let failReads = false;
+  const rawBacking = {
+    getItem(k) {
+      if (failReads) {
+        const e = new Error("SecurityError");
+        e.name = "SecurityError";
+        throw e;
+      }
+      return backing.has(k) ? backing.get(k) : null;
+    },
+    setItem(k, v) {
+      if (failWrites) {
+        const e = new Error("QuotaExceededError");
+        e.name = "QuotaExceededError";
+        throw e;
+      }
+      backing.set(k, String(v));
+    },
+    removeItem(k) {
+      backing.delete(k);
+    },
+  };
+
+  const tabAStorage = storage.createSafeStorage(rawBacking);
+  const keys = {
+    doneKey: "travel-chk-r3-stops",
+    mealChoiceKey: "travel-chk-r3-meals",
+    shopKey: "travel-chk-r3-shop",
+    flownKey: "travel-chk-r3-flown",
+    lockName: "travel-progress:r3",
+  };
+  const pendingDeltas = Object.create(null);
+
+  // 1) Tab A tries to buy item-q while quota is full -> recorded in pendingDeltas & dirtyKeys
+  const failedEdit = await tripPack.mutateProgressSectionLocked(
+    tabAStorage,
+    keys.lockName,
+    keys.shopKey,
+    (live) => {
+      live["item-q"] = 1;
+      return { map: live, entryDeltas: { "item-q": { op: "set", value: 1 } } };
+    },
+    { pendingDeltas, fallbackMap: {} }
+  );
+  assert.equal(failedEdit.ok, false);
+  assert.equal(failedEdit.persisted, false);
+  assert.equal(tabAStorage.hasDirtyKeys(), true);
+
+  // 2) Quota frees up; Tab B writes item-b directly to durable backing storage
+  failWrites = false;
+  backing.set(keys.shopKey, JSON.stringify({ "item-b": 2 }));
+
+  // 3) Tab A imports a Trip Pack with item-a -> MUST preserve Tab B's item-b + Tab A's item-q + imported item-a!
+  const restoreRes = await tripPack.commitProgressRestoreLocked(
+    tabAStorage,
+    keys,
+    {
+      checkins: [],
+      mealChoices: [],
+      purchases: [{ item_id: "item-a", qty: 1 }],
+      flownFlights: [],
+      flownFlightIds: [],
+    },
+    { pendingDeltas, currentMaps: { shopSaved: { "item-q": 1 } } }
+  );
+  assert.equal(restoreRes.ok, true);
+  assert.equal(restoreRes.persisted, true);
+  const durableShop = JSON.parse(backing.get(keys.shopKey));
+  assert.equal(durableShop["item-b"], 2, "Tab B's durable purchase MUST NOT be shadowed by dirty cache");
+  assert.equal(durableShop["item-q"], 1, "Tab A's quota-deferred entry delta MUST be replayed");
+  assert.equal(durableShop["item-a"], true, "Imported purchase MUST be merged");
+
+  // 4) Unreadable backing storage MUST block persistence (never silently claim ok:true / persisted:true)
+  failReads = true;
+  const blockedRes = await tripPack.commitProgressRestoreLocked(
+    tabAStorage,
+    keys,
+    {
+      checkins: [],
+      mealChoices: [],
+      purchases: [{ item_id: "item-c", qty: 1 }],
+      flownFlights: [],
+      flownFlightIds: [],
+    },
+    { pendingDeltas, currentMaps: { shopSaved: durableShop } }
+  );
+  assert.equal(blockedRes.ok, false);
+  assert.equal(blockedRes.persisted, false);
+  assert.ok(blockedRes.persistErrors.length >= 1);
+  // Backing store remains intact (item-c NOT written over untrusted read)
+  failReads = false;
+  assert.equal(JSON.parse(backing.get(keys.shopKey))["item-c"], undefined);
+});
+
+test("Astra R3 P0 #8: interleaved ordinary progress edit and Trip Pack restore share exclusive lock with zero clobber", async () => {
+  const backing = new Map();
+  const rawStore = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+  };
+  let chain = Promise.resolve();
+  const sharedLocks = {
+    request(_name, _opts, cb) {
+      const next = chain.then(() => cb());
+      chain = next.catch(() => {});
+      return next;
+    },
+  };
+  const keys = {
+    doneKey: "travel-chk-race-stops",
+    mealChoiceKey: "travel-chk-race-meals",
+    shopKey: "travel-chk-race-shop",
+    flownKey: "travel-chk-race-flown",
+    lockName: "travel-progress:race",
+  };
+
+  // Tab A restores item-a; Tab B concurrently checks item-b BEFORE receiving any storage event (stale fallbackMap: {})
+  const [resA, resB] = await Promise.all([
+    tripPack.commitProgressRestoreLocked(
+      rawStore,
+      keys,
+      {
+        checkins: [],
+        mealChoices: [],
+        purchases: [{ item_id: "item-a", qty: 1 }],
+        flownFlights: [],
+        flownFlightIds: [],
+      },
+      { locks: sharedLocks, currentMaps: { shopSaved: {} } }
+    ),
+    tripPack.mutateProgressSectionLocked(
+      rawStore,
+      keys.lockName,
+      keys.shopKey,
+      (live) => {
+        live["item-b"] = 1;
+        return { map: live, entryDeltas: { "item-b": { op: "set", value: 1 } } };
+      },
+      { locks: sharedLocks, fallbackMap: {} }
+    ),
+  ]);
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  const finalShop = JSON.parse(backing.get(keys.shopKey));
+  assert.equal(finalShop["item-a"], true, "Restored item-a MUST survive concurrent ordinary edit");
+  assert.equal(finalShop["item-b"], 1, "Ordinary edit item-b MUST survive concurrent restore");
+});
+
+test("Astra R3 P1 #17 & #18 & P2 #23: exact day_id restore (no bare fallback), malformed section rejection, and EN ledger category labels", () => {
+  // 1) Explicit day_id MUST NOT fall back to bare stop_id/meal_id when removed
+  const stopLookup = (k) => (k === "d1:stop:s1" || k === "s1" ? "d1:stop:s1" : null);
+  const ck = tripPack.mergeRestoredCheckins(
+    { "d1:stop:s1": { state: "visited", visited_at: "2027-04-10T09:00" } },
+    [
+      { day_id: "d2", stop_id: "s1", state: "skipped" },
+      { day_id: "d1", stop_id: "s1", state: "bogus_state" },
+    ],
+    stopLookup
+  );
+  assert.equal(ck.doneMap["d1:stop:s1"].state, "visited", "Removed d2:s1 MUST NOT overwrite d1:s1");
+  assert.equal(ck.applied, 0);
+  assert.equal(ck.unresolved.length, 1);
+  assert.equal(ck.invalid, 1);
+
+  const mealLookup = (k) => (k === "d1:meal:m1" || k === "m1" ? "d1:meal:m1" : null);
+  const ml = tripPack.mergeRestoredMeals(
+    { "d1:meal:m1": "c-orig" },
+    [{ day_id: "d2", meal_id: "m1", cand_id: "c-wrong" }],
+    mealLookup
+  );
+  assert.equal(ml.mealChoices["d1:meal:m1"], "c-orig", "Removed d2:m1 MUST NOT overwrite d1:m1");
+  assert.equal(ml.applied, 0);
+  assert.equal(ml.unresolved.length, 1);
+
+  // Legacy bare-ID record (no day_id) works ONLY when uniquely resolved
+  const ckLegacy = tripPack.mergeRestoredCheckins({}, [{ stop_id: "s1", state: "done" }], stopLookup);
+  assert.equal(ckLegacy.applied, 1);
+  assert.equal(ckLegacy.doneMap["d1:stop:s1"].state, "visited");
+
+  // 2) Malformed non-array progress sections are rejected up front
+  for (const badSec of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids"]) {
+    const payload = {
+      schema: "trip-pack/v1",
+      trip_id: "trp_r3",
+      base_currency: "USD",
+      ledger: { schema: "solo-ledger-draft/v1", trip_id: "trp_r3", base_currency: "USD", events: [] },
+      [badSec]: "not-an-array",
+    };
+    const parsed = tripPack.parseImportPayload(JSON.stringify(payload), { tripId: "trp_r3", baseCurrency: "USD" });
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.code, "malformed_progress_section");
+    assert.equal(parsed.section, badSec);
+  }
+
+  // 3) English ledger category localization keeps canonical persisted values while displaying English labels
+  assert.equal(i18n.localizeLedgerCategory("餐饮", "en"), "Dining");
+  assert.equal(i18n.localizeLedgerCategory("交通", "en"), "Transit");
+  assert.equal(i18n.localizeLedgerCategory("住宿", "en"), "Lodging");
+  assert.equal(i18n.localizeLedgerCategory("门票", "en"), "Tickets");
+  assert.equal(i18n.localizeLedgerCategory("购物", "en"), "Shopping");
+  assert.equal(i18n.localizeLedgerCategory("其他", "en"), "Other");
+  assert.equal(i18n.localizeLedgerCategory("餐饮", "zh"), "餐饮");
 });

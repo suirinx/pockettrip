@@ -4,19 +4,71 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 from html import escape
+import io
 from pathlib import Path
 import re
 from typing import Any
 
 from boundary import sanitize_public_text as _boundary_sanitize_public_text
 from geo_nav import normalize_to_wgs84
-from io_primitives import atomic_write_text
+from io_primitives import atomic_write_bytes, atomic_write_text
 from schema_model import format_day_date
-from time_calc import airport_coords, evaluate_flight, is_tbd_date, parse_iso_date, parse_local_datetime, resolve_tz_info
+from stop_policy import (
+    is_cancelled_status,
+    is_en_lang,
+    is_optional_stop,
+    normalize_budget_items,
+    safe_public_entity_token,
+    safe_public_trip_token,
+    stop_booking_refs,
+)
+from time_calc import (
+    airport_coords,
+    evaluate_flight,
+    is_tbd_date,
+    parse_booking_deadline,
+    parse_iso_date,
+    parse_local_datetime,
+    resolve_stop_window,
+    resolve_tz_info,
+    shift_datetime_utc,
+)
 
 
 def _ics_escape(text: str) -> str:
-    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+    norm = str(text).replace("\r\n", "\n").replace("\r", "\n")
+    return norm.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def fold_ics_line(line: str, limit: int = 75) -> str:
+    """Fold an RFC 5545 content line at `limit` UTF-8 octets without splitting multi-byte chars."""
+    raw = str(line).replace("\r\n", "").replace("\r", "").replace("\n", "")
+    if len(raw.encode("utf-8")) <= limit:
+        return raw
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_bytes = 0
+    # Continuation lines begin with a single leading space (1 octet)
+    max_octets = limit
+    for ch in raw:
+        ch_bytes = len(ch.encode("utf-8"))
+        if cur and cur_bytes + ch_bytes > max_octets:
+            chunks.append("".join(cur))
+            cur = [ch]
+            cur_bytes = ch_bytes
+            max_octets = max(1, limit - 1)
+        else:
+            cur.append(ch)
+            cur_bytes += ch_bytes
+    if cur:
+        chunks.append("".join(cur))
+    return "\r\n ".join(chunks)
+
+
+def unfold_ics_text(text: str) -> str:
+    """Unfold RFC 5545 continuation lines (CRLF/LF followed by single space or horizontal tab)."""
+    norm = str(text).replace("\r\r\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
+    return re.sub(r"\n[ \t]", "", norm)
 
 
 def _uid_token(value: str, fallback: str) -> str:
@@ -25,11 +77,15 @@ def _uid_token(value: str, fallback: str) -> str:
 
 
 def _trip_uid_prefix(trip: dict[str, Any]) -> str:
-    tid = str(trip.get("trip_id") or "").strip()
-    if tid:
-        return _uid_token(tid, "trip")
     seed = f"{trip.get('title', 'trip')}|{trip.get('destination', '')}"
-    return "trip-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]
+    return safe_public_trip_token(trip.get("trip_id"), fallback_seed=seed)
+
+
+def _safe_ics_label(raw_name: Any, fallback: str) -> str:
+    cleaned = _boundary_sanitize_public_text(str(raw_name or "")).strip()
+    if not cleaned or cleaned in ("[已隐藏]", "[REDACTED]"):
+        return fallback
+    return cleaned
 
 
 def _format_ics_dt(prop: str, dt: datetime, tz_name: str) -> str:
@@ -45,17 +101,19 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
     """Export RFC 5545 .ics calendar with deterministic UIDs, IANA TZID, cross-day support, and TBD skipping."""
     now_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     trip_prefix = _trip_uid_prefix(trip)
+    is_en = is_en_lang(trip)
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//TravelWorkflow//EditorialPlanner 3.5//ZH",
+        f"PRODID:-//PocketTrip//EditorialPlanner 5.0//{'EN' if is_en else 'ZH'}",
         "CALSCALE:GREGORIAN",
-        f"X-WR-CALNAME:{_ics_escape(_boundary_sanitize_public_text(str(trip.get('title', '旅行日程'))))}",
+        f"X-WR-CALNAME:{_ics_escape(_boundary_sanitize_public_text(str(trip.get('title', 'Trip Schedule' if is_en else '旅行日程'))))}",
     ]
     used_uids: set[str] = set()
 
     def make_uid(entity_id: str, milestone_kind: str) -> str:
-        base = f"{trip_prefix}:{_uid_token(entity_id, 'item')}:{_uid_token(milestone_kind, 'event')}"
+        safe_eid = safe_public_entity_token(trip_prefix, entity_id, fallback="item", prefix="ent")
+        base = f"{trip_prefix}:{safe_eid}:{_uid_token(milestone_kind, 'event')}"
         cand = base
         n = 2
         while cand in used_uids:
@@ -78,12 +136,14 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
         ])
         if desc:
             lines.append(f"DESCRIPTION:{_ics_escape(desc)}")
-        for trigger, label in (("-P1D", "提前1天提醒"), ("-PT1H", "提前1小时提醒")):
+        alarm_pairs = (("-P1D", "1d reminder"), ("-PT1H", "1h reminder")) if is_en else (("-P1D", "提前1天提醒"), ("-PT1H", "提前1小时提醒"))
+        alarm_sep = ": " if is_en else "："
+        for trigger, label in alarm_pairs:
             lines.extend([
                 "BEGIN:VALARM",
                 "ACTION:DISPLAY",
                 f"TRIGGER:{trigger}",
-                f"DESCRIPTION:{_ics_escape(label + '：' + summary)}",
+                f"DESCRIPTION:{_ics_escape(label + alarm_sep + summary)}",
                 "END:VALARM",
             ])
         lines.append("END:VEVENT")
@@ -111,12 +171,14 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
         ])
         if desc:
             lines.append(f"DESCRIPTION:{_ics_escape(desc)}")
-        for trigger, label in (("-P1D", "提前1天提醒"), ("-PT1H", "提前1小时提醒")):
+        alarm_pairs = (("-P1D", "1d reminder"), ("-PT1H", "1h reminder")) if is_en else (("-P1D", "提前1天提醒"), ("-PT1H", "提前1小时提醒"))
+        alarm_sep = ": " if is_en else "："
+        for trigger, label in alarm_pairs:
             lines.extend([
                 "BEGIN:VALARM",
                 "ACTION:DISPLAY",
                 f"TRIGGER:{trigger}",
-                f"DESCRIPTION:{_ics_escape(label + '：' + summary)}",
+                f"DESCRIPTION:{_ics_escape(label + alarm_sep + summary)}",
                 "END:VALARM",
             ])
         lines.append("END:VEVENT")
@@ -142,14 +204,55 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                     (d + timedelta(days=1)).strftime("%Y%m%d"),
                 )
 
-    # 2. Structured flights[] with concrete dep_local / arr_local (skip cancelled or TBD)
+    # 1b. Booking action_by deadlines (unifies offline ICS with calendar_sync milestones via shared offset-aware parser)
+    home_zone = str(trip.get("home_zone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
+    booking_active_by_id: dict[str, bool] = {}
+    for b_idx, bk in enumerate(trip.get("bookings") or [], 1):
+        if not isinstance(bk, dict):
+            continue
+        is_active = not is_cancelled_status(bk.get("status"))
+        for bk_key in (bk.get("id"), bk.get("booking_id")):
+            k = str(bk_key or "").strip()
+            if k:
+                booking_active_by_id[k] = is_active
+        if not is_active:
+            continue
+        raw_ab = str(bk.get("action_by") or bk.get("deadline") or "").strip()
+        if not raw_ab or is_tbd_date(raw_ab):
+            continue
+        bid = str(bk.get("id") or bk.get("booking_id") or f"bk-{b_idx:02d}")
+        bname = _safe_ics_label(bk.get("name"), "Booking" if is_en else "预订")
+        summary = f"Booking Cutoff: {bname}" if is_en else f"抢票/办理截止：{bname}"
+        desc = " | ".join(filter(None, (raw_ab, str(bk.get("requirement") or ""), str(bk.get("action") or ""))))
+        parsed_ab = parse_booking_deadline(
+            raw_ab,
+            zone=bk.get("zone") or bk.get("tz"),
+            fallback_zone=home_zone,
+        )
+        if parsed_ab["kind"] == "timed":
+            ab_dt = parsed_ab["local_dt"]
+            ab_tz = parsed_ab["tz_name"]
+            ab_end = shift_datetime_utc(ab_dt, timedelta(minutes=30)) if ab_dt.tzinfo is not None else ab_dt + timedelta(minutes=30)
+            add_timed_event(bid, "booking-action", summary, desc, ab_dt, ab_tz, ab_end, ab_tz)
+        elif parsed_ab["kind"] == "all_day":
+            ab_date = parsed_ab["date"]
+            add_all_day_event(
+                bid,
+                "booking-action",
+                summary,
+                desc,
+                ab_date.strftime("%Y%m%d"),
+                (ab_date + timedelta(days=1)).strftime("%Y%m%d"),
+            )
+
+    # 2. Structured flights[] with concrete dep_local / arr_local (skip cancelled/canceled or TBD)
     seen_flight_dep_keys: set[tuple[str, ...]] = set()
     seen_flight_cancel_keys: set[tuple[str, str]] = set()
     emitted_flights: list[dict[str, Any]] = []
     for f_idx, flt in enumerate(trip.get("flights") or [], 1):
         if not isinstance(flt, dict):
             continue
-        if str(flt.get("status") or "").strip().lower() == "cancelled":
+        if is_cancelled_status(flt.get("status")):
             continue
         fid = str(flt.get("flight_id") or f"flt-{f_idx:02d}")
         flight_no_norm = re.sub(r"[^A-Z0-9]", "", str(flt.get("flight_no") or "").upper())
@@ -177,15 +280,16 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                         "dep_utc": dep_res.utc_dt,
                         "dep_local": dep_res.local_dt,
                     })
-                    flight_code = " ".join(filter(None, (flt.get("carrier"), flt.get("flight_no")))).strip() or fid
+                    safe_fid_lbl = safe_public_entity_token(trip_prefix, fid, fallback="flight", prefix="flt")
+                    flight_code = _safe_ics_label(" ".join(filter(None, (flt.get("carrier"), flt.get("flight_no")))).strip(), safe_fid_lbl)
                     route_lbl = "→".join(filter(None, (flt.get("dep_iata"), flt.get("arr_iata"))))
-                    summary = f"航班 {flight_code}" + (f" ({route_lbl})" if route_lbl else "")
+                    summary = (f"Flight {flight_code}" if is_en else f"航班 {flight_code}") + (f" ({route_lbl})" if route_lbl else "")
                     desc = " | ".join(
                         filter(
                             None,
                             (
-                                f"出发航站楼：{flt['dep_terminal']}" if flt.get("dep_terminal") else "",
-                                f"到达航站楼：{flt['arr_terminal']}" if flt.get("arr_terminal") else "",
+                                (f"Dep terminal: {flt['dep_terminal']}" if is_en else f"出发航站楼：{flt['dep_terminal']}") if flt.get("dep_terminal") else "",
+                                (f"Arr terminal: {flt['arr_terminal']}" if is_en else f"到达航站楼：{flt['arr_terminal']}") if flt.get("arr_terminal") else "",
                                 str(flt.get("baggage_summary") or ""),
                                 str(flt.get("status") or ""),
                             ),
@@ -203,6 +307,8 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                     )
         fcu_raw = str(flt.get("free_cancel_until") or "").strip()
         if fcu_raw:
+            safe_fid_lbl = safe_public_entity_token(trip_prefix, fid, fallback="flight", prefix="flt")
+            fcu_code = _safe_ics_label(flt.get("flight_no"), safe_fid_lbl)
             cancel_owner = flight_no_norm or fid
             fcu_d = parse_iso_date(fcu_raw)
             if fcu_d:
@@ -212,7 +318,7 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                     add_all_day_event(
                         fid,
                         "cancel-deadline",
-                        f"免费取消截止：{flt.get('flight_no') or fid}",
+                        f"Free cancel cutoff: {fcu_code}" if is_en else f"免费取消截止：{fcu_code}",
                         str(flt.get("refundable_rule") or ""),
                         fcu_d.strftime("%Y%m%d"),
                         (fcu_d + timedelta(days=1)).strftime("%Y%m%d"),
@@ -245,7 +351,7 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                         add_timed_event(
                             fid,
                             "cancel-deadline",
-                            f"免费取消截止：{flt.get('flight_no') or fid}",
+                            f"Free cancel cutoff: {fcu_code}" if is_en else f"免费取消截止：{fcu_code}",
                             str(flt.get("refundable_rule") or ""),
                             fcu_dt,
                             fcu_tz,
@@ -285,22 +391,33 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
         for s_idx, stop in enumerate(day.get("stops") or [], 1):
             if not isinstance(stop, dict):
                 continue
-            if not (stop.get("deadline") or "已订" in str(stop.get("status") or "") or "预约" in str(stop.get("status") or "")):
+            status_s = str(stop.get("status") or "")
+            if is_cancelled_status(status_s):
+                continue
+            bk_refs = stop_booking_refs(stop)
+            # Require positive resolution against an active (non-canceled) booking in trip.bookings[]
+            has_booking_ref = any(booking_active_by_id.get(ref) is True for ref in bk_refs)
+            if not (
+                stop.get("deadline")
+                or has_booking_ref
+                or "已订" in status_s
+                or "预约" in status_s
+                or re.search(r"\b(booked|reserved|confirmed)\b", status_s, re.I)
+            ):
                 continue
             start_raw = str(stop.get("start") or "").strip()
             if not start_raw:
                 continue
             tz_val = stop.get("zone") or day.get("zone")
-            tz_obj, tz_name = resolve_tz_info(tz_val, iata=stop.get("iata"))
-            st_res = parse_local_datetime(start_raw, tz_obj, default_date=d, explicit_offset=stop.get("start_offset"))
-            if not st_res.ok or st_res.local_dt is None:
+            tz_obj, _ = resolve_tz_info(tz_val, iata=stop.get("iata"))
+            win = resolve_stop_window(stop, day)
+            st_res = win["start"]
+            if not st_res or not st_res.ok or st_res.local_dt is None:
                 continue
             if _is_dup_flight_departure_stop(stop, st_res):
                 continue
 
-            en_res = None
-            if stop.get("end"):
-                en_res = parse_local_datetime(stop.get("end"), tz_obj, default_date=d, explicit_offset=stop.get("end_offset"))
+            en_res = win["end"]
             if en_res and en_res.ok and en_res.local_dt is not None:
                 valid_order = (
                     (en_res.utc_dt > st_res.utc_dt)
@@ -333,8 +450,8 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
 
     lines.append("END:VCALENDAR")
     target.parent.mkdir(parents=True, exist_ok=True)
-    ics_text = "\r\n".join(lines) + "\r\n"
-    target.write_bytes(ics_text.encode("utf-8"))
+    ics_text = "\r\n".join(fold_ics_line(ln) for ln in lines) + "\r\n"
+    atomic_write_bytes(target, ics_text.encode("utf-8"))
     return target
 
 
@@ -433,7 +550,8 @@ def export_kml(trip: dict[str, Any], out_path: Path | str) -> Path:
             if coords is None:
                 continue
             lat_f, lon_f = coords
-            tag = "[备选] " if stop.get("optional") else ""
+            opt_stop = is_optional_stop(stop)
+            tag = ("[Optional] " if is_en_lang(trip) else "[备选] ") if opt_stop else ""
             stop_name = _kml_text(stop.get("name") or "", max_len=80)
             stop_local = _kml_text(stop.get("local") or "", max_len=80)
             time_span = "–".join(str(stop[k]).strip() for k in ("start", "end") if str(stop.get(k) or "").strip())
@@ -452,7 +570,7 @@ def export_kml(trip: dict[str, Any], out_path: Path | str) -> Path:
             parts.append(f"        <styleUrl>#{style_id}</styleUrl>")
             parts.append(f"        <Point><coordinates>{lon_f:.6f},{lat_f:.6f},0</coordinates></Point>")
             parts.append("      </Placemark>")
-            if not stop.get("optional"):
+            if not opt_stop:
                 main_coords.append(f"{lon_f:.6f},{lat_f:.6f},0")
         if len(main_coords) >= 2:
             parts.append("      <Placemark>")
@@ -675,22 +793,41 @@ def export_xlsx(
     ws_b.append(["类别", _safe_xlsx_value(f"预估金额 ({cur})"), _safe_xlsx_value(f"实际金额 ({cur})"), "备注"])
     for cell in ws_b[1]:
         cell.fill, cell.font, cell.alignment = header_fill, header_font, Alignment(horizontal="center")
-    items = budget.get("items") or [
-        {"category": "往返大交通", "estimate": 0, "note": ""},
-        {"category": "当地交通", "estimate": 0, "note": ""},
-        {"category": "住宿", "estimate": 0, "note": ""},
-        {"category": "餐饮", "estimate": 0, "note": ""},
-        {"category": "门票与体验", "estimate": 0, "note": ""},
-        {"category": "机动预留", "estimate": 0, "note": ""},
+    authored_items = normalize_budget_items(budget)
+    items = authored_items or [
+        {"category": "往返大交通", "estimate": "", "note": ""},
+        {"category": "当地交通", "estimate": "", "note": ""},
+        {"category": "住宿", "estimate": "", "note": ""},
+        {"category": "餐饮", "estimate": "", "note": ""},
+        {"category": "门票与体验", "estimate": "", "note": ""},
+        {"category": "机动预留", "estimate": "", "note": ""},
     ]
+    numeric_est_count = 0
+    non_numeric_est_count = 0
     for row in items:
         if not isinstance(row, dict):
             continue
         amt = row.get("amount")
-        est = amt if isinstance(amt, (int, float)) and not isinstance(amt, bool) else _safe_xlsx_value(row.get("estimate", ""))
+        raw_est = row.get("estimate", "")
+        if authored_items and isinstance(amt, (int, float)) and not isinstance(amt, bool):
+            est: Any = amt
+            numeric_est_count += 1
+        elif authored_items and isinstance(raw_est, (int, float)) and not isinstance(raw_est, bool):
+            est = raw_est
+            numeric_est_count += 1
+        else:
+            est = _safe_xlsx_value(raw_est)
+            if str(raw_est or "").strip():
+                non_numeric_est_count += 1
         ws_b.append([_safe_xlsx_value(row.get("category", "")), est, "", _safe_xlsx_value(row.get("note", ""))])
     last_data = ws_b.max_row
-    ws_b.append(["合计", f"=SUM(B2:B{last_data})", f"=SUM(C2:C{last_data})", _safe_xlsx_value(budget.get("scope", ""))])
+    if authored_items and numeric_est_count > 0 and non_numeric_est_count == 0:
+        total_est_cell: Any = f"=SUM(B2:B{last_data})"
+    else:
+        budget_range = str(budget.get("range") or "").strip()
+        fallback_total = "See breakdown ranges" if is_en_lang(trip) else "见分项区间（非纯数字）"
+        total_est_cell = _safe_xlsx_value(budget_range or fallback_total)
+    ws_b.append(["合计", total_est_cell, f"=SUM(C2:C{last_data})", _safe_xlsx_value(budget.get("scope", ""))])
     for r in ws_b.iter_rows(min_row=2):
         for c in r:
             c.font = body_font
@@ -752,11 +889,12 @@ def export_xlsx(
         _append_ledger_detail_sheet(wb, ledger_summary, header_fill, header_font, body_font)
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(target)
+    buf = io.BytesIO()
+    wb.save(buf)
+    atomic_write_bytes(target, buf.getvalue())
     return target
 
 
-_CANCELLED_RE = re.compile(r"(?i)取消|cancell?ed")
 _CONFIRMED_RE = re.compile(r"(?i)已订|已确认|已锁|已变更|\bbooked\b|\bconfirmed\b")
 _PENDING_RE = re.compile(r"(?i)待订|未订|planned|quote|意向|候选")
 _PAID_STATUS_RE = re.compile(r"(?i)已预付|已支付|已付款|已付全款|\bpaid\s+in\s+full\b|\bprepaid\b")
@@ -768,7 +906,7 @@ def _compute_confirmed_unpaid(
     base_currency: str,
     ledger_summary: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Sum known amounts of confirmed pay-at-property stays/bookings; count unknown-amount ones separately."""
+    """Sum remaining unpaid amounts of confirmed pay-at-property stays/bookings; count unknown-amount ones separately."""
     from ledger import MINOR_UNITS, convert_minor, normalize_tax_fx_rules, parse_amount_minor
 
     base = str(base_currency or "CNY").strip().upper()
@@ -781,10 +919,14 @@ def _compute_confirmed_unpaid(
 
     settled_entities: dict[str, int] = {}
     if isinstance(ledger_summary, dict):
-        for ev in ledger_summary.get("events") or []:
-            if not isinstance(ev, dict):
-                continue
+        evs = [e for e in (ledger_summary.get("events") or []) if isinstance(e, dict)]
+        ev_by_id = {str(e.get("event_id") or "").strip(): e for e in evs if e.get("event_id")}
+        for ev in evs:
             eid = str(ev.get("linked_entity_id") or "").strip()
+            if not eid and ev.get("kind") == "refund":
+                origin = ev_by_id.get(str(ev.get("reverses_event_id") or "").strip())
+                if origin is not None:
+                    eid = str(origin.get("linked_entity_id") or "").strip()
             if not eid:
                 continue
             signed = int(ev.get("signed_base_minor") or 0)
@@ -801,7 +943,7 @@ def _compute_confirmed_unpaid(
             status = str(item.get("status") or "").strip()
             pstate = str(item.get("payment_state") or "").strip().lower()
             note_hay = " ".join(str(item.get(k) or "") for k in ("status", "note", "action", "payment_note"))
-            if _CANCELLED_RE.search(status) or pstate == "paid" or _PAID_STATUS_RE.search(status):
+            if is_cancelled_status(status) or pstate == "paid" or _PAID_STATUS_RE.search(status):
                 continue
             is_confirmed = bool(_CONFIRMED_RE.search(status)) or (pstate == "pay_at_property" and not _PENDING_RE.search(status))
             if not is_confirmed:
@@ -810,8 +952,7 @@ def _compute_confirmed_unpaid(
             if not is_unpaid:
                 continue
             item_id = str(item.get("id") or "").strip()
-            if item_id and settled_entities.get(item_id, 0) > 0:
-                continue
+            settled_minor = max(0, settled_entities.get(item_id, 0)) if item_id else 0
 
             item_cur = str(item.get("currency") or item.get("payable_currency") or item.get("price_currency") or "").strip().upper()
             amt_minor: int | None = None
@@ -833,17 +974,26 @@ def _compute_confirmed_unpaid(
                                 amt_minor = None
                         break
             if amt_minor is None:
+                if settled_minor > 0:
+                    continue
                 unknown_count += 1
                 continue
             use_cur = item_cur or base
+            item_base_minor: int | None = None
             if use_cur == base:
-                known_base_minor += amt_minor
-                known_count += 1
+                item_base_minor = amt_minor
             elif use_cur == fx_local and base == fx_base and fx_rate:
-                known_base_minor += convert_minor(amt_minor, use_cur, fx_rate, base)
-                known_count += 1
-            else:
+                item_base_minor = convert_minor(amt_minor, use_cur, fx_rate, base)
+            if item_base_minor is None:
+                if settled_minor > 0:
+                    continue
                 unknown_count += 1
+                continue
+            remaining_minor = item_base_minor - settled_minor
+            if remaining_minor <= 0:
+                continue
+            known_base_minor += remaining_minor
+            known_count += 1
 
     return {
         "base_currency": base,

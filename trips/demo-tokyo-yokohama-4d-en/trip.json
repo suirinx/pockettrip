@@ -7,37 +7,42 @@
   "data_revision": 1,
   "title": "Tokyo & Yokohama · 4-Day Pocket Guide (Demo)",
   "subtitle": "PocketTrip v5.0.1 interactive offline demo — live queue margin, station exit cards, transit pass break-even, carry-on weight bar & hotel rescue card",
-  "revision": "v1 审阅初稿",
-  "destination": "东京",
+  "revision": "v1 Review Draft",
+  "destination": "Tokyo & Yokohama",
   "region": "Japan",
   "theme": "editorial",
-  "travelers": "1 人 · 极限背包客（无托运）",
-  "recommendation": "合成样板：所有营业时间、票价与预约均为虚构测试数据，禁止当作真实攻略。",
-  "pace_note": "满配 + 非必去分级标注；起晚/排队优先舍弃同片区最低优先级非必去站。",
+  "travelers": "1 · Independent Carry-On Traveler",
+  "recommendation": "Synthetic showcase trip: all opening hours, fares, and booking windows are fictional demo data — always verify official sources before real travel.",
+  "pace_note": "Full-pack zero-backtracking loop with Optional stops tagged; tap Skip Stop anytime to protect timed entries and last trains.",
   "budget": {
     "currency": "USD",
     "range": "350–450",
     "scope": "4-day independent trip (excl. flights)",
-    "breakdown": [
+    "items": [
       {
-        "item": "Stays (3 nights, hostel/capsule)",
-        "estimate": "$120–155"
+        "category": "Stays (3 nights, hostel/capsule)",
+        "estimate": "$120–155",
+        "note": "Asakusa hostel dorm + Haneda T3 arrival rest"
       },
       {
-        "item": "Local Transit & Passes",
-        "estimate": "$35–45"
+        "category": "Local Transit & Passes",
+        "estimate": "$35–45",
+        "note": "Tokyo Subway 48h pass + Yokohama return"
       },
       {
-        "item": "Food & Coffee (8 meals)",
-        "estimate": "$110–145"
+        "category": "Food & Coffee (8 meals)",
+        "estimate": "$110–145",
+        "note": "Curated local ramen, sushi, izakaya & cafes"
       },
       {
-        "item": "Tickets & Observation Decks",
-        "estimate": "$50–65"
+        "category": "Tickets & Observation Decks",
+        "estimate": "$50–65",
+        "note": "Skytree, Sumida Aquarium, SHIBUYA SKY"
       },
       {
-        "item": "Souvenirs & Buffer",
-        "estimate": "$35–40"
+        "category": "Souvenirs & Buffer",
+        "estimate": "$35–40",
+        "note": "Lightweight carry-on friendly gifts"
       }
     ]
   },
@@ -217,9 +222,9 @@
     }
   ],
   "tax_fx_rules": {
-    "base_currency": "CNY",
+    "base_currency": "USD",
     "local_currency": "JPY",
-    "fx_rate": "0.0478",
+    "fx_rate": "0.0067",
     "fx_as_of": "2027-04-01",
     "tax_free_threshold_minor": 5000,
     "tax_rate_pct": 10,
@@ -382,46 +387,46 @@
           "end": "07:30",
           "lat": 35.7148,
           "lon": 139.7967,
-          "status": "免费",
-          "action": "Arrive before tour buses; stroll Nakamise quiet shutters",
+          "status": "Free",
+          "action": "Beat the crowds before 07:30 for quiet lantern shots along Nakamise",
           "cost": "Free",
           "short_name": "Senso-ji",
           "art": "assets/art/asakusa.webp"
         },
         {
           "stop_id": "d1-s02",
-          "name": "Sumida River Walk",
+          "name": "Asakusa Popular Queue Cafe",
           "local": "浅草 行列店 · Asakusa queue",
           "start": "07:40",
           "end": "08:30",
           "lat": 35.7119,
           "lon": 139.7983,
           "queue_service_min": 25,
-          "highlight": "排队余量胶囊验收：排完后还需 25 分钟吃完",
-          "action": "Riverside bridge crossing toward Skytree with zero detour",
+          "highlight": "Live queue margin demo: needs 25 min inside after queuing",
+          "action": "Check the green Next-Up queue countdown so you never miss Skytree",
           "cost": "Free",
-          "short_name": "Sumida Walk"
+          "short_name": "Asakusa Cafe",
+          "status": "Core"
         },
         {
           "stop_id": "d1-s03",
-          "name": "Tokyo Skytree Tembo Deck",
+          "name": "Matsuchiyama Shoden Temple",
           "local": "待乳山聖天 · Matsuchiyama Shoden",
           "start": "08:40",
           "end": "09:20",
           "lat": 35.7166,
           "lon": 139.8019,
-          "optional": "非必去：起晚可跳过（有桥接 d1-b01）",
+          "optional": "Optional: skip if running late (bypass d1-b01 saves ~40 min)",
           "priority": "p4",
-          "action": "Reserved 10:00 window — panoramic Mount Fuji view on clear days",
-          "cost": "¥2,100",
-          "deadline": "10:00 reserved entry",
-          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Skytree",
-          "art": "assets/art/skytree.webp"
+          "action": "Quiet Sumida riverside temple stop; skip cleanly if morning queue runs long",
+          "cost": "Free",
+          "optional_note": "Optional hillside temple — tap Skip anytime to head straight to Skytree",
+          "short_name": "Matsuchiyama",
+          "status": "Optional"
         },
         {
           "stop_id": "d1-s04",
-          "name": "Sumida Aquarium",
+          "name": "Tokyo Skytree Tembo Deck",
           "local": "東京スカイツリー · Tokyo Skytree",
           "start": "10:00",
           "end": "11:00",
@@ -432,14 +437,16 @@
           ],
           "hard_end": true,
           "min_dwell_min": 45,
-          "deadline": "11:10 entry",
-          "action": "Indoor jellyfish gallery right inside Solamachi",
-          "cost": "¥2,500",
-          "short_name": "Aquarium"
+          "deadline": "10:00 reserved entry",
+          "action": "Reserved 10:00 entry slot — panoramic Tokyo & Mount Fuji views on clear days",
+          "cost": "¥2,100",
+          "short_name": "Skytree",
+          "status": "Booked",
+          "art": "assets/art/skytree.webp"
         },
         {
           "stop_id": "d1-s05",
-          "name": "Ueno Park & Shrine Path",
+          "name": "Sumida Aquarium",
           "local": "すみだ水族館 · Sumida Aquarium",
           "start": "11:10",
           "end": "12:10",
@@ -448,29 +455,32 @@
           "booking_ids": [
             "bk-aquarium"
           ],
-          "action": "Leafy park stroll & Toshogu lantern avenue",
-          "cost": "Free",
-          "short_name": "Ueno Park",
-          "art": "assets/art/ueno.webp"
+          "action": "Indoor jellyfish & penguin gallery right inside Tokyo Solamachi",
+          "cost": "¥2,500",
+          "short_name": "Aquarium",
+          "status": "Booked",
+          "deadline": "11:10 timed entry"
         },
         {
           "stop_id": "d1-s06",
-          "name": "Tokyo National Museum (Optional)",
+          "name": "Ameyoko Market Street",
           "local": "アメ横 · Ameyoko",
           "start": "13:00",
           "end": "13:45",
           "lat": 35.7101,
           "lon": 139.7745,
-          "optional": "非必去：锚点之后的低优先级站（无桥接 → 节省未知）",
+          "optional": "Optional: skip if tired after lunch (no bypass leg -> time saved unknown)",
           "priority": "p5",
-          "action": "Skip if legs feel tired — saves ~65 min",
-          "cost": "¥1,000",
-          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Nat. Museum"
+          "action": "Lively under-track street market; skip if you want extra museum time",
+          "cost": "Free",
+          "optional_note": "Optional market alley walk before the museum",
+          "short_name": "Ameyoko",
+          "status": "Optional",
+          "art": "assets/art/ueno.webp"
         },
         {
           "stop_id": "d1-s07",
-          "name": "Yanaka Ginza Sunset Steps",
+          "name": "Tokyo National Museum",
           "local": "東京国立博物館 · Tokyo National Museum",
           "start": "14:00",
           "end": "16:30",
@@ -481,22 +491,25 @@
           "closed_days": [
             "Mon"
           ],
-          "action": "Nostalgic cat-town alley & croquette snacks at golden hour",
-          "cost": "Free",
-          "short_name": "Yanaka Ginza",
-          "art": "assets/art/yanaka.webp"
+          "action": "Main Honkan Japanese gallery inside Ueno Park — allow 2+ hours",
+          "cost": "¥1,000",
+          "short_name": "Nat. Museum",
+          "status": "Core",
+          "deadline": "16:30 closing"
         },
         {
           "stop_id": "d1-s08",
-          "name": "Asakusa Night Lantern Walk",
+          "name": "Yanaka Ginza Sunset Steps",
           "local": "谷中銀座 · Yanaka Ginza",
           "start": "16:45",
           "end": "17:30",
           "lat": 35.7275,
           "lon": 139.766,
-          "action": "Illuminated Kaminarimon gate right beside hostel",
+          "action": "Golden-hour stairs overlooking retro shopping street and evening snacks",
           "cost": "Free",
-          "short_name": "Asakusa Night"
+          "short_name": "Yanaka Ginza",
+          "status": "Core",
+          "art": "assets/art/yanaka.webp"
         }
       ],
       "route_legs": [
@@ -512,7 +525,8 @@
           "buffer_min": 2,
           "fare_minor": 0,
           "currency": "JPY",
-          "basis": "Verified transit schedule (demo)"
+          "basis": "Short walk from Senso-ji",
+          "line": "Walk"
         },
         {
           "leg_id": "d1-l02",
@@ -526,7 +540,8 @@
           "buffer_min": 3,
           "fare_minor": 180,
           "currency": "JPY",
-          "line": "Asakusa Line"
+          "line": "Toei Asakusa Line",
+          "basis": "Metro hop toward Matsuchiyama"
         },
         {
           "leg_id": "d1-l03",
@@ -540,15 +555,15 @@
           "buffer_min": 5,
           "fare_minor": 180,
           "currency": "JPY",
-          "line": "Tobu Line",
+          "line": "Tobu Skytree Line",
           "arrive_by": "10:00",
           "anchor_label": "Timed slot",
           "anchor_kind": "booked",
-          "basis": "Verified transit schedule (demo)",
+          "basis": "Direct hop to Tokyo Skytree Station",
           "exit_card": {
             "exit_local": "とうきょうスカイツリー駅 正面口",
-            "landmark": "出站正前方的白色塔基",
-            "rejoin": "走错到押上站就从 B3 出口回到塔基广场"
+            "landmark": "White Skytree tower base straight ahead outside the gate",
+            "rejoin": "If you exit at Oshiage Station by mistake, take Exit B3 back to the tower plaza"
           }
         },
         {
@@ -566,7 +581,8 @@
           "arrive_by": "11:10",
           "anchor_label": "Timed slot",
           "anchor_kind": "booked",
-          "basis": "Verified transit schedule (demo)"
+          "basis": "Indoor walk inside Solamachi",
+          "line": "Walk"
         },
         {
           "leg_id": "d1-l05",
@@ -578,7 +594,8 @@
             25
           ],
           "buffer_min": 5,
-          "line": "JR Line"
+          "line": "Ginza Line",
+          "basis": "Direct metro from Oshiage/Asakusa to Ueno"
         },
         {
           "leg_id": "d1-l06",
@@ -591,7 +608,9 @@
           ],
           "buffer_min": 5,
           "fare_minor": 180,
-          "currency": "JPY"
+          "currency": "JPY",
+          "line": "JR Yamanote / Walk",
+          "basis": "Short walk north into Ueno Park"
         },
         {
           "leg_id": "d1-l07",
@@ -604,7 +623,9 @@
           ],
           "buffer_min": 0,
           "fare_minor": 0,
-          "currency": "JPY"
+          "currency": "JPY",
+          "line": "Walk",
+          "basis": "Stroll through Yanaka neighborhood"
         }
       ],
       "bypass_legs": [
@@ -620,7 +641,8 @@
           "buffer_min": 5,
           "fare_minor": 180,
           "currency": "JPY",
-          "basis": "删待乳山后直达（合成）"
+          "basis": "Direct hop skipping Matsuchiyama Shoden",
+          "line": "Asakusa Line Express"
         }
       ],
       "meals": [
@@ -730,15 +752,15 @@
         }
       ],
       "notes": [
-        "合成样板：所有时间均为虚构。"
+        "Synthetic showcase day: all hours and fares are demo placeholders."
       ],
       "weather": "Easy flat walk · 16–22°C spring breeze",
       "skyline_art": "assets/art/skyline-tokyo.webp",
-      "route_caption": "Senso-ji Dawn → Sumida River → Tokyo Skytree & Aquarium → Ueno Park → Yanaka Sunset",
+      "route_caption": "Senso-ji Morning → Asakusa Queue Cafe → Matsuchiyama (Opt) → Skytree & Aquarium → Ameyoko (Opt) → National Museum → Yanaka Sunset",
       "bottom_groups": [
         {
-          "title": "Morning · Asakusa & Skytree",
-          "short_title": "Asakusa · Skytree",
+          "title": "Morning · Asakusa & Queue Cafe",
+          "short_title": "Asakusa · Morning",
           "points": [
             "d1-s01",
             "d1-s02",
@@ -752,37 +774,37 @@
             },
             {
               "stop": "d1-s02",
-              "name": "Sumida Walk",
-              "tag": "Riverside"
+              "name": "Queue Cafe",
+              "tag": "Queue Timer"
             },
             {
               "stop": "d1-s03",
-              "name": "Skytree",
+              "name": "Matsuchiyama",
               "tag": "Optional"
             }
           ],
-          "callout": "🍜 07:40 Asakusa Breakfast (Onigiri / Coffee, pick 1)",
+          "callout": "🍜 07:40 Asakusa Breakfast (Onigiri / Coffee — 2 Picks)",
           "tips": [
             {
-              "badge": "Skip Opt",
-              "text": "Drop #03 Skytree if running late to keep Aquarium slot",
-              "kind": "opt"
-            },
-            {
-              "badge": "Queue Tip",
-              "text": "Use mobile live queue timer before heading to Sumida",
+              "badge": "Queue Timer",
+              "text": "Watch the green Next-Up bar to guard your 10:00 Skytree slot",
               "kind": "step"
             },
             {
+              "badge": "Optional",
+              "text": "Tap Skip on #03 Matsuchiyama for direct bypass d1-b01",
+              "kind": "opt"
+            },
+            {
               "badge": "Exit Card",
-              "text": "Use Front Exit at Skytree Stn; B3 if exiting Oshiage",
+              "text": "Use Tokyo Skytree Stn Front Gate; from Oshiage take B3",
               "kind": "transit"
             }
           ]
         },
         {
-          "title": "Midday · Aquarium & Ueno",
-          "short_title": "Aquarium · Ueno",
+          "title": "Midday · Skytree & Aquarium",
+          "short_title": "Skytree · Aquarium",
           "points": [
             "d1-s04",
             "d1-s05"
@@ -790,37 +812,37 @@
           "anchors": [
             {
               "stop": "d1-s04",
-              "name": "Aquarium",
-              "tag": "10:00 Entry"
+              "name": "Skytree",
+              "tag": "10:00 Booked"
             },
             {
               "stop": "d1-s05",
-              "name": "Ueno Park",
-              "tag": "Shrine Path"
+              "name": "Aquarium",
+              "tag": "11:10 Booked"
             }
           ],
-          "callout": "⏰ 10:00 Timed Entry · Indoor link stays rain-proof",
+          "callout": "⏰ 10:00 Skytree Entry · 11:10 Sumida Aquarium (Indoor)",
           "tips": [
             {
-              "badge": "Timed Slot",
-              "text": "Book Sumida Aquarium entry slot in advance",
+              "badge": "Book Early",
+              "text": "Both Solamachi slots are timed entries — arrive 15 min early",
               "kind": "warn"
             },
             {
-              "badge": "JR Hop",
-              "text": "Take JR 20–25 min from Solamachi across to Ueno",
-              "kind": "transit"
+              "badge": "Indoor",
+              "text": "Zero outdoor walk between Skytree deck and 5F aquarium",
+              "kind": "step"
             },
             {
-              "badge": "Lunch",
-              "text": "3 curated lunch picks near Ueno Park entrance",
-              "kind": "step"
+              "badge": "Pass Tip",
+              "text": "Check the Day Transit Pass fold before buying a 48h ticket",
+              "kind": "transit"
             }
           ]
         },
         {
-          "title": "Afternoon · Yanaka Sunset",
-          "short_title": "Museum · Yanaka",
+          "title": "Afternoon · Ueno & Yanaka Sunset",
+          "short_title": "Ueno · Yanaka",
           "points": [
             "d1-s06",
             "d1-s07",
@@ -829,36 +851,36 @@
           "anchors": [
             {
               "stop": "d1-s06",
-              "name": "Nat. Museum",
+              "name": "Ameyoko",
               "tag": "Optional"
             },
             {
               "stop": "d1-s07",
-              "name": "Yanaka",
-              "tag": "Sunset Steps"
+              "name": "Nat. Museum",
+              "tag": "16:30 Close"
             },
             {
               "stop": "d1-s08",
-              "name": "Asakusa",
-              "tag": "Lantern Walk"
+              "name": "Yanaka",
+              "tag": "Sunset"
             }
           ],
-          "callout": "🍜 17:40 Yanaka Dinner (Yakitori / Curry)",
+          "callout": "🍜 12:30 Ueno Lunch · 17:45 Yanaka Evening Izakaya",
           "tips": [
             {
-              "badge": "Close Time",
-              "text": "National Museum closes 16:30; allow 2h if visiting",
-              "kind": "warn"
-            },
-            {
-              "badge": "Flex Skip",
-              "text": "Skip #06 Museum on tight days and head to Yanaka",
+              "badge": "Optional",
+              "text": "Skip #06 Ameyoko if you want extra hours inside Honkan",
               "kind": "opt"
             },
             {
-              "badge": "Easy Walk",
-              "text": "12–15 min scenic stroll from Ueno into Yanaka Ginza",
-              "kind": "transit"
+              "badge": "Closing",
+              "text": "National Museum closes at 16:30 — enter by 14:30",
+              "kind": "warn"
+            },
+            {
+              "badge": "Golden Hour",
+              "text": "Walk 15 min west to Yuyake Dandan steps before sunset",
+              "kind": "step"
             }
           ]
         }
@@ -884,7 +906,7 @@
       "zone": "Asia/Tokyo",
       "stay_id": "stay-asakusa",
       "tab_label": "Yokohama",
-      "title": "Shinjuku Gyoen → 45F View → Yokohama Bay → Chinatown",
+      "title": "Shinjuku Morning → Yokohama Bay → Chinatown",
       "summary": "Garden morning & harbor twilight skyline",
       "stops": [
         {
@@ -913,62 +935,63 @@
           "lon": 139.6917,
           "action": "Free sweeping city skyline view (North or South tower)",
           "cost": "Free",
-          "short_name": "45F View",
+          "short_name": "Tocho 45F",
           "art": "assets/art/tocho.webp"
         },
         {
           "stop_id": "d2-s03",
-          "name": "Yokohama Red Brick Warehouse",
+          "name": "Omoide Yokocho Alley",
           "local": "思い出横丁 · Omoide Yokocho",
           "start": "11:40",
           "end": "12:30",
           "lat": 35.693,
           "lon": 139.6995,
-          "action": "Seaside plaza & craft shops along the harbor",
+          "action": "Quick retro alleyway stroll near Shinjuku West before heading south to Yokohama",
           "cost": "Free",
-          "short_name": "Red Brick"
+          "short_name": "Omoide Alley",
+          "art": "assets/art/omoide.webp"
         },
         {
           "stop_id": "d2-s04",
-          "name": "Osanbashi Pier Deck (Optional)",
+          "name": "Minato Mirai 21 Waterfront",
           "local": "みなとみらい · Minato Mirai",
           "start": "13:30",
           "end": "15:00",
           "lat": 35.4576,
           "lon": 139.6323,
-          "city": "横滨",
-          "action": "Wooden wave-deck with 360° bay views — skip if windy",
+          "city": "Yokohama",
+          "action": "Harborfront promenade, Landmark Tower skyline & bay breeze",
           "cost": "Free",
-          "short_name": "Osanbashi"
+          "short_name": "Minato Mirai"
         },
         {
           "stop_id": "d2-s05",
-          "name": "Cup Noodles Museum (Optional)",
+          "name": "Yokohama Red Brick Warehouse",
           "local": "赤レンガ倉庫 · Red Brick Warehouse",
           "start": "15:10",
           "end": "16:00",
           "lat": 35.4529,
           "lon": 139.6427,
-          "city": "横滨",
-          "action": "Quick 45-min stop — skip to reach Chinatown earlier",
-          "cost": "¥500",
-          "short_name": "Noodle Museum"
+          "city": "Yokohama",
+          "action": "Historic brick pier galleries, local crafts & harbor views",
+          "cost": "Free",
+          "short_name": "Red Brick"
         },
         {
           "stop_id": "d2-s06",
-          "name": "Minato Mirai Twilight Promenade",
+          "name": "Yamashita Park Promenade",
           "local": "山下公園 · Yamashita Park",
           "start": "16:10",
           "end": "16:50",
           "lat": 35.4459,
           "lon": 139.6497,
-          "city": "横滨",
-          "optional": "非必去：海边散步，可跳过",
+          "city": "Yokohama",
+          "optional": "Optional: waterfront park stroll, safe to skip before dinner",
           "priority": "p4",
-          "action": "Harbor Ferris wheel & Landmark Tower lights",
+          "action": "Relaxed harborfront bench break overlooking Hikawa Maru ship",
           "cost": "Free",
-          "optional_note": "Optional stop — tap Skip anytime to head straight to the next highlight",
-          "short_name": "Minato Mirai"
+          "optional_note": "Optional seaside promenade — tap Skip to head directly to Chinatown",
+          "short_name": "Yamashita Pk"
         },
         {
           "stop_id": "d2-s07",
@@ -978,8 +1001,8 @@
           "end": "18:30",
           "lat": 35.4437,
           "lon": 139.6455,
-          "city": "横滨",
-          "action": "Steamed buns, lantern alleys & direct train back",
+          "city": "Yokohama",
+          "action": "Lantern-lit gates, pan-fried soup dumplings & return express to Tokyo",
           "cost": "Free",
           "short_name": "Chinatown"
         }
@@ -1000,10 +1023,11 @@
           "line": "Marunouchi Line",
           "exit_card": {
             "exit_local": "新宿駅 西口",
-            "landmark": "出站右手边的小田急百货",
-            "rejoin": "走错到东口就穿过西口地下通道回来",
+            "landmark": "Odakyu Department Store immediately to your right outside the gate",
+            "rejoin": "If you emerge at East Exit, use the West-East underground passage back",
             "image": "assets/exits/shinjuku-west.webp"
-          }
+          },
+          "basis": "Short hop to Tochomae / Shinjuku West"
         },
         {
           "leg_id": "d2-l02",
@@ -1019,9 +1043,11 @@
           "currency": "JPY",
           "exit_card": {
             "exit_local": "新宿駅 西口（思出横丁侧）",
-            "landmark": "铁道桥下的红灯笼",
-            "rejoin": "看到大巴总站就往北走"
-          }
+            "landmark": "Odakyu Department Store immediately to your right outside the gate",
+            "rejoin": "If you emerge at East Exit, use the West-East underground passage back"
+          },
+          "line": "Walk",
+          "basis": "Walk back toward Shinjuku West Exit"
         },
         {
           "leg_id": "d2-l03",
@@ -1035,12 +1061,13 @@
           "buffer_min": 10,
           "fare_minor": 580,
           "currency": "JPY",
-          "line": "Minatomirai Line",
+          "line": "Shonan-Shinjuku / Minatomirai",
           "exit_card": {
             "exit_local": "みなとみらい駅 3番出口",
-            "landmark": "出口正前方的女王广场扶梯",
-            "rejoin": "走错到 2 号口就回到 B3 检票口"
-          }
+            "landmark": "Red lanterns right underneath the railway overpass",
+            "rejoin": "Walk along the west side of the tracks toward Shinjuku West Exit"
+          },
+          "basis": "Express rail from Shinjuku to Yokohama Bay"
         },
         {
           "leg_id": "d2-l04",
@@ -1056,10 +1083,12 @@
           "currency": "JPY",
           "exit_card": {
             "exit_local": "馬車道駅 6番出口",
-            "landmark": "红砖色站房",
-            "rejoin": "走错就沿海边步道往北",
+            "landmark": "Historic brick bank facade & clear bayfront walkway signs",
+            "rejoin": "Follow signs for Shinko Pier / Red Brick Warehouse toward the water",
             "image": "assets/exits/bashamichi.webp"
-          }
+          },
+          "line": "Walk",
+          "basis": "Harborfront walk to Red Brick Warehouse"
         },
         {
           "leg_id": "d2-l05",
@@ -1070,7 +1099,9 @@
             10,
             12
           ],
-          "buffer_min": 0
+          "buffer_min": 0,
+          "line": "Walk",
+          "basis": "Seaside walk along Yamashita Rinko Line Promenade"
         },
         {
           "leg_id": "d2-l06",
@@ -1081,7 +1112,9 @@
             8,
             10
           ],
-          "buffer_min": 0
+          "buffer_min": 0,
+          "line": "Walk",
+          "basis": "Short walk inland to Chinatown East Gate"
         }
       ],
       "meals": [
@@ -1159,7 +1192,7 @@
       ],
       "weather": "Direct train to Yokohama · comfortable shoes",
       "skyline_art": "assets/art/skyline-tokyo.webp",
-      "route_caption": "Shinjuku Gyoen → 45F Observatory → Yokohama Red Brick → Minato Mirai → Chinatown",
+      "route_caption": "Shinjuku Gyoen → Tocho 45F View → Omoide Yokocho → Minato Mirai → Red Brick Warehouse → Yamashita Park (Opt) → Chinatown",
       "atlas_basemaps": {
         "678e2758611c89dd7f4e": {
           "art": "assets/basemaps/2027-04-11-01-221e8688dcd7.webp",
@@ -1171,7 +1204,132 @@
           ],
           "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
         }
-      }
+      },
+      "notes": [
+        "Synthetic showcase day: check Shonan-Shinjuku express return timetable."
+      ],
+      "bottom_groups": [
+        {
+          "title": "Morning · Shinjuku Garden & 45F View",
+          "short_title": "Shinjuku · 45F View",
+          "points": [
+            "d2-s01",
+            "d2-s02",
+            "d2-s03"
+          ],
+          "anchors": [
+            {
+              "stop": "d2-s01",
+              "name": "Shinjuku Gyoen",
+              "tag": "Morning"
+            },
+            {
+              "stop": "d2-s02",
+              "name": "Tocho 45F",
+              "tag": "Free View"
+            },
+            {
+              "stop": "d2-s03",
+              "name": "Omoide Alley",
+              "tag": "Retro Walk"
+            }
+          ],
+          "callout": "🍜 12:00 Shinjuku Lunch before boarding Yokohama Express",
+          "tips": [
+            {
+              "badge": "Free View",
+              "text": "Tocho 45F South Deck is free — quick security bag check",
+              "kind": "step"
+            },
+            {
+              "badge": "Exit Card",
+              "text": "Check Shinjuku West Exit card inside transit popup",
+              "kind": "transit"
+            },
+            {
+              "badge": "Transit",
+              "text": "Direct Shonan-Shinjuku + Minatomirai hop (~45 min)",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "Afternoon · Yokohama Harbor",
+          "short_title": "Minato Mirai · Brick",
+          "points": [
+            "d2-s04",
+            "d2-s05"
+          ],
+          "anchors": [
+            {
+              "stop": "d2-s04",
+              "name": "Minato Mirai",
+              "tag": "Harbor"
+            },
+            {
+              "stop": "d2-s05",
+              "name": "Red Brick",
+              "tag": "Waterfront"
+            }
+          ],
+          "callout": "🌊 All-flat harbor walk connecting Minato Mirai to Red Brick",
+          "tips": [
+            {
+              "badge": "Exit Card",
+              "text": "Use Bashamichi Exit 6 for the cleanest walk to Red Brick",
+              "kind": "transit"
+            },
+            {
+              "badge": "Breeze",
+              "text": "Bring a light windbreaker — bayfront gusts pick up after 15:00",
+              "kind": "step"
+            },
+            {
+              "badge": "Pace",
+              "text": "Zero backtracking: keep moving southeast along the pier",
+              "kind": "step"
+            }
+          ]
+        },
+        {
+          "title": "Evening · Yamashita & Chinatown",
+          "short_title": "Yamashita · Dinner",
+          "points": [
+            "d2-s06",
+            "d2-s07"
+          ],
+          "anchors": [
+            {
+              "stop": "d2-s06",
+              "name": "Yamashita Pk",
+              "tag": "Optional"
+            },
+            {
+              "stop": "d2-s07",
+              "name": "Chinatown",
+              "tag": "Dinner"
+            }
+          ],
+          "callout": "🍜 18:00 Yokohama Chinatown Dinner (2 Curated Picks)",
+          "tips": [
+            {
+              "badge": "Optional",
+              "text": "Skip #06 Yamashita Park if hungry early or raining",
+              "kind": "opt"
+            },
+            {
+              "badge": "Return",
+              "text": "Motomachi-Chukagai direct express back to central Tokyo",
+              "kind": "transit"
+            },
+            {
+              "badge": "Late Check",
+              "text": "Confirm hostel night entrance code before late return",
+              "kind": "warn"
+            }
+          ]
+        }
+      ]
     },
     {
       "day_id": "d3",
@@ -1205,7 +1363,7 @@
           "end": "11:00",
           "lat": 35.6716,
           "lon": 139.7031,
-          "optional": "非必去：人多可跳过",
+          "optional": "Optional: skip if crowded — Fukutoshin Line goes direct",
           "priority": "p4",
           "action": "Indie cafes & vintage shops linking Harajuku to Shibuya",
           "cost": "Free",
@@ -1264,10 +1422,10 @@
           "end": "00:40+1",
           "lat": 35.666,
           "lon": 139.758,
-          "highlight": "跨午夜站：23:50 → 次日 00:40（Now 按钮跨页验收）",
-          "action": "Warm bowl before last Ginza Line train back",
+          "highlight": "Cross-midnight stop: 23:50 → 00:40 next day (tests Now-button cross-day matching)",
+          "action": "Walk 10 min or take a short metered taxi back after midnight (after last Ginza Line train)",
           "cost": "¥1,100",
-          "deadline": "23:20 last train",
+          "deadline": "00:30+1 last order",
           "short_name": "Midnight Ramen",
           "art": "assets/art/omoide.webp"
         }
@@ -1537,7 +1695,10 @@
           ],
           "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
         }
-      }
+      },
+      "notes": [
+        "Synthetic showcase day: SHIBUYA SKY sunset slot requires advance booking."
+      ]
     },
     {
       "day_id": "d4",
@@ -1546,43 +1707,43 @@
       "local": "Tokyo",
       "zone": "Asia/Tokyo",
       "tab_label": "Ginza",
-      "title": "Ginza Boutiques → Tokyo Station → Haneda T3",
+      "title": "Ginza Flagships → Tokyo Station → Haneda T3",
       "summary": "Relaxed shopping, souvenir pickup & smooth airport transfer",
       "stops": [
         {
           "stop_id": "d4-s01",
-          "name": "Ginza Stationary & Flagship Walk",
+          "name": "Ginza Stationery Flagship (Itoya)",
           "local": "伊東屋 · Itoya Ginza",
           "start": "10:00",
           "end": "11:00",
           "lat": 35.6717,
           "lon": 139.766,
-          "action": "Morning window-shopping & tax-free notebook pickup",
+          "action": "Morning stationery & travel notebook shopping on Ginza Chuo-dori",
           "cost": "Free",
-          "short_name": "Ginza Walk",
+          "short_name": "Itoya Ginza",
           "art": "assets/art/ginza.webp"
         },
         {
           "stop_id": "d4-s02",
-          "name": "KITTE Roof Garden & Tokyo Station",
+          "name": "Matsuya Ginza Department Store",
           "local": "松屋銀座 · Matsuya Ginza",
           "start": "11:00",
           "end": "12:00",
           "lat": 35.6722,
           "lon": 139.767,
-          "action": "Free classic brick-station view from 6F terrace",
+          "action": "Basement depachika treats & tax-free souvenir pickup right across from Itoya",
           "cost": "Free",
-          "short_name": "KITTE Roof"
+          "short_name": "Matsuya Ginza"
         },
         {
           "stop_id": "d4-s03",
-          "name": "Tokyo Station Character Street (Optional)",
+          "name": "Tokyo Station Character Street",
           "local": "東京駅一番街 · Tokyo Station",
           "start": "12:30",
           "end": "13:30",
           "lat": 35.68,
           "lon": 139.769,
-          "action": "Quick gift hunt underground — skip if running tight",
+          "action": "Underground gift hunt before boarding airport express",
           "cost": "Free",
           "short_name": "Character St",
           "art": "assets/art/character-street.webp"
@@ -1596,8 +1757,8 @@
           "lat": 35.5443,
           "lon": 139.7686,
           "hard_end": true,
-          "deadline": "20:00 bag drop / security",
-          "action": "Smooth Keikyu/Monorail ride + airside snack pickup",
+          "deadline": "16:30 gate cutoff (MU540 dep 17:30)",
+          "action": "Keikyu/Monorail airport arrival + airside tax-free snack pickup within 7 kg cabin limit",
           "cost": "Free",
           "short_name": "Haneda T3"
         }
@@ -1687,7 +1848,7 @@
       "weather": "Check cabin weight before heading to T3",
       "stay_id": "",
       "skyline_art": "assets/art/skyline-tokyo.webp",
-      "route_caption": "Ginza Flagships → KITTE Roof Garden → Tokyo Character St → Keikyu Direct to Haneda T3",
+      "route_caption": "Itoya Ginza → Matsuya Ginza → Tokyo Station Character St → Haneda T3 Check-In & Duty-Free",
       "atlas_basemaps": {
         "8bd0e2edb065aa739412": {
           "art": "assets/basemaps/2027-04-13-01-e20554d207f3.webp",
@@ -1699,7 +1860,78 @@
           ],
           "credit": "© OpenMapTiles · © OpenStreetMap contributors · OpenFreeMap"
         }
-      }
+      },
+      "notes": [
+        "Synthetic showcase day: weigh bought souvenirs in the Shopping tab before airport check-in."
+      ],
+      "bottom_groups": [
+        {
+          "title": "Morning · Ginza Boutiques",
+          "short_title": "Ginza · Flagships",
+          "points": [
+            "d4-s01",
+            "d4-s02"
+          ],
+          "anchors": [
+            {
+              "stop": "d4-s01",
+              "name": "Itoya Ginza",
+              "tag": "10:00 Open"
+            },
+            {
+              "stop": "d4-s02",
+              "name": "Matsuya",
+              "tag": "Tax-Free"
+            }
+          ],
+          "callout": "🛍️ Keep receipts together for tax-free refund over ¥5,000",
+          "tips": [
+            {
+              "badge": "Carry-On",
+              "text": "Check live 7 kg cabin-bag weight bar as you buy",
+              "kind": "step"
+            },
+            {
+              "badge": "Walk",
+              "text": "2-minute walk between Itoya and Matsuya Ginza",
+              "kind": "transit"
+            }
+          ]
+        },
+        {
+          "title": "Afternoon · Tokyo Station & Haneda T3",
+          "short_title": "Tokyo Stn · Haneda",
+          "points": [
+            "d4-s03",
+            "d4-s04"
+          ],
+          "anchors": [
+            {
+              "stop": "d4-s03",
+              "name": "Character St",
+              "tag": "Gifts"
+            },
+            {
+              "stop": "d4-s04",
+              "name": "Haneda T3",
+              "tag": "17:30 Flight"
+            }
+          ],
+          "callout": "⏰ 16:30 Boarding Gate Cutoff · MU540 Departs 17:30",
+          "tips": [
+            {
+              "badge": "Airport",
+              "text": "Leave Tokyo Station by 14:15 for stress-free T3 check-in",
+              "kind": "warn"
+            },
+            {
+              "badge": "Duty-Free",
+              "text": "Save >100 ml liquids & bulky boxes for airside shops",
+              "kind": "step"
+            }
+          ]
+        }
+      ]
     }
   ],
   "lang": "en",

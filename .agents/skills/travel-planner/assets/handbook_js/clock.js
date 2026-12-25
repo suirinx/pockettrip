@@ -158,9 +158,10 @@
    * Compute live queue margin against an explicit UTC cutoff instant.
    * Negative delta => 已超时.
    */
-  function computeQueueMargin(maxQueueUntilUtc, nowMs) {
+  function computeQueueMargin(maxQueueUntilUtc, nowMs, lang) {
     const cutoffMs = parseUtcMs(maxQueueUntilUtc);
     if (!Number.isFinite(cutoffMs)) return null;
+    const isEn = String(lang || "").trim().toLowerCase().startsWith("en");
     const diffMs = cutoffMs - nowMs;
     if (diffMs < 0) {
       const overdueMin = Math.max(1, Math.ceil(-diffMs / 60000));
@@ -168,7 +169,7 @@
         remainingMin: -overdueMin,
         overdue: true,
         state: "overdue",
-        text: `已超时 ${overdueMin} 分钟`,
+        text: isEn ? `Overdue by ${overdueMin}m` : `已超时 ${overdueMin} 分钟`,
       };
     }
     const remMin = Math.floor(diffMs / 60000);
@@ -176,7 +177,10 @@
       remainingMin: remMin,
       overdue: false,
       state: remMin <= 10 ? "tight" : "ok",
-      text: remMin === 0 ? "排队余量 <1 分钟" : `还能排队 ${remMin} 分钟`,
+      text:
+        remMin === 0
+          ? (isEn ? "<1m queue margin" : "排队余量 <1 分钟")
+          : (isEn ? `${remMin}m queue margin` : `还能排队 ${remMin} 分钟`),
     };
   }
 

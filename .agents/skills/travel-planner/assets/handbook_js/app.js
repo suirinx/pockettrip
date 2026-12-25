@@ -5,11 +5,19 @@
 })(function () {
   function initHandbook(HB) {
     const mediaMod = HB.media;
+    const i18nMod = HB.i18n || {
+      isEnLang: (l) => String(l || "").toLowerCase().startsWith("en"),
+      localizeProviderLabel: (lbl) => String(lbl || ""),
+      createTranslator: () => (k) => String(k),
+    };
+    const storageMod = HB.storage;
+    const routerMod = HB.router;
     const clockMod = HB.clock;
     const checkinMod = HB.checkin;
     const mealMod = HB.meal;
     const luggageMod = HB.luggage;
     const ledgerMod = HB.ledger;
+    const tripPackMod = HB.tripPack;
 
     // Parse #app-data ONCE for the entire app (media, posters, imap, products, solo ledger, config)
     let appData = {};
@@ -18,6 +26,64 @@
     } catch (_) {
       appData = {};
     }
+
+    const appLang = String(appData.lang || document.documentElement.lang || "zh").trim();
+    const isEn = i18nMod.isEnLang(appLang);
+    const t = i18nMod.createTranslator(appLang, appData.i18n);
+
+    let uiStorageState = { status: "saved", error: "", dirtyCount: 0 };
+    let ledgerStorageState = { status: "saved", error: "", dirtyCount: 0 };
+    function getCombinedStorageStatus() {
+      const uiCur = localStorage && typeof localStorage.getStatus === "function" ? localStorage.getStatus() : uiStorageState;
+      const lgCur = ledgerStorage && typeof ledgerStorage.getStatus === "function" ? ledgerStorage.getStatus() : ledgerStorageState;
+      if (storageMod && typeof storageMod.combineStorageStatuses === "function") {
+        return storageMod.combineStorageStatuses(uiCur, lgCur);
+      }
+      return uiCur;
+    }
+    function renderStorageBanner(stInfo) {
+      const el = document.getElementById("storage-warn-banner");
+      const msgEl = document.getElementById("storage-warn-msg");
+      if (!el || !msgEl) return;
+      const combined = stInfo && stInfo.uiStatus !== undefined ? stInfo : getCombinedStorageStatus();
+      const st = combined && combined.status ? combined.status : "saved";
+      if (st === "corrupt") {
+        msgEl.textContent = t("storage_corrupt");
+        el.classList.add("show");
+      } else if (st === "quota-exceeded") {
+        msgEl.textContent = t("storage_quota");
+        el.classList.add("show");
+      } else if (st === "session-only") {
+        msgEl.textContent = t("storage_session_only");
+        el.classList.add("show");
+      } else {
+        el.classList.remove("show");
+      }
+    }
+    const localStorage = storageMod
+      ? storageMod.createSafeStorage(() => window.localStorage, {
+          onStatusChange: (info) => {
+            uiStorageState = info || uiStorageState;
+            renderStorageBanner();
+          },
+        })
+      : window.localStorage;
+    const ledgerStorage =
+      storageMod && typeof storageMod.createStrictLedgerStorage === "function"
+        ? storageMod.createStrictLedgerStorage(() => window.localStorage, {
+            onStatusChange: (info) => {
+              ledgerStorageState = info || ledgerStorageState;
+              renderStorageBanner();
+            },
+          })
+        : window.localStorage;
+    if (localStorage && typeof localStorage.getStatus === "function") uiStorageState = localStorage.getStatus();
+    if (ledgerStorage && typeof ledgerStorage.getStatus === "function") ledgerStorageState = ledgerStorage.getStatus();
+    renderStorageBanner();
+    document.getElementById("storage-warn-close")?.addEventListener("click", () => {
+      document.getElementById("storage-warn-banner")?.classList.remove("show");
+    });
+    window.__travelStorageStatus = () => getCombinedStorageStatus();
 
     const mediaTable = appData.media || {};
     const prodImgs = appData.prod_imgs || {};
@@ -32,6 +98,59 @@
     const storageKey = String(appData.storage_key || "travel-chk-trip");
     const canonicalTripId = String(appData.trip_id || (appData.solo_ledger && appData.solo_ledger.trip_id) || "");
     const legacyTripIds = Array.isArray(appData.legacy_trip_ids) ? appData.legacy_trip_ids : [];
+    const progressLockName = "travel-progress:" + storageKey;
+    const pendingProgressDeltas = Object.create(null);
+    let progressCommitChain = Promise.resolve();
+    const catLabel = (c) =>
+      typeof i18nMod.localizeLedgerCategory === "function"
+        ? i18nMod.localizeLedgerCategory(c, appLang)
+        : String(c || "");
+
+    function readEffectiveMap(secKey, fallbackMap) {
+      if (tripPackMod && typeof tripPackMod.readEffectiveProgressMap === "function") {
+        return tripPackMod.readEffectiveProgressMap(localStorage, secKey, pendingProgressDeltas, fallbackMap);
+      }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(secKey) || "null");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      } catch (_) {}
+      return Object.assign({}, fallbackMap || {});
+    }
+
+    function enqueueProgressMutation(secKey, fallbackGetter, mutator, onSettled) {
+      const run = async () => {
+        if (tripPackMod && typeof tripPackMod.mutateProgressSectionLocked === "function") {
+          const res = await tripPackMod.mutateProgressSectionLocked(
+            localStorage,
+            progressLockName,
+            secKey,
+            mutator,
+            {
+              pendingDeltas: pendingProgressDeltas,
+              fallbackMap: typeof fallbackGetter === "function" ? fallbackGetter() : {},
+            }
+          );
+          if (typeof onSettled === "function") onSettled(res);
+          renderStorageBanner();
+          return res;
+        }
+        const cur = typeof fallbackGetter === "function" ? Object.assign({}, fallbackGetter()) : {};
+        const out = mutator(cur) || {};
+        const nextMap = out.map || cur;
+        try {
+          if (out.clearSection) localStorage.removeItem(secKey);
+          else localStorage.setItem(secKey, JSON.stringify(nextMap));
+        } catch (_) {}
+        const fallbackRes = { ok: true, persisted: true, map: nextMap, persistErrors: [] };
+        if (typeof onSettled === "function") onSettled(fallbackRes);
+        renderStorageBanner();
+        return fallbackRes;
+      };
+      const p = progressCommitChain.then(run, run);
+      progressCommitChain = p.catch(() => {});
+      return p;
+    }
+    window.__travelFlushProgressQueue = () => progressCommitChain;
 
     // One-time localStorage migration: legacy title-prefix, positional keys, AND explicit legacy_trip_ids
     (() => {
@@ -116,7 +235,7 @@
       try {
         const meta = appData.solo_ledger || {};
         const tf = appData.tax_fx || {};
-        const migPromise = ledgerMod.migrateLedgerKeysLocked(localStorage, {
+        const migPromise = ledgerMod.migrateLedgerKeysLocked(ledgerStorage, {
           tripId: canonicalTripId || String(meta.trip_id || ""),
           storageKey: String(meta.storage_key || ""),
           baseCurrency: String(tf.base_currency || "CNY"),
@@ -162,7 +281,7 @@
         sp.dataset.briefStaleBadge = "1";
         sp.innerHTML =
           '<svg class="ic" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>' +
-          `<span>信息已过有效期（至 ${esc(validUntil)}）· 出行前请复核</span>`;
+          `<span>${esc(t("brief_stale", { date: validUntil }))}</span>`;
         head.appendChild(sp);
       } else if (!stale && existing) {
         existing.remove();
@@ -247,7 +366,7 @@
     }
     function copyText(txt) {
       if (!txt) return;
-      const ok = () => showToast("已复制：" + txt);
+      const ok = () => showToast(t("copied", { text: txt }));
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(txt).then(ok).catch(() => fallbackCopy(txt, ok));
       } else {
@@ -260,7 +379,7 @@
       ta.style.cssText = "position:fixed;left:-9999px;top:0";
       document.body.appendChild(ta);
       ta.select();
-      try { document.execCommand("copy"); cb(); } catch (_) { showToast("请长按手动复制：" + txt); }
+      try { document.execCommand("copy"); cb(); } catch (_) { showToast(t("copy_manual", { text: txt })); }
       document.body.removeChild(ta);
     }
 
@@ -320,12 +439,9 @@
       if (hint) {
         const hb = hint.querySelector(".hint-expand-btn");
         const sp = hint.querySelector("span");
-        if (hb) hb.textContent = asset.ver === "map" ? "切换完整长图版" : "切回纯地图版";
+        if (hb) hb.textContent = asset.ver === "map" ? t("poster_btn_to_full") : t("poster_btn_to_map");
         if (sp) {
-          sp.textContent =
-            asset.ver === "map"
-              ? "当前为「纯地图版」· 点图上圆点或路段可查离线换乘与最晚离开"
-              : "当前为「完整长图版」· 含巴黎画册风三栏速览步骤与注意事项";
+          sp.textContent = asset.ver === "map" ? t("poster_hint_map") : t("poster_hint_full");
         }
       }
       if (svgEl) {
@@ -334,7 +450,7 @@
         (sh.legs || []).forEach((leg, lIdx) => {
           const fromNo = leg.from_day_index || leg.from;
           const toNo = leg.to_day_index || leg.to;
-          const lbl = esc(`第 ${fromNo} 站到第 ${toNo} 站：${leg.destination}`);
+          const lbl = esc(t("poster_hit_aria", { from: fromNo, to: toNo, dest: leg.destination }));
           (leg.shapes || []).forEach((s) => {
             if (s.type === "circle") {
               shapes.push(`<circle class="hit-shape" tabindex="0" role="button" aria-label="${lbl}" data-day="${dayKey}" data-leg="${lIdx}" cx="${s.x}" cy="${s.y}" r="${Math.max(22, s.r)}"/>`);
@@ -367,7 +483,7 @@
       const fromNo = leg.from_day_index || leg.from;
       const toNo = leg.to_day_index || leg.to;
       document.getElementById("leg-modal-kicker").textContent =
-        `${leg.mode}${leg.line ? " · " + leg.line : ""}${leg.optional ? " · 可选支线" : ""}`;
+        `${leg.mode}${leg.line ? " · " + leg.line : ""}${leg.optional ? " · " + t("leg_opt_branch") : ""}`;
       const parts = [`<h2 class="modal-title">${fromNo} ${esc(leg.origin)} → ${toNo} ${esc(leg.destination)}</h2>`];
       if (leg.deadline) {
         parts.push(`<div class="dl-card"><strong>${esc(leg.deadline.display)}</strong><small>${esc(leg.deadline.explanation)}</small></div>`);
@@ -382,9 +498,9 @@
             leg.steps
               .map(
                 (st, i) =>
-                  `<div class="step-card"><strong>步骤 ${i + 1}</strong>：${esc(st.text)}${
+                  `<div class="step-card"><strong>${esc(t("leg_step_n", { n: i + 1 }))}</strong>${isEn ? ": " : "："}${esc(st.text)}${
                     multi && st.url
-                      ? `<br><a class="step-nav" href="${esc(st.url)}" target="_blank" rel="noopener">${esc(st.nav_label || "打开此步导航")} ↗</a>`
+                      ? `<br><a class="step-nav" href="${esc(st.url)}" target="_blank" rel="noopener">${esc(st.nav_label || t("leg_step_nav"))} ↗</a>`
                       : ""
                   }</div>`
               )
@@ -398,13 +514,13 @@
         const ecImgSrc = ec.media_id ? resolveMedia(ec.media_id) : "";
         const ecBody = [
           ec.exit_local ? `<div class="exit-local-big" translate="no">${esc(ec.exit_local)}</div>` : "",
-          ec.landmark ? `<div class="exit-kv"><strong>地面第一地标：</strong>${esc(ec.landmark)}</div>` : "",
-          ec.rejoin ? `<div class="exit-kv"><strong>走错回接点：</strong>${esc(ec.rejoin)}</div>` : "",
-          ecImgSrc ? `<img class="exit-img" src="${esc(ecImgSrc)}" alt="出口实景参考">` : "",
+          ec.landmark ? `<div class="exit-kv"><strong>${esc(t("leg_exit_landmark"))}</strong>${esc(ec.landmark)}</div>` : "",
+          ec.rejoin ? `<div class="exit-kv"><strong>${esc(t("leg_exit_rejoin"))}</strong>${esc(ec.rejoin)}</div>` : "",
+          ecImgSrc ? `<img class="exit-img" src="${esc(ecImgSrc)}" alt="${esc(t("leg_exit_alt"))}">` : "",
         ].join("");
         parts.push(
           `<details class="exit-card-fold" id="leg-exit-card">` +
-            `<summary><span>最后 300 米出口卡${ec.exit_local ? " · " + esc(ec.exit_local) : ""}</span>` +
+            `<summary><span>${esc(t("leg_exit_title"))}${ec.exit_local ? " · " + esc(ec.exit_local) : ""}</span>` +
             `<svg class="ic fold-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>` +
             `<div class="exit-card-body">${ecBody}</div></details>`
         );
@@ -414,7 +530,7 @@
       const destNavUrl = leg.to_from_me_url || leg.url;
       if (destNavUrl) {
         actBtns.push(
-          `<a class="primary-nav-btn" data-to-stop-id="${esc(leg.to_stop_id || "")}" href="${esc(destNavUrl)}" target="_blank" rel="noopener">导航到 #${toNo} ${esc(leg.destination)} ↗</a>`
+          `<a class="primary-nav-btn" data-to-stop-id="${esc(leg.to_stop_id || "")}" href="${esc(destNavUrl)}" target="_blank" rel="noopener">${esc(t("leg_nav_to", { n: toNo, dest: leg.destination }))}</a>`
         );
       }
       const dayNum = dayKey.replace(/^day-/, "");
@@ -423,7 +539,7 @@
         document.getElementById(`stop-d${dayNum}-${toNo}`);
       const targetCardId = targetCard ? targetCard.id : `stop-d${dayNum}-${toNo}`;
       actBtns.push(
-        `<button type="button" class="sec-jump-btn" data-jump-card="${esc(targetCardId)}" data-jump-page="${esc(dayKey)}">定位到下方 #${toNo} 卡片</button>`
+        `<button type="button" class="sec-jump-btn" data-jump-card="${esc(targetCardId)}" data-jump-page="${esc(dayKey)}">${esc(t("leg_jump_card", { n: toNo }))}</button>`
       );
       parts.push(`<div class="modal-acts">${actBtns.join("")}</div>`);
       const bodyEl = document.getElementById("leg-modal-body");
@@ -449,7 +565,7 @@
       if (!sh) return;
       const ver = activeVerByDay[lbDayKey] || "map";
       const asset = getActivePosterAsset(sh, ver);
-      document.getElementById("lb-title").textContent = `${sh.label} · ${asset.ver === "map" ? "纯地图版" : "完整长图版"}`;
+      document.getElementById("lb-title").textContent = `${sh.label} · ${asset.ver === "map" ? t("poster_ver_map") : t("poster_ver_full")}`;
       const lbImg = document.getElementById("lb-img");
       if (lbImg && asset.src) {
         lbImg.src = asset.src;
@@ -460,10 +576,10 @@
       if (lbSave) {
         lbSave.href = asset.src || "#";
         lbSave.download = (asset.file || "poster.webp").replace(/\.png$/i, ".webp");
-        lbSave.textContent = asset.ver === "map" ? "保存纯地图" : "保存完整长图";
+        lbSave.textContent = asset.ver === "map" ? t("poster_save_map") : t("poster_save_full");
       }
       const lbVerBtn = document.getElementById("lb-ver-toggle");
-      if (lbVerBtn) lbVerBtn.textContent = asset.ver === "map" ? "切换完整长图" : "切回纯地图";
+      if (lbVerBtn) lbVerBtn.textContent = asset.ver === "map" ? t("poster_lb_to_full") : t("poster_lb_to_map");
       const srcSvg = document.querySelector(`svg[data-hit-day="${lbDayKey}"]`);
       const lbHit = document.getElementById("lb-hit");
       if (lbHit) {
@@ -565,7 +681,7 @@
         qEl.classList.remove("is-tight", "is-overdue");
         return;
       }
-      const res = clockMod.computeQueueMargin(cutoff, Date.now());
+      const res = clockMod.computeQueueMargin(cutoff, Date.now(), appLang);
       if (!res) {
         qEl.hidden = true;
         return;
@@ -611,13 +727,13 @@
         if (bar && nuStatus && nuTitle) {
           if (total === 0) {
             bar.classList.remove("all-done");
-            nuStatus.textContent = "自由安排";
-            nuTitle.textContent = "本日暂无固定站点";
+            nuStatus.textContent = isEn ? "Flexible Day" : "自由安排";
+            nuTitle.textContent = isEn ? "No fixed stops scheduled today" : "本日暂无固定站点";
             if (nuNav) nuNav.style.display = "none";
           } else if (!nextItem) {
             bar.classList.add("all-done");
-            nuStatus.textContent = `本日 ${total} / ${total} 项已全部完成`;
-            nuTitle.textContent = "今日行程圆满收官";
+            nuStatus.textContent = isEn ? `${total} / ${total} completed today` : `本日 ${total} / ${total} 项已全部完成`;
+            nuTitle.textContent = isEn ? "All done for today" : "今日行程圆满收官";
           } else {
             bar.classList.remove("all-done");
             const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
@@ -660,7 +776,7 @@
       const skipBtn = card.querySelector(".stop-skip-btn");
       if (skipBtn) {
         const sp = skipBtn.querySelector("span");
-        if (sp) sp.textContent = isSkipped ? "已跳过" : "跳过";
+        if (sp) sp.textContent = isSkipped ? (isEn ? "Skipped" : "已跳过") : (isEn ? "Skip" : "跳过");
         skipBtn.setAttribute("aria-pressed", String(isSkipped));
       }
     }
@@ -842,30 +958,33 @@
           offlineLayer = L.imageOverlay(overlaySrc, [[s, w], [n, e]], { opacity: 1.0, pane: "offlineUnderlay" });
           offlineLayer.addTo(imap);
         }
-        let activeBase = esriGroup, errs = 0, sErrs = 0;
+        let activeBase = offlineLayer || esriGroup, errs = 0, sErrs = 0;
+        const setOfflineBannerMsg = (hasEmbedded) => {
+          if (!offlineBanner) return;
+          offlineBanner.textContent = hasEmbedded ? t("imap_offline_embedded") : t("imap_offline_schematic");
+          offlineBanner.style.display = "block";
+        };
         const switchToOfflineBase = () => {
           [esriGroup, streetLayer].forEach((l) => { if (imap.hasLayer(l)) imap.removeLayer(l); });
-          if (offlineLayer) {
-            activeBase = offlineLayer;
-            offlineBanner.style.display = "block";
-            document.querySelectorAll("#imap-tile-switch .it-btn").forEach((b) =>
-              b.classList.toggle("active", b.dataset.layer === "offline")
-            );
-          }
+          activeBase = offlineLayer;
+          setOfflineBannerMsg(Boolean(offlineLayer));
+          document.querySelectorAll("#imap-tile-switch .it-btn").forEach((b) =>
+            b.classList.toggle("active", b.dataset.layer === "offline")
+          );
         };
         esriBase.on("tileerror", () => {
           errs++;
           if (errs >= 3 && activeBase === esriGroup) {
-            if (offlineLayer) switchToOfflineBase();
-            else { imap.removeLayer(esriGroup); streetLayer.addTo(imap); activeBase = streetLayer; }
+            switchToOfflineBase();
           }
         });
         streetLayer.on("tileerror", () => {
           sErrs++;
-          if (sErrs >= 3 && activeBase === streetLayer && offlineLayer) switchToOfflineBase();
+          if (sErrs >= 3 && activeBase === streetLayer) switchToOfflineBase();
         });
-        if (navigator.onLine === false && offlineLayer) switchToOfflineBase();
-        else esriGroup.addTo(imap);
+        // Privacy & offline honesty: ALWAYS default to offline base (embedded or schematic) with zero unsolicited network tile requests.
+        // External Esri / street tiles activate ONLY when the user explicitly clicks #imap-tile-switch.
+        switchToOfflineBase();
 
         document.getElementById("imap-tile-switch")?.addEventListener("click", (e) => {
           const btn = e.target.closest(".it-btn");
@@ -876,7 +995,7 @@
           offlineBanner.style.display = "none";
           if (mode === "esri") { esriGroup.addTo(imap); activeBase = esriGroup; }
           else if (mode === "osm") { streetLayer.addTo(imap); activeBase = streetLayer; }
-          else if (mode === "offline") { activeBase = offlineLayer; if (!offlineLayer) offlineBanner.style.display = "block"; }
+          else if (mode === "offline") { activeBase = offlineLayer; setOfflineBannerMsg(Boolean(offlineLayer)); }
         });
         imapLayer = L.layerGroup().addTo(imap);
         imap.on("popupopen", (ev) => adaptMobileMapLinks(ev.popup && ev.popup.getElement ? ev.popup.getElement() : null));
@@ -896,7 +1015,7 @@
       const sumEl = document.getElementById("imap-summary");
       if (!pillsEl || !listEl) return;
       pillsEl.innerHTML = [
-        `<button type="button" class="imap-pill ${imapActiveDay === "all" ? "active" : ""}" data-imday="all">全程 (${imapData.days.length}天)</button>`,
+        `<button type="button" class="imap-pill ${imapActiveDay === "all" ? "active" : ""}" data-imday="all">${esc(t("all_days", { n: imapData.days.length }))}</button>`,
         ...imapData.days.map(
           (d) =>
             `<button type="button" class="imap-pill ${imapActiveDay === d.day_index ? "active" : ""}" data-imday="${d.day_index}"><span class="dot" style="background:${d.color}"></span>D${d.day_index}</button>`
@@ -918,17 +1037,19 @@
         }
         for (const s of stops) {
           count++;
+          const priLabel = i18nMod.localizeProviderLabel(s.nav.primary_label, appLang);
+          const secLabel = i18nMod.localizeProviderLabel(s.nav.secondary_label, appLang);
           cards.push(`
             <article class="im-card ${s.optional ? "optional" : ""} ${imapSelectedId === s.stop_id ? "selected" : ""}" data-imstop="${esc(s.stop_id)}">
               <button type="button" class="im-top-btn" data-select-imstop="${esc(s.stop_id)}">
                 <span class="im-num" style="background:${day.color}">${s.index}</span>
-                <span class="im-title">${s.optional ? "[备选] " : ""}${esc(s.name)}</span>
+                <span class="im-title">${s.optional ? esc(t("opt_prefix")) : ""}${esc(s.name)}</span>
                 <span class="im-time">${esc(s.time)}</span>
               </button>
               <div class="im-nav">
-                <a class="im-go" href="${esc(s.nav.from_me_url)}" target="_blank" rel="noopener">导航到此站</a>
-                <a href="${esc(s.nav.primary_url)}" target="_blank" rel="noopener">${esc(s.nav.primary_label)}定位</a>
-                <a href="${esc(s.nav.secondary_url)}" target="_blank" rel="noopener">${esc(s.nav.secondary_label)}</a>
+                <a class="im-go" href="${esc(s.nav.from_me_url)}" target="_blank" rel="noopener">${esc(t("nav_here"))}</a>
+                <a href="${esc(s.nav.primary_url)}" target="_blank" rel="noopener">${esc(t("map_pin", { label: priLabel }))}</a>
+                <a href="${esc(s.nav.secondary_url)}" target="_blank" rel="noopener">${esc(secLabel)}</a>
               </div>
             </article>
           `);
@@ -942,7 +1063,7 @@
               iconSize: [26, 26],
               iconAnchor: [13, 13],
             });
-            const popupHtml = `<div style="min-width:200px"><div style="font-size:11px;color:#767A82;font-weight:700">DAY ${day.day_index} · #${s.index} ${esc(s.time)}</div><div style="font-size:14px;font-weight:700;margin:3px 0 6px">${esc(s.name)}</div><div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center"><a href="${esc(mapLinkHref(s.nav.from_me_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:#fff;background:${day.color};padding:4px 10px;border-radius:7px;text-decoration:none">导航到此站 ↗</a><a href="${esc(mapLinkHref(s.nav.primary_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:${day.color};text-decoration:none">${esc(s.nav.primary_label)}定位 ↗</a></div></div>`;
+            const popupHtml = `<div style="min-width:200px"><div style="font-size:11px;color:#767A82;font-weight:700">DAY ${day.day_index} · #${s.index} ${esc(s.time)}</div><div style="font-size:14px;font-weight:700;margin:3px 0 6px">${esc(s.name)}</div><div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center"><a href="${esc(mapLinkHref(s.nav.from_me_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:#fff;background:${day.color};padding:4px 10px;border-radius:7px;text-decoration:none">${esc(t("nav_here"))} ↗</a><a href="${esc(mapLinkHref(s.nav.primary_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:${day.color};text-decoration:none">${esc(t("map_pin", { label: priLabel }))} ↗</a></div></div>`;
             const mk = L.marker(ll, { icon }).bindPopup(popupHtml).addTo(imapLayer);
             mk.on("click", () => selectImapStop(s.stop_id, false));
             imapMarkers.set(s.stop_id, mk);
@@ -962,9 +1083,9 @@
           }
         }
       }
-      listEl.innerHTML = cards.length ? cards.join("") : '<div class="empty-state">当前筛选条件下暂无地图站点。</div>';
+      listEl.innerHTML = cards.length ? cards.join("") : `<div class="empty-state">${esc(t("imap_empty"))}</div>`;
       adaptMobileMapLinks(listEl);
-      sumEl.textContent = `当前显示 ${visible.length} 天 · ${count} 站`;
+      sumEl.textContent = t("imap_summary", { days: visible.length, stops: count });
       if (imap && bounds.length) {
         imapLastBounds = bounds.slice();
         imapNeedsFit = true;
@@ -982,8 +1103,9 @@
     }
 
     // ---------- 5. Page Navigation, Lightbox & Global Clicks ----------
+    const pageById = new Map(pages.map((p) => [p.id, p]));
     function showPage(id, opts = {}) {
-      const target = document.getElementById(id) || pages[0];
+      const target = pageById.get(id) || pages[0];
       if (!target) return;
       clearTimeout(toastTimer);
       document.getElementById("copy-toast")?.classList.remove("show");
@@ -1050,7 +1172,7 @@
       document.getElementById("plb-zh").textContent = `${p.name}${p.price ? " · " + p.price : ""}`;
       const clueEl = document.getElementById("plb-clue");
       if (clueEl) {
-        clueEl.textContent = p.clerk_note ? `包装辨识：${p.clerk_note}` : (p.note || "");
+        clueEl.textContent = p.clerk_note ? t("shop_pkg_clue", { clue: p.clerk_note }) : (p.note || "");
         clueEl.style.display = clueEl.textContent ? "block" : "none";
       }
       syncPlbBuyBtn();
@@ -1061,7 +1183,7 @@
       if (!btn || !activePlbPid) return;
       const bought = luggageMod.normalizeQty(shopSaved[activePlbPid]) > 0;
       const sp = btn.querySelector("span");
-      if (sp) sp.textContent = bought ? "已买（点击取消）" : "记为已买";
+      if (sp) sp.textContent = bought ? t("shop_bought_undo") : t("shop_mark_bought");
     }
     document.getElementById("plb-copy")?.addEventListener("click", () => {
       const p = activePlbPid && (appData.products || {})[activePlbPid];
@@ -1074,7 +1196,7 @@
         cb.checked = !cb.checked;
         cb.dispatchEvent(new Event("change"));
         syncPlbBuyBtn();
-        showToast(cb.checked ? "已标记为已买" : "已取消已买标记");
+        showToast(cb.checked ? t("shop_toast_bought") : t("shop_toast_unbought"));
       }
     });
 
@@ -1101,7 +1223,7 @@
           const btn = stage.querySelector(".poster-expand-toggle");
           if (btn) {
             const sp = btn.querySelector("span");
-            if (sp) sp.textContent = collapsed ? "展开地图" : "收起地图";
+            if (sp) sp.textContent = collapsed ? t("poster_expand") : t("poster_collapse");
           }
         }
         return;
@@ -1138,7 +1260,7 @@
         const bars = [...document.querySelectorAll(`.done-group-bar[data-day-key="${dk}"]`)];
         const anyClosed = bars.some((b) => !expandedDoneGroups.has(b.dataset.groupId));
         bars.forEach((b) => { if (anyClosed) expandedDoneGroups.add(b.dataset.groupId); else expandedDoneGroups.delete(b.dataset.groupId); });
-        expAllDone.textContent = anyClosed ? "收起已打卡" : "展开已打卡";
+        expAllDone.textContent = anyClosed ? t("done_expand_all_hide") : t("done_expand_all_show");
         syncDoneGroups(dk);
         return;
       }
@@ -1149,7 +1271,7 @@
         const card = peekBtn.closest(".tl-item");
         if (card) {
           const open = card.classList.toggle("peek-open");
-          peekBtn.textContent = open ? "收起" : "展开";
+          peekBtn.textContent = open ? t("peek_close") : t("peek_open");
         }
         return;
       }
@@ -1160,7 +1282,7 @@
         const pk = compactBar.querySelector("[data-peek-stop]");
         if (card) {
           const open = card.classList.toggle("peek-open");
-          if (pk) pk.textContent = open ? "收起" : "展开";
+          if (pk) pk.textContent = open ? t("peek_close") : t("peek_open");
         }
         return;
       }
@@ -1170,21 +1292,33 @@
         e.stopPropagation();
         const sk = clrBtn.dataset.clearStop;
         const card = clrBtn.closest(".tl-item");
-        try {
-          const freshDone = JSON.parse(localStorage.getItem(doneKey) || "{}");
-          if (freshDone && typeof freshDone === "object") doneStops = freshDone;
-        } catch (_) {}
-        const cleared = checkinMod.clearStopState(doneStops, sk);
-        doneStops = cleared.doneMap;
-        try { localStorage.setItem(doneKey, JSON.stringify(doneStops)); } catch (_) {}
+        const clearedOpt = checkinMod.clearStopState(doneStops, sk);
+        doneStops = clearedOpt.doneMap;
         if (card) {
           syncStopCardVisual(card, null);
           card.classList.remove("peek-open");
           const pk = card.querySelector("[data-peek-stop]");
-          if (pk) pk.textContent = "展开";
+          if (pk) pk.textContent = t("peek_open");
         }
         updateDayProgress();
-        showToast("已恢复到待执行行程");
+        showToast(t("restored_pending"));
+        enqueueProgressMutation(
+          doneKey,
+          () => doneStops,
+          (liveMap) => {
+            const res = checkinMod.clearStopState(liveMap, sk);
+            return { map: res.doneMap, entryDeltas: { [sk]: { op: "delete" } } };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              doneStops = commitRes.map;
+              document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+              });
+              updateDayProgress();
+            }
+          }
+        );
         return;
       }
 
@@ -1193,30 +1327,52 @@
         e.stopPropagation();
         const sk = skipBtn.dataset.skipStop;
         const card = skipBtn.closest(".tl-item");
-        try {
-          const freshDone = JSON.parse(localStorage.getItem(doneKey) || "{}");
-          if (freshDone && typeof freshDone === "object") doneStops = freshDone;
-        } catch (_) {}
-        const toggled = checkinMod.toggleStopSkipped(doneStops, sk);
-        doneStops = toggled.doneMap;
-        try { localStorage.setItem(doneKey, JSON.stringify(doneStops)); } catch (_) {}
+        const curSt = checkinMod.getStopState(doneStops, sk);
+        if (curSt !== "skipped" && skipBtn.dataset.lockWarn && typeof window.confirm === "function") {
+          if (!window.confirm(t("skip_lock_confirm"))) return;
+        }
+        const toggledOpt = checkinMod.toggleStopSkipped(doneStops, sk);
+        doneStops = toggledOpt.doneMap;
+        const targetEntry = Object.prototype.hasOwnProperty.call(doneStops, sk) ? doneStops[sk] : null;
         if (card) {
-          syncStopCardVisual(card, toggled.state);
+          syncStopCardVisual(card, toggledOpt.state);
           card.classList.remove("peek-open");
           const pk = card.querySelector("[data-peek-stop]");
-          if (pk) pk.textContent = "展开";
+          if (pk) pk.textContent = t("peek_open");
         }
         updateDayProgress();
-        if (toggled.nowSkipped) {
+        if (toggledOpt.nowSkipped) {
           const bp = (appData.bypass && appData.bypass[sk]) || null;
           if (bp && bp.has_bridge) {
-            showToast(`已跳过 · ${bp.route_text}（${bp.saved_text}）`);
+            showToast(t("skipped_bridge", { route: bp.route_text, saved: bp.saved_text }));
           } else {
-            showToast("已跳过此非必去站 · 桥接省时：未知");
+            showToast(t("skipped_unknown"));
           }
         } else {
-          showToast("已恢复到待执行行程");
+          showToast(t("restored_pending"));
         }
+        enqueueProgressMutation(
+          doneKey,
+          () => doneStops,
+          (liveMap) => {
+            const next = Object.assign({}, liveMap);
+            if (targetEntry) next[sk] = targetEntry;
+            else delete next[sk];
+            return {
+              map: next,
+              entryDeltas: { [sk]: targetEntry ? { op: "set", value: targetEntry } : { op: "delete" } },
+            };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              doneStops = commitRes.map;
+              document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+              });
+              updateDayProgress();
+            }
+          }
+        );
         return;
       }
 
@@ -1227,23 +1383,40 @@
         const card = dn.closest(".tl-item");
         const tz = (card && card.dataset.stopZone) || card?.closest(".page")?.dataset.zone || "";
         const localIso = clockMod.formatLocalIso(tz, new Date());
-        // Re-read latest check-ins before toggling so concurrent tabs don't clobber unrelated days
-        try {
-          const freshDone = JSON.parse(localStorage.getItem(doneKey) || "{}");
-          if (freshDone && typeof freshDone === "object") doneStops = freshDone;
-        } catch (_) {}
-        const toggled = checkinMod.toggleStopDone(doneStops, sk, localIso);
-        doneStops = toggled.doneMap;
-        const nowDone = toggled.nowDone;
-        try { localStorage.setItem(doneKey, JSON.stringify(doneStops)); } catch (_) {}
+        const toggledOpt = checkinMod.toggleStopDone(doneStops, sk, localIso);
+        doneStops = toggledOpt.doneMap;
+        const nowDone = toggledOpt.nowDone;
+        const targetEntry = Object.prototype.hasOwnProperty.call(doneStops, sk) ? doneStops[sk] : null;
         if (card) {
-          syncStopCardVisual(card, toggled.state);
+          syncStopCardVisual(card, toggledOpt.state);
           card.classList.remove("peek-open");
           const pk = card.querySelector("[data-peek-stop]");
-          if (pk) pk.textContent = "展开";
+          if (pk) pk.textContent = t("peek_open");
         }
         updateDayProgress();
-        showToast(nowDone ? "已完成并自动收缩" : "已恢复到待执行行程");
+        showToast(nowDone ? t("done_collapsed") : t("restored_pending"));
+        enqueueProgressMutation(
+          doneKey,
+          () => doneStops,
+          (liveMap) => {
+            const next = Object.assign({}, liveMap);
+            if (targetEntry) next[sk] = targetEntry;
+            else delete next[sk];
+            return {
+              map: next,
+              entryDeltas: { [sk]: targetEntry ? { op: "set", value: targetEntry } : { op: "delete" } },
+            };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              doneStops = commitRes.map;
+              document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+              });
+              updateDayProgress();
+            }
+          }
+        );
         return;
       }
 
@@ -1256,16 +1429,36 @@
         const candId = chosenRow?.dataset.candId || "";
         const res = mealMod.toggleMealChoice(mealChoices, mk, pIdx, candId);
         mealChoices = res.mealChoices;
+        const targetChoice = Object.prototype.hasOwnProperty.call(mealChoices, mk) ? mealChoices[mk] : undefined;
         if (card) card.classList.remove("showing-alts");
         if (res.selected) {
-          const shortPick = (chosenRow?.dataset.pickName || "餐厅").split("（")[0].trim();
-          showToast(`已选定：${shortPick}`);
+          const shortPick = (chosenRow?.dataset.pickName || t("meal_default_name")).split("（")[0].trim();
+          showToast(t("meal_picked_name", { name: shortPick }));
         } else {
-          showToast("已取消选定，展开全部餐厅备选");
+          showToast(t("meal_cleared"));
         }
-        try { localStorage.setItem(mealChoiceKey, JSON.stringify(mealChoices)); } catch (_) {}
         applyMealState(mk);
         updateDayProgress();
+        enqueueProgressMutation(
+          mealChoiceKey,
+          () => mealChoices,
+          (liveMap) => {
+            const next = Object.assign({}, liveMap);
+            if (targetChoice !== undefined) next[mk] = targetChoice;
+            else delete next[mk];
+            return {
+              map: next,
+              entryDeltas: { [mk]: targetChoice !== undefined ? { op: "set", value: targetChoice } : { op: "delete" } },
+            };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              mealChoices = commitRes.map;
+              document.querySelectorAll('.meal-card[data-meal-key]').forEach((c) => applyMealState(c.dataset.mealKey));
+              updateDayProgress();
+            }
+          }
+        );
         return;
       }
 
@@ -1323,9 +1516,9 @@
         if (res && res.item) {
           jumpToTarget(res.switchedDayNo ? res.dayKey : null, res.item.id);
           const title = res.item.label || "";
-          if (res.switchedDayNo) showToast(`当地 ${res.clk.md} ${res.clk.label} · 已切至 D${res.switchedDayNo}：${title}`);
-          else if (res.notTripDay) showToast(`今日非行程日 · 按 ${res.clk.label} 定位到 ${title}`);
-          else showToast(`当地 ${res.clk.md} ${res.clk.label} · 定位到 ${title}`);
+          if (res.switchedDayNo) showToast(t("now_switched", { md: res.clk.md, label: res.clk.label, day: res.switchedDayNo, title }));
+          else if (res.notTripDay) showToast(t("now_not_trip_day", { label: res.clk.label, title }));
+          else showToast(t("now_located", { md: res.clk.md, label: res.clk.label, title }));
         }
         return;
       }
@@ -1385,7 +1578,7 @@
         const svg = zbtn.closest(".surface-box, .map-box")?.querySelector("svg");
         if (svg) {
           const mt = document.getElementById("map-modal-title");
-          if (mt) mt.textContent = "路线总览图放大";
+          if (mt) mt.textContent = t("poster_overview_zoom");
           const modalBody = document.getElementById("map-modal-body");
           modalBody.innerHTML = svg.outerHTML;
           mediaMod.hydrateMedia(modalBody, mediaTable, prodImgs);
@@ -1421,10 +1614,10 @@
         const mappedId = dayStayMap[dayKey] || "";
         const mappedStay = mappedId ? staysById[mappedId] : null;
         let chosen = mappedStay;
-        let badgeTxt = "今晚住宿 · 回酒店";
+        let badgeTxt = t("rescue_stay_tonight");
         if (!chosen || chosen.is_departure_only) {
           chosen = (defaultStayId && staysById[defaultStayId]) || chosen;
-          badgeTxt = mappedStay && mappedStay.is_departure_only ? "本次住宿 · 今晚直赴机场" : "今晚住宿 · 回酒店";
+          badgeTxt = mappedStay && mappedStay.is_departure_only ? t("rescue_stay_airport") : t("rescue_stay_tonight");
         }
         if (!chosen) return;
         const setTxt = (id, txt, hideIfEmpty) => {
@@ -1489,7 +1682,7 @@
       const kw = String(q || "").trim().toLowerCase();
       const hits = kw ? searchIndex.filter((it) => String(it.hay || "").includes(kw)).slice(0, 20) : searchIndex.slice(0, 10);
       if (!hits.length) {
-        searchRes.innerHTML = '<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px">未找到匹配项，试试搜：景点、餐厅、伴手礼、药妆、免税或酒店…</div>';
+        searchRes.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px">${esc(t("search_no_match_hint"))}</div>`;
         return;
       }
       searchRes.innerHTML = hits
@@ -1532,7 +1725,7 @@
       const pct = total ? Math.round((done / total) * 100) : 0;
       const txtEl = document.getElementById("prep-progress-txt");
       const barEl = document.getElementById("prep-progress-bar");
-      if (txtEl) txtEl.textContent = `行前与携带进度：${done} / ${total}（${pct}%）`;
+      if (txtEl) txtEl.textContent = t("prep_progress", { done, total, pct });
       if (barEl) barEl.style.transform = `scaleX(${pct / 100})`;
       document.querySelectorAll(".pack-stat[data-stat]").forEach((st) => {
         const g = st.dataset.stat;
@@ -1567,7 +1760,7 @@
       });
     });
     document.getElementById("prep-reset-btn")?.addEventListener("click", () => {
-      if (!confirm("确定清空所有已勾选的行前与行李项目吗？")) return;
+      if (!confirm(t("prep_reset_confirm"))) return;
       saved = {};
       allBoxes.forEach((cb) => { cb.checked = false; cb.closest(".chk-row")?.classList.remove("done"); });
       try { localStorage.removeItem(storageKey); } catch (_) {}
@@ -1592,9 +1785,31 @@
       const fid = cb.dataset.flownFlight;
       if (flownSaved[fid]) cb.checked = true;
       cb.addEventListener("change", () => {
-        if (cb.checked) flownSaved[fid] = flightSnapshotFromEl(cb);
+        const checked = cb.checked;
+        const snap = checked ? flightSnapshotFromEl(cb) : null;
+        if (checked) flownSaved[fid] = snap;
         else delete flownSaved[fid];
-        try { localStorage.setItem(flownKey, JSON.stringify(flownSaved)); } catch (_) {}
+        enqueueProgressMutation(
+          flownKey,
+          () => flownSaved,
+          (liveMap) => {
+            const next = Object.assign({}, liveMap);
+            if (checked) next[fid] = snap;
+            else delete next[fid];
+            return {
+              map: next,
+              entryDeltas: { [fid]: checked ? { op: "set", value: snap } : { op: "delete" } },
+            };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              flownSaved = commitRes.map;
+              document.querySelectorAll("input[data-flown-flight]").forEach((el) => {
+                el.checked = Boolean(flownSaved[el.dataset.flownFlight]);
+              });
+            }
+          }
+        );
       });
     });
 
@@ -1644,28 +1859,44 @@
       if (statEl) {
         statEl.className = "lug-stat" + (st.status === "over" ? " is-over" : st.status === "tight" ? " is-tight" : st.status === "unknown" ? " is-unknown" : "");
         if (st.unknownCount > 0) {
-          statEl.textContent = `已知 ${luggageMod.formatGrams(st.totalKnownG)} + ${st.unknownCount} 件未称 / 限 ${st.limitKg} kg`;
+          statEl.textContent = t("lug_stat_unknown", {
+            known: luggageMod.formatGrams(st.totalKnownG),
+            count: st.unknownCount,
+            limit: st.limitKg,
+          });
         } else if (st.isOverweight) {
-          statEl.textContent = `${luggageMod.formatGrams(st.totalKnownG)} / ${st.limitKg} kg · 超重 ${luggageMod.formatGrams(st.overweightG)}`;
+          statEl.textContent = t("lug_stat_over", {
+            known: luggageMod.formatGrams(st.totalKnownG),
+            limit: st.limitKg,
+            over: luggageMod.formatGrams(st.overweightG),
+          });
         } else if (st.remainingG !== null) {
-          statEl.textContent = `${luggageMod.formatGrams(st.totalKnownG)} / ${st.limitKg} kg · 余 ${luggageMod.formatGrams(st.remainingG)}`;
+          statEl.textContent = t("lug_stat_remain", {
+            known: luggageMod.formatGrams(st.totalKnownG),
+            limit: st.limitKg,
+            remain: luggageMod.formatGrams(st.remainingG),
+          });
         } else {
-          statEl.textContent = `已称 ${luggageMod.formatGrams(st.totalKnownG)}`;
+          statEl.textContent = t("lug_stat_measured", { known: luggageMod.formatGrams(st.totalKnownG) });
         }
       }
       if (hintEl) {
         hintEl.classList.toggle("is-over", st.isOverweight);
         const notes = [];
         if (st.isOverweight) {
-          notes.push(`已超随身限重 ${luggageMod.formatGrams(st.overweightG)}`);
+          notes.push(t("lug_note_over", { over: luggageMod.formatGrams(st.overweightG) }));
           if (st.heaviest) {
-            notes.push(`最重已买单品：${st.heaviest.name}（${luggageMod.formatGrams(st.heaviest.total_g)}）`);
+            notes.push(t("lug_note_heaviest", { name: st.heaviest.name, weight: luggageMod.formatGrams(st.heaviest.total_g) }));
           }
         }
         if (st.unknownCount > 0) {
-          notes.push(`另有 ${st.unknownCount} 件已买商品无重量数据，暂无法确认安全余量`);
+          notes.push(t("lug_note_unknown", { count: st.unknownCount }));
         } else if (!st.isOverweight) {
-          notes.push(st.boughtUnits > 0 ? `含基础背包 ${luggageMod.formatGrams(st.baseBagG)} + 已买 ${st.boughtUnits} 件` : "勾选已买商品即可实时扣减随身行李余量");
+          notes.push(
+            st.boughtUnits > 0
+              ? t("lug_note_base", { base: luggageMod.formatGrams(st.baseBagG), units: st.boughtUnits })
+              : t("lug_note_empty")
+          );
         }
         hintEl.textContent = notes.join(" · ");
       }
@@ -1723,7 +1954,7 @@
       const pct = total ? Math.round((done / total) * 100) : 0;
       const txtEl = document.getElementById("shop-progress-txt");
       const barEl = document.getElementById("shop-progress-bar");
-      if (txtEl) txtEl.textContent = `购物进度：${done} / ${total} 件已买（${pct}%）`;
+      if (txtEl) txtEl.textContent = t("shop_progress", { done, total, pct });
       if (barEl) barEl.style.transform = `scaleX(${pct / 100})`;
       document.querySelectorAll(".pack-stat[data-shop-stat]").forEach((st) => {
         const g = st.dataset.shopStat;
@@ -1752,27 +1983,52 @@
       updateLuggageBar();
     }
 
+    function syncShopUI() {
+      shopBoxes.forEach((cb) => {
+        const pid = cb.dataset.shopChk;
+        const qty = luggageMod.normalizeQty(shopSaved[pid]);
+        cb.checked = qty > 0;
+        cb.closest(".shop-row")?.classList.toggle("done", qty > 0);
+        const qtySpan = cb.closest(".shop-row")?.querySelector(`[data-qty-val="${pid}"]`);
+        if (qtySpan) qtySpan.textContent = String(Math.max(1, qty));
+      });
+      syncPlbBuyBtn();
+      updateShopStats();
+    }
+
     shopBoxes.forEach((cb) => {
       const pid = cb.dataset.shopChk;
-      const initQty = luggageMod.normalizeQty(shopSaved[pid]);
-      if (initQty > 0) {
-        cb.checked = true;
-        cb.closest(".shop-row")?.classList.add("done");
-      }
-      const qtySpan = cb.closest(".shop-row")?.querySelector(`[data-qty-val="${pid}"]`);
-      if (qtySpan) qtySpan.textContent = String(Math.max(1, initQty));
       cb.addEventListener("change", () => {
-        if (cb.checked) {
-          const curQ = luggageMod.normalizeQty(shopSaved[pid]);
-          shopSaved[pid] = curQ > 0 ? curQ : 1;
-        } else {
-          delete shopSaved[pid];
-        }
-        cb.closest(".shop-row")?.classList.toggle("done", cb.checked);
+        const checked = cb.checked;
+        const curQ = luggageMod.normalizeQty(shopSaved[pid]);
+        const targetVal = checked ? (curQ > 0 ? curQ : 1) : null;
+        if (checked) shopSaved[pid] = targetVal;
+        else delete shopSaved[pid];
+        cb.closest(".shop-row")?.classList.toggle("done", checked);
         const qs = cb.closest(".shop-row")?.querySelector(`[data-qty-val="${pid}"]`);
         if (qs) qs.textContent = String(Math.max(1, luggageMod.normalizeQty(shopSaved[pid])));
-        try { localStorage.setItem(shopKey, JSON.stringify(shopSaved)); } catch (_) {}
         updateShopStats();
+        enqueueProgressMutation(
+          shopKey,
+          () => shopSaved,
+          (liveMap) => {
+            const next = Object.assign({}, liveMap);
+            if (checked) {
+              const liveQ = luggageMod.normalizeQty(next[pid]);
+              const v = liveQ > 0 ? liveQ : targetVal || 1;
+              next[pid] = v;
+              return { map: next, entryDeltas: { [pid]: { op: "set", value: v } } };
+            }
+            delete next[pid];
+            return { map: next, entryDeltas: { [pid]: { op: "delete" } } };
+          },
+          (commitRes) => {
+            if (commitRes && commitRes.map) {
+              shopSaved = commitRes.map;
+              syncShopUI();
+            }
+          }
+        );
       });
     });
 
@@ -1783,19 +2039,38 @@
       const delta = Number(qBtn.dataset.qtyDelta);
       if (!pid || !delta) return;
       const cur = luggageMod.normalizeQty(shopSaved[pid]);
-      const next = Math.max(0, cur + delta);
+      const nextOpt = Math.max(0, cur + delta);
       const cb = document.querySelector(`input[data-shop-chk="${pid}"]`);
-      if (next === 0) {
+      if (nextOpt === 0) {
         delete shopSaved[pid];
         if (cb) { cb.checked = false; cb.closest(".shop-row")?.classList.remove("done"); }
       } else {
-        shopSaved[pid] = next;
+        shopSaved[pid] = nextOpt;
         if (cb) { cb.checked = true; cb.closest(".shop-row")?.classList.add("done"); }
       }
       const qs = document.querySelector(`[data-qty-val="${pid}"]`);
-      if (qs) qs.textContent = String(Math.max(1, next));
-      try { localStorage.setItem(shopKey, JSON.stringify(shopSaved)); } catch (_) {}
+      if (qs) qs.textContent = String(Math.max(1, nextOpt));
       updateShopStats();
+      enqueueProgressMutation(
+        shopKey,
+        () => shopSaved,
+        (liveMap) => {
+          const next = Object.assign({}, liveMap);
+          const liveQ = Math.max(0, luggageMod.normalizeQty(next[pid]) + delta);
+          if (liveQ === 0) {
+            delete next[pid];
+            return { map: next, entryDeltas: { [pid]: { op: "delete" } } };
+          }
+          next[pid] = liveQ;
+          return { map: next, entryDeltas: { [pid]: { op: "set", value: liveQ } } };
+        },
+        (commitRes) => {
+          if (commitRes && commitRes.map) {
+            shopSaved = commitRes.map;
+            syncShopUI();
+          }
+        }
+      );
     });
 
     document.querySelectorAll(".pf-btn[data-sfilter]").forEach((btn) => {
@@ -1813,23 +2088,32 @@
       });
     });
     document.getElementById("shop-reset-btn")?.addEventListener("click", () => {
-      if (!confirm("确定清空所有已勾选的购物清单项目吗？")) return;
+      if (!confirm(t("shop_reset_confirm"))) return;
       shopSaved = {};
-      shopBoxes.forEach((cb) => { cb.checked = false; cb.closest(".shop-row")?.classList.remove("done"); });
-      try { localStorage.removeItem(shopKey); } catch (_) {}
-      updateShopStats();
+      syncShopUI();
+      enqueueProgressMutation(
+        shopKey,
+        () => ({}),
+        () => ({ map: {}, clearSection: true }),
+        (commitRes) => {
+          if (commitRes && commitRes.map) {
+            shopSaved = commitRes.map;
+            syncShopUI();
+          }
+        }
+      );
     });
     document.getElementById("btn-zoom-shop-poster")?.addEventListener("click", () => {
       const img = document.getElementById("shop-poster-img");
       if (!img) return;
       const mt = document.getElementById("map-modal-title");
-      if (mt) mt.textContent = "值得购物清单 · 1280 高清长图";
+      if (mt) mt.textContent = t("shop_poster_title");
       const wAttr = img.naturalWidth ? ` width="${img.naturalWidth}" height="${img.naturalHeight}"` : "";
       document.getElementById("map-modal-body").innerHTML =
-        `<img src="${img.src}"${wAttr} style="width:100%;height:auto;border-radius:10px;display:block" alt="值得购物清单放大">`;
+        `<img src="${img.src}"${wAttr} style="width:100%;height:auto;border-radius:10px;display:block" alt="${esc(t("shop_poster_title"))}">`;
       openDialog("map-modal");
     });
-    updateShopStats();
+    syncShopUI();
 
     // ---------- 9. Solo 2-in-1 Drawer (Web Locks Ledger + FX + Trip-Pack/v1 Export) ----------
     (() => {
@@ -1878,26 +2162,45 @@
       const fxRate = () => (fxOverride ? String(fxOverride.rate) : fxDefault);
       const hasFx = () => LOCAL === BASE || Boolean(parseDec(fxRate()) && parseDec(fxRate()).n > 0n);
 
-      let state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+      let state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
       let degradedWarnText = "";
+      const isStorageUnreadableState = (st) =>
+        Boolean(st && st._corrupt && st._corruptCode === "storage_unreadable");
       function syncCorruptBanner() {
         const blocked = ledgerMod.isStateBlocked(state);
+        const storageUnreadable = isStorageUnreadableState(state);
+        const genuineCorrupt = blocked && !storageUnreadable;
         const rawBtn = $("sl-export-raw");
         const expBtn = $("sl-export");
         const packBtn = $("sl-export-pack");
         const addBtn = $("sl-add");
         const impBtn = $("sl-import");
+        if (genuineCorrupt && ledgerStorage && typeof ledgerStorage.markCorrupt === "function") {
+          ledgerStorage.markCorrupt(state._corruptCode || "corrupt_ledger");
+        }
         if (blocked) {
-          showStorageWarn(state._corruptError || "本机账本存储异常，已停止写入，请先导出原始备份。");
-          if (rawBtn) rawBtn.hidden = false;
+          showStorageWarn(
+            storageUnreadable
+              ? t("storage_session_only")
+              : state._corruptError || t("storage_corrupt")
+          );
+          if (rawBtn) rawBtn.hidden = !genuineCorrupt;
         } else {
           if (rawBtn) rawBtn.hidden = true;
         }
-        [expBtn, packBtn, addBtn, impBtn].forEach((b) => {
+        // Keep ledger mutations & ledger-only draft export blocked whenever ledger state is unreadable or corrupt;
+        // keep Export Trip Pack & Import enabled for progress-only backup/restore when storage is merely unreadable.
+        [expBtn, addBtn].forEach((b) => {
           if (!b) return;
           b.disabled = blocked;
           b.setAttribute("aria-disabled", String(blocked));
         });
+        [packBtn, impBtn].forEach((b) => {
+          if (!b) return;
+          b.disabled = genuineCorrupt;
+          b.setAttribute("aria-disabled", String(genuineCorrupt));
+        });
+        renderStorageBanner();
       }
       function showStorageWarn(msg) {
         const w = $("sl-storage-warn");
@@ -1907,7 +2210,7 @@
         w.hidden = !txt;
       }
       window.__travelRefreshLedgerUI = () => {
-        state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+        state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         syncCorruptBanner();
         renderLedger();
       };
@@ -1927,8 +2230,8 @@
         if (!sel) return;
         const opts = state.events.filter((e) => e.kind === "expense" && refundedOf(e.event_id) < e.amount_minor).slice().reverse();
         sel.innerHTML = opts.length
-          ? opts.map((e) => `<option value="${esc(e.event_id)}">${esc(e.category)} · ${esc(fmt(e.amount_minor - refundedOf(e.event_id), e.currency))}${e.note ? " · " + esc(e.note) : ""}</option>`).join("")
-          : '<option value="">暂无可退款的支出</option>';
+          ? opts.map((e) => `<option value="${esc(e.event_id)}">${esc(catLabel(e.category))} · ${esc(fmt(e.amount_minor - refundedOf(e.event_id), e.currency))}${e.note ? " · " + esc(e.note) : ""}</option>`).join("")
+          : `<option value="">${esc(t("ledger_no_refund_targets"))}</option>`;
         if (preferId && opts.some((e) => e.event_id === preferId)) sel.value = preferId;
         syncRefundCurrency();
       }
@@ -1957,20 +2260,20 @@
         let category = formCat;
         if (formKind === "refund") {
           const target = byId()[$("sl-refund-target")?.value || ""];
-          if (!target) { setErr("请选择要退款的原支出"); return; }
+          if (!target) { setErr(t("ledger_err_pick_refund")); return; }
           cur = target.currency;
           reverses = target.event_id;
           category = target.category;
           const amtR = toMinor($("sl-amount").value, cur);
           const remain = target.amount_minor - refundedOf(target.event_id);
-          if (!amtR || amtR <= 0) { setErr(`请输入正确退款金额（${cur} 最多 ${digits(cur)} 位小数）`); return; }
-          if (amtR > remain) { setErr(`退款不能超过原支出剩余 ${fmt(remain, cur)}`); return; }
+          if (!amtR || amtR <= 0) { setErr(t("ledger_err_bad_refund_amount", { cur, digits: digits(cur) })); return; }
+          if (amtR > remain) { setErr(t("ledger_err_refund_over", { remain: fmt(remain, cur) })); return; }
         }
         const amt = toMinor($("sl-amount").value, cur);
-        if (!amt || amt <= 0) { setErr(`请输入正确金额（${cur} 最多 ${digits(cur)} 位小数）`); return; }
+        if (!amt || amt <= 0) { setErr(t("ledger_err_bad_amount", { cur, digits: digits(cur) })); return; }
         const fx = cur === BASE ? "1" : fxRate();
         if (cur !== BASE && (!parseDec(fx) || parseDec(fx).n === 0n)) {
-          setErr(`当前缺少 ${cur}→${BASE} 汇率，请先在「汇率退税」页填入汇率后再记外币，或改用 ${BASE} 记账`);
+          setErr(t("ledger_err_no_fx", { cur, base: BASE }));
           return;
         }
         const ev = {
@@ -1988,19 +2291,19 @@
           reverses_event_id: reverses,
           source: "mobile_draft",
         };
-        const res = await ledgerMod.commitLedgerMutation(localStorage, KEY, ledgerCfg, { type: "add", event: ev });
-        state = res.state || ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+        const res = await ledgerMod.commitLedgerMutation(ledgerStorage, KEY, ledgerCfg, { type: "add", event: ev });
+        state = res.state || ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         if (res.degraded && res.degradedReason) degradedWarnText = res.degradedReason;
         syncCorruptBanner();
         if (res.blocked || res.storageError) {
           showStorageWarn(res.error);
-          setErr(res.error || "已停止写入以防覆盖旧账");
+          setErr(res.error || t("storage_corrupt"));
           renderLedger();
           return;
         }
         showStorageWarn("");
         if (!res.ok) {
-          setErr(res.error || "保存失败");
+          setErr(res.error || t("ledger_err_save_fail"));
           renderLedger();
           return;
         }
@@ -2009,7 +2312,7 @@
         setErr("");
         if (formKind === "refund") setKind("expense");
         renderLedger();
-        showToast(`已记${ev.kind === "refund" ? "退款" : "一笔"}：${fmt(amt, cur)}`);
+        showToast(ev.kind === "refund" ? t("ledger_saved_refund", { amt: fmt(amt, cur) }) : t("ledger_saved_expense", { amt: fmt(amt, cur) }));
       }
 
       function renderLedger() {
@@ -2027,11 +2330,11 @@
         }
         const net = spent - refunded;
         $("sl-net-base").textContent = fmt(net, BASE);
-        const unconvTxt = unconvCount ? ` · 另有 ${unconvCount} 笔缺汇率未折算` : "";
+        const unconvTxt = unconvCount ? t("ledger_unconv_tail", { n: unconvCount }) : "";
         $("sl-net-local").textContent =
           (LOCAL !== BASE
-            ? `其中当地币净支出 ${fmt(localNet, LOCAL)} · 实付 ${fmt(spent, BASE)} · 退款 ${fmt(refunded, BASE)}`
-            : `实付 ${fmt(spent, BASE)} · 退款 ${fmt(refunded, BASE)}`) + unconvTxt;
+            ? t("ledger_net_local", { local: fmt(localNet, LOCAL), spent: fmt(spent, BASE), refunded: fmt(refunded, BASE) })
+            : t("ledger_net_base_only", { spent: fmt(spent, BASE), refunded: fmt(refunded, BASE) })) + unconvTxt;
         const bud = meta.budget || {};
         const toBase = (v) =>
           v == null ? null : bud.currency === BASE ? v : bud.currency === LOCAL && hasFx() ? convMinor(v, LOCAL, fxRate(), BASE) : null;
@@ -2042,16 +2345,17 @@
           bar.hidden = false;
           bar.classList.toggle("over", net > bMax);
           bar.firstElementChild.style.width = Math.min(100, pct) + "%";
-          $("sl-budget-txt").textContent = `预算 ${fmt(bMin || bMax, BASE)}${bMin && bMin !== bMax ? "–" + fmt(bMax, BASE).replace(BASE + " ", "") : ""} · 已用 ${pct}%${net > bMax ? " · 已超预算" : ""}`;
+          const budRange = `${fmt(bMin || bMax, BASE)}${bMin && bMin !== bMax ? "–" + fmt(bMax, BASE).replace(BASE + " ", "") : ""}`;
+          $("sl-budget-txt").textContent = t("ledger_budget_used", { range: budRange, pct }) + (net > bMax ? t("ledger_budget_over") : "");
         } else {
           bar.hidden = true;
-          $("sl-budget-txt").textContent = "未设置本币预算区间";
+          $("sl-budget-txt").textContent = t("ledger_budget_none");
         }
-        $("sl-cats").innerHTML = Object.entries(cats).filter(([, v]) => v !== 0).map(([c, v]) => `<span class="sl-chip">${esc(c)} ${esc(fmt(v, BASE))}</span>`).join("");
+        $("sl-cats").innerHTML = Object.entries(cats).filter(([, v]) => v !== 0).map(([c, v]) => `<span class="sl-chip">${esc(catLabel(c))} ${esc(fmt(v, BASE))}</span>`).join("");
         $("sl-count").textContent = String(state.events.length);
         const list = $("sl-list");
         if (!state.events.length) {
-          list.innerHTML = '<li class="sl-empty">还没有记录，先记一笔吧。</li>';
+          list.innerHTML = `<li class="sl-empty">${esc(t("ledger_empty"))}</li>`;
           return;
         }
         const referenced = new Set(state.events.filter((e) => e.kind === "refund").map((e) => e.reverses_event_id));
@@ -2065,13 +2369,14 @@
               const d = new Date(ev.ts);
               return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
             })();
-            const title = isR ? `退款 · ${(idx[ev.reverses_event_id] || {}).category || ev.category}` : ev.category;
+            const rawCat = isR ? ((idx[ev.reverses_event_id] || {}).category || ev.category) : ev.category;
+            const title = isR ? t("ledger_refund_prefix", { cat: catLabel(rawCat) }) : catLabel(rawCat);
             const sub = [when, ev.note].filter(Boolean).join(" · ");
             const bVal = baseOf(ev);
-            const baseTxt = ev.currency !== BASE ? `<small>${bVal == null ? "缺汇率未折算" : "≈ " + esc(fmt(bVal, BASE))}</small>` : "";
+            const baseTxt = ev.currency !== BASE ? `<small>${bVal == null ? esc(t("ledger_no_fx_short")) : "≈ " + esc(fmt(bVal, BASE))}</small>` : "";
             const acts = [
-              !isR && remain > 0 ? `<button type="button" class="sl-mini" data-sl-refund="${esc(ev.event_id)}">退款</button>` : "",
-              !referenced.has(ev.event_id) ? `<button type="button" class="sl-mini danger" data-sl-undo="${esc(ev.event_id)}">撤销</button>` : "",
+              !isR && remain > 0 ? `<button type="button" class="sl-mini" data-sl-refund="${esc(ev.event_id)}">${esc(t("ledger_refund_btn"))}</button>` : "",
+              !referenced.has(ev.event_id) ? `<button type="button" class="sl-mini danger" data-sl-undo="${esc(ev.event_id)}">${esc(t("ledger_undo_btn"))}</button>` : "",
             ].join("");
             return (
               `<li class="sl-item${isR ? " is-refund" : ""}"><div class="sl-item-main"><strong>${esc(title)}</strong><small>${esc(sub)}</small></div>` +
@@ -2094,22 +2399,22 @@
       }
 
       function exportDraft() {
-        state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+        state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         syncCorruptBanner();
         if (ledgerMod.isStateBlocked(state)) {
-          const msg = state._corruptError || "本机账本存储异常，已禁止导出常规草稿，请改用「导出原始备份」。";
+          const msg = state._corruptError || t("storage_corrupt");
           setErr(msg);
-          showToast("账本异常，已禁止常规导出，请先导出原始备份");
+          showToast(t("ledger_corrupt_export_toast"));
           return;
         }
         const payload = ledgerMod.exportLedgerDraft(state, ledgerCfg);
         triggerDownloadJson(payload, "solo-ledger-draft.json");
-        showToast(`已导出 ${state.events.length} 条记录`);
+        showToast(t("ledger_export_ok", { n: state.events.length }));
       }
 
       function exportRawBackup() {
         let raw = "";
-        try { raw = localStorage.getItem(KEY) || ""; } catch (_) { raw = (state && state._corruptRaw) || ""; }
+        try { raw = ledgerStorage.getItem(KEY) || ""; } catch (_) { raw = (state && state._corruptRaw) || ""; }
         const blob = new Blob([String(raw)], { type: "text/plain;charset=utf-8" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2117,20 +2422,16 @@
         document.body.appendChild(a);
         a.click();
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
-        showToast("已导出本机原始账本备份");
+        showToast(t("ledger_raw_backup_ok"));
       }
 
       function collectCurrentTripPack() {
-        // Re-read ALL latest localStorage slices so edits in other tabs are never missed
-        state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
-        let latestDone = doneStops;
-        let latestMeals = mealChoices;
-        let latestShop = shopSaved;
-        let latestFlown = flownSaved;
-        try { const d = JSON.parse(localStorage.getItem(doneKey) || "null"); if (d && typeof d === "object") latestDone = d; } catch (_) {}
-        try { const m = JSON.parse(localStorage.getItem(mealChoiceKey) || "null"); if (m && typeof m === "object") latestMeals = m; } catch (_) {}
-        try { const s = JSON.parse(localStorage.getItem(shopKey) || "null"); if (s && typeof s === "object") latestShop = s; } catch (_) {}
-        try { const f = JSON.parse(localStorage.getItem(flownKey) || "null"); if (f && typeof f === "object") latestFlown = f; } catch (_) {}
+        // Re-read ALL latest durable slices + replay any local pending entry deltas so concurrent tabs are never missed
+        state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
+        const latestDone = readEffectiveMap(doneKey, doneStops);
+        const latestMeals = readEffectiveMap(mealChoiceKey, mealChoices);
+        const latestShop = readEffectiveMap(shopKey, shopSaved);
+        const latestFlown = readEffectiveMap(flownKey, flownSaved);
 
         const checkins = [];
         document.querySelectorAll('.tl-item[data-item-kind="stop"]').forEach((card) => {
@@ -2196,6 +2497,7 @@
           baseCurrency: BASE,
           draftSchema: DRAFT_SCHEMA,
           ledgerState: state,
+          allowOmittedLedger: isStorageUnreadableState(state),
           checkins,
           mealChoices: mealOut,
           purchases,
@@ -2205,59 +2507,279 @@
       }
 
       function exportTripPack() {
-        state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+        state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         syncCorruptBanner();
-        if (ledgerMod.isStateBlocked(state)) {
-          const msg = state._corruptError || "本机账本存储异常，已禁止导出回家包，请改用「导出原始备份」。";
+        const storageUnreadable = isStorageUnreadableState(state);
+        if (ledgerMod.isStateBlocked(state) && !storageUnreadable) {
+          const msg = state._corruptError || t("export_pack_blocked");
           setErr(msg);
-          showToast("账本异常，已禁止导出回家包，请先导出原始备份");
+          showToast(t("export_pack_blocked"));
           return;
         }
         const pack = collectCurrentTripPack();
-        triggerDownloadJson(pack, "trip-pack.json");
-        showToast(
-          `已导出回家包：${pack.ledger.events.length} 笔账 · ${pack.checkins.length} 打卡 · ${pack.meal_choices.length} 选餐 · ${pack.purchases.length} 手信`
-        );
+        triggerDownloadJson(pack, pack.ledger === null ? "trip-pack-progress.json" : "trip-pack.json");
+        if (pack.ledger === null) {
+          showToast(
+            t("export_pack_progress_only_ok", {
+              checkins: pack.checkins.length,
+              meals: pack.meal_choices.length,
+              purchases: pack.purchases.length,
+            })
+          );
+        } else {
+          showToast(
+            t("export_pack_ok", {
+              events: pack.ledger.events.length,
+              checkins: pack.checkins.length,
+              meals: pack.meal_choices.length,
+              purchases: pack.purchases.length,
+            })
+          );
+        }
       }
 
       // Expose test hook for Playwright / verify_handbook inspection without polluting UI
       window.__travelExportTripPack = collectCurrentTripPack;
       window.__travelLedgerCommit = (op, opts) =>
-        ledgerMod.commitLedgerMutation(localStorage, KEY, ledgerCfg, op, opts);
+        ledgerMod.commitLedgerMutation(ledgerStorage, KEY, ledgerCfg, op, opts);
 
       async function importDraft(text) {
-        let data;
-        try { data = JSON.parse(text); } catch (_) { setErr("导入失败：不是合法 JSON"); showToast("导入失败：不是合法 JSON"); return; }
-        const incoming = Array.isArray(data) ? data : (data && Array.isArray(data.events) ? data.events : null);
-        if (!incoming) { setErr("导入失败：缺少 events 数组"); showToast("导入失败：缺少 events 数组"); return; }
-        const draftTid = data && !Array.isArray(data) && data.trip_id != null ? String(data.trip_id).trim() : "";
-        if (!ledgerMod.isAllowedTripId(draftTid, ledgerCfg.tripId, legacyTripIds)) {
-          const msg = `导入失败：草稿行程 ID（${draftTid}）与当前行程（${ledgerCfg.tripId}）不匹配`;
+        const parsed = tripPackMod
+          ? tripPackMod.parseImportPayload(text, {
+              tripId: ledgerCfg.tripId,
+              legacyTripIds,
+              baseCurrency: BASE,
+              isAllowedTripId: ledgerMod.isAllowedTripId,
+            })
+          : null;
+        if (!parsed || !parsed.ok) {
+          const code = parsed ? parsed.code : "bad_json";
+          let msg = t("import_bad_json");
+          if (code === "missing_data") msg = t("import_missing_data");
+          else if (code === "malformed_progress_section") msg = t("import_malformed_progress", { section: parsed.section || "" });
+          else if (code === "trip_id_mismatch") msg = t("import_tid_mismatch", { got: parsed.got, expected: parsed.expected });
+          else if (code === "currency_mismatch") msg = t("import_cur_mismatch", { got: parsed.got, expected: parsed.expected });
           setErr(msg);
           showToast(msg);
-          return;
+          return { ok: false, error: msg, code };
         }
-        if (data && !Array.isArray(data) && data.base_currency && data.base_currency !== BASE) {
-          const msg = `导入失败：草稿本币 ${data.base_currency} ≠ ${BASE}`;
-          setErr(msg);
-          showToast(msg);
-          return;
+        const skipLedgerCommit = parsed.kind === "trip-pack" && Boolean(parsed.ledgerOmitted);
+        let st = { added: 0, skipped: 0, conflicts: 0, invalid: 0 };
+        if (!skipLedgerCommit) {
+          const res = await ledgerMod.commitLedgerMutation(ledgerStorage, KEY, ledgerCfg, {
+            type: "import",
+            events: parsed.ledgerEvents,
+            allowRestoreDeleted: true,
+          });
+          state = res.state || ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
+          if (res.degraded && res.degradedReason) degradedWarnText = res.degradedReason;
+          syncCorruptBanner();
+          if (res.blocked || res.storageError) {
+            showStorageWarn(res.error);
+            setErr(res.error || t("import_blocked"));
+            renderLedger();
+            return { ok: false, error: res.error || t("import_blocked") };
+          }
+          showStorageWarn("");
+          setErr("");
+          renderLedger();
+          st = res.stats || st;
+        } else {
+          setErr("");
         }
-        const res = await ledgerMod.commitLedgerMutation(localStorage, KEY, ledgerCfg, {
-          type: "import",
-          events: incoming,
-          allowRestoreDeleted: true,
-        });
-        state = res.state || ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
-        if (res.degraded && res.degradedReason) degradedWarnText = res.degradedReason;
-        syncCorruptBanner();
-        if (res.blocked || res.storageError) { showStorageWarn(res.error); setErr(res.error || "导入被阻断"); renderLedger(); return; }
-        showStorageWarn("");
-        setErr("");
-        renderLedger();
-        const st = res.stats || { added: 0, skipped: 0, conflicts: 0, invalid: 0 };
-        showToast(`导入 ${st.added} 条 · 跳过重复 ${st.skipped} · 冲突 ${st.conflicts} · 无效 ${st.invalid}`);
+
+        // Full or progress-only trip-pack/v1 portable restore: coordinated strict durable merge under per-trip lock
+        if (parsed.kind === "trip-pack") {
+          const knownStopsExact = new Map();
+          const stopBareCounts = Object.create(null);
+          const stopBareTarget = Object.create(null);
+          document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+            const sk = c.dataset.stopKey;
+            const sid = c.dataset.stopId;
+            if (sk) knownStopsExact.set(sk, sk);
+            if (sid) {
+              stopBareCounts[sid] = (stopBareCounts[sid] || 0) + 1;
+              stopBareTarget[sid] = sk;
+            }
+          });
+          const resolveStopKey = (k) => {
+            if (knownStopsExact.has(k)) return knownStopsExact.get(k);
+            return stopBareCounts[k] === 1 ? stopBareTarget[k] : null;
+          };
+
+          const knownMealsExact = new Map();
+          const mealBareCounts = Object.create(null);
+          const mealBareTarget = Object.create(null);
+          document.querySelectorAll('.meal-card[data-meal-key]').forEach((c) => {
+            const mk = c.dataset.mealKey;
+            const mid = c.dataset.mealId;
+            if (mk) knownMealsExact.set(mk, mk);
+            if (mid) {
+              mealBareCounts[mid] = (mealBareCounts[mid] || 0) + 1;
+              mealBareTarget[mid] = mk;
+            }
+          });
+          const resolveMealKey = (k) => {
+            if (knownMealsExact.has(k)) return knownMealsExact.get(k);
+            return mealBareCounts[k] === 1 ? mealBareTarget[k] : null;
+          };
+
+          const knownItems = new Set(shopBoxes.map((cb) => cb.dataset.shopChk).filter(Boolean));
+          const resolveItemKey = knownItems.size ? (id) => (knownItems.has(id) ? id : null) : null;
+          const knownFlights = new Set(
+            [...document.querySelectorAll('input[data-flown-flight]')].map((cb) => cb.dataset.flownFlight).filter(Boolean)
+          );
+          const resolveFlightKey = knownFlights.size ? (id) => (knownFlights.has(id) ? id : null) : null;
+
+          const runRestore = () =>
+            tripPackMod.commitProgressRestoreLocked(
+              localStorage,
+              {
+                doneKey,
+                mealChoiceKey,
+                shopKey,
+                flownKey,
+                lockName: progressLockName,
+              },
+              parsed,
+              {
+                resolveStopKey,
+                resolveMealKey,
+                resolveItemKey,
+                resolveFlightKey,
+                pendingDeltas: pendingProgressDeltas,
+                currentMaps: { doneStops, mealChoices, shopSaved, flownSaved },
+              }
+            );
+          const restorePromise = progressCommitChain.then(runRestore, runRestore);
+          progressCommitChain = restorePromise.catch(() => {});
+          const progRes = await restorePromise;
+
+          doneStops = progRes.doneMap;
+          document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+            syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+          });
+
+          mealChoices = progRes.mealChoices;
+          document.querySelectorAll('.meal-card[data-meal-key]').forEach((c) => applyMealState(c.dataset.mealKey));
+
+          shopSaved = progRes.shopBought;
+          syncShopUI();
+
+          flownSaved = progRes.flownSaved;
+          document.querySelectorAll('input[data-flown-flight]').forEach((cb) => {
+            cb.checked = Boolean(flownSaved[cb.dataset.flownFlight]);
+          });
+
+          updateDayProgress();
+          renderStorageBanner();
+
+          const progInvTotal = (progRes.invalid && progRes.invalid.total) || 0;
+          const progUnresTotal = (progRes.unresolved && progRes.unresolved.total) || 0;
+          const totalInvalid = (st.invalid || 0) + progInvTotal;
+          const totalConflicts = st.conflicts || 0;
+          const totalDuplicates = st.skipped || 0;
+          const partial = Boolean(totalConflicts > 0 || totalInvalid > 0 || progUnresTotal > 0);
+          const summaryStats = {
+            added: st.added || 0,
+            duplicates: totalDuplicates,
+            skipped: totalDuplicates,
+            conflicts: totalConflicts,
+            invalid: totalInvalid,
+            ledgerInvalid: st.invalid || 0,
+            progressInvalid: progInvTotal,
+            unresolved: progUnresTotal,
+            unresolvedDetails: progRes.unresolved || { checkins: [], meals: [], purchases: [], flown: [], total: 0 },
+            checkins: progRes.applied.checkins,
+            meals: progRes.applied.meals,
+            purchases: progRes.applied.purchases,
+            flown: progRes.applied.flown,
+          };
+
+          if (!progRes.persisted) {
+            const warnMsg = t("import_persist_warn");
+            showStorageWarn(warnMsg);
+            setErr(warnMsg);
+            showToast(warnMsg);
+            return {
+              ok: false,
+              storageError: true,
+              partial: true,
+              kind: "trip-pack",
+              ledgerOmitted: skipLedgerCommit,
+              error: warnMsg,
+              persistErrors: progRes.persistErrors,
+              added: summaryStats.added,
+              duplicates: summaryStats.duplicates,
+              conflicts: summaryStats.conflicts,
+              invalid: summaryStats.invalid,
+              unresolved: summaryStats.unresolved,
+              checkins: summaryStats.checkins,
+              meals: summaryStats.meals,
+              purchases: summaryStats.purchases,
+              flown: summaryStats.flown,
+              stats: summaryStats,
+            };
+          }
+
+          let toastMsg;
+          if (skipLedgerCommit) {
+            toastMsg = partial
+              ? t("import_partial_pack_progress_only", summaryStats)
+              : t("import_done_pack_progress_only", summaryStats);
+          } else if (partial) {
+            toastMsg = t("import_partial_pack", summaryStats);
+          } else {
+            toastMsg = t("import_done_pack", summaryStats);
+          }
+          if (partial) {
+            setErr(toastMsg);
+          } else {
+            setErr("");
+          }
+          showToast(toastMsg);
+          return {
+            ok: true,
+            partial,
+            kind: "trip-pack",
+            ledgerOmitted: skipLedgerCommit,
+            added: summaryStats.added,
+            duplicates: summaryStats.duplicates,
+            conflicts: summaryStats.conflicts,
+            invalid: summaryStats.invalid,
+            unresolved: summaryStats.unresolved,
+            checkins: summaryStats.checkins,
+            meals: summaryStats.meals,
+            purchases: summaryStats.purchases,
+            flown: summaryStats.flown,
+            stats: summaryStats,
+          };
+        }
+        const draftPartial = Boolean((st.conflicts || 0) > 0 || (st.invalid || 0) > 0);
+        const draftStats = {
+          added: st.added || 0,
+          duplicates: st.skipped || 0,
+          skipped: st.skipped || 0,
+          conflicts: st.conflicts || 0,
+          invalid: st.invalid || 0,
+          unresolved: 0,
+        };
+        const draftMsg = draftPartial ? t("import_partial_draft", draftStats) : t("import_done_draft", draftStats);
+        if (draftPartial) setErr(draftMsg);
+        showToast(draftMsg);
+        return {
+          ok: true,
+          partial: draftPartial,
+          kind: "ledger-draft",
+          added: draftStats.added,
+          duplicates: draftStats.duplicates,
+          conflicts: draftStats.conflicts,
+          invalid: draftStats.invalid,
+          unresolved: 0,
+          stats: draftStats,
+        };
       }
+      window.__travelImportPayload = importDraft;
 
       // FX / tax-free / tip
       function renderFxMeta() {
@@ -2265,9 +2787,17 @@
         if (rateEl && document.activeElement !== rateEl) rateEl.value = fxRate();
         const m = $("fx-asof");
         if (m) {
-          if (fxOverride) m.textContent = fxDefault ? `已改用本机汇率（设于 ${fxOverride.as_of || ""}）· 默认 1 ${LOCAL} = ${fxDefault} ${BASE}` : `已改用本机汇率（设于 ${fxOverride.as_of || ""}）`;
-          else if (!fxDefault && LOCAL !== BASE) m.textContent = `未配置 ${LOCAL}→${BASE} 汇率，请先手动输入 1 ${LOCAL} = ? ${BASE}（不会默认按 1:1 折算）`;
-          else m.textContent = tf.fx_as_of ? `汇率日期 ${tf.fx_as_of}${tf.inferred ? " · 参考值，出行前复核" : ""}` : "参考汇率（推算值，出行前请复核；可直接改成当天汇率）";
+          if (fxOverride) {
+            m.textContent = fxDefault
+              ? t("fx_override_with_def", { date: fxOverride.as_of || "", local: LOCAL, rate: fxDefault, base: BASE })
+              : t("fx_override_only", { date: fxOverride.as_of || "" });
+          } else if (!fxDefault && LOCAL !== BASE) {
+            m.textContent = t("fx_missing", { local: LOCAL, base: BASE });
+          } else {
+            m.textContent = tf.fx_as_of
+              ? (tf.inferred ? t("fx_asof_inferred", { date: tf.fx_as_of }) : t("fx_asof", { date: tf.fx_as_of }))
+              : t("fx_inferred_default");
+          }
         }
         const reset = $("fx-reset");
         if (reset) reset.disabled = !fxOverride;
@@ -2295,9 +2825,12 @@
         const rate = parseDec(tf.tax_rate_pct) || { n: 0n, s: 0 };
         const feePct = String(tf.handling_fee_pct || "0");
         const basisIncl = String(tf.threshold_basis || "tax_inclusive") !== "tax_exclusive";
+        const thrTxt = thr
+          ? t("tf_thr_min", { amt: fmt(thr, LOCAL), basis: basisIncl ? t("tf_basis_incl") : t("tf_basis_excl") })
+          : t("tf_thr_none");
         $("tf-rule").textContent = [
-          rate.n > 0n ? `规则：${thr ? "满 " + fmt(thr, LOCAL) + (basisIncl ? "（含税）" : "（未税）") : "无金额门槛"} · 税率 ${tf.tax_rate_pct}% · 手续费 ${feePct}%（按含税价）` : "当地无消费税退税",
-          tf.inferred ? "推算规则，以门店与官方现行规定为准" : tf.verified_at ? `核实于 ${tf.verified_at}` : "",
+          rate.n > 0n ? t("tf_rule_fmt", { thr: thrTxt, rate: tf.tax_rate_pct, fee: feePct }) : t("tf_no_tax"),
+          tf.inferred ? t("tf_inferred") : tf.verified_at ? t("tf_verified", { date: tf.verified_at }) : "",
           tf.note || "",
         ].filter(Boolean).join(" · ");
         const p = toMinor($("tf-price").value, LOCAL);
@@ -2305,7 +2838,7 @@
         const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
         if (!p) {
           status.className = "tf-status";
-          status.textContent = "输入货架价即可判断是否达免税门槛";
+          status.textContent = t("tf_prompt");
           ["tf-incl", "tf-tax", "tf-fee", "tf-refund", "tf-net"].forEach((id) => set(id, "—"));
           return;
         }
@@ -2318,9 +2851,9 @@
         const met = rate.n > 0n && cmp >= thr;
         const fee = met ? pctOf(incl, feePct) : 0;
         const refund = met ? Math.max(0, tax - fee) : 0;
-        if (rate.n === 0n) { status.className = "tf-status short"; status.textContent = "当地无消费税可退"; }
-        else if (met) { status.className = "tf-status met"; status.textContent = "已达免税门槛 · 可申请退税"; }
-        else { status.className = "tf-status short"; status.textContent = `还差 ${fmt(thr - cmp, LOCAL)} 达免税门槛`; }
+        if (rate.n === 0n) { status.className = "tf-status short"; status.textContent = t("tf_no_tax_status"); }
+        else if (met) { status.className = "tf-status met"; status.textContent = t("tf_met"); }
+        else { status.className = "tf-status short"; status.textContent = t("tf_short", { diff: fmt(thr - cmp, LOCAL) }); }
         set("tf-incl", withBase(incl));
         set("tf-tax", fmt(tax, LOCAL));
         set("tf-fee", met ? "−" + fmt(fee, LOCAL) : "—");
@@ -2333,7 +2866,7 @@
         const bill = toMinor($("tip-bill").value, LOCAL);
         if (!bill) { $("tip-out").textContent = "—"; return; }
         const tip = pctOf(bill, tipPct);
-        $("tip-out").textContent = `小费 ${fmt(tip, LOCAL)} · 合计 ${withBase(bill + tip)}`;
+        $("tip-out").textContent = t("tip_out", { tip: fmt(tip, LOCAL), total: withBase(bill + tip) });
       }
       function renderFx() { renderFxMeta(); renderTaxFree(); renderTip(); }
 
@@ -2363,7 +2896,7 @@
       let opener = null;
       function openTools(trigger) {
         opener = trigger || document.activeElement;
-        state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+        state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         syncCorruptBanner();
         renderLedger();
         renderFx();
@@ -2384,7 +2917,7 @@
 
       window.addEventListener("storage", (e) => {
         if (e.key === KEY) {
-          state = ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+          state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
           syncCorruptBanner();
           renderLedger();
         }
@@ -2395,6 +2928,9 @@
       dlg.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => setKind(b.dataset.kind)));
       $("sl-refund-target")?.addEventListener("change", syncRefundCurrency);
       const catBtns = [...dlg.querySelectorAll("#sl-cats-pick .sl-cat")];
+      catBtns.forEach((b) => {
+        if (b.dataset.cat) b.textContent = catLabel(b.dataset.cat);
+      });
       function pickCat(btn, focus) {
         formCat = btn.dataset.cat;
         catBtns.forEach((c) => { const on = c === btn; c.setAttribute("aria-checked", String(on)); c.tabIndex = on ? 0 : -1; });
@@ -2423,16 +2959,16 @@
         const ub = e.target.closest("[data-sl-undo]");
         if (ub) {
           const id = ub.dataset.slUndo;
-          const res = await ledgerMod.commitLedgerMutation(localStorage, KEY, ledgerCfg, { type: "undo", eventId: id });
-          state = res.state || ledgerMod.loadStateFromStorage(localStorage, KEY, ledgerCfg);
+          const res = await ledgerMod.commitLedgerMutation(ledgerStorage, KEY, ledgerCfg, { type: "undo", eventId: id });
+          state = res.state || ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
           if (res.degraded && res.degradedReason) degradedWarnText = res.degradedReason;
           syncCorruptBanner();
-          if (res.blocked || res.storageError) { showStorageWarn(res.error); setErr(res.error || "撤销被阻断"); renderLedger(); return; }
+          if (res.blocked || res.storageError) { showStorageWarn(res.error); setErr(res.error || t("ledger_err_undo_blocked")); renderLedger(); return; }
           showStorageWarn("");
-          if (!res.ok) { setErr(res.error || "撤销失败"); renderLedger(); return; }
+          if (!res.ok) { setErr(res.error || t("ledger_err_undo_fail")); renderLedger(); return; }
           setErr("");
           renderLedger();
-          showToast("已撤销该条（仅本机草稿；已并入账本的请记退款冲正）");
+          showToast(t("ledger_undo_ok"));
         }
       });
       $("sl-export")?.addEventListener("click", exportDraft);
@@ -2465,7 +3001,7 @@
         const rateEl = $("fx-rate");
         if (rateEl) rateEl.value = fxDefault;
         renderFx(); convLocalToBase();
-        showToast(fxDefault ? `已恢复默认汇率 1 ${LOCAL} = ${fxDefault} ${BASE}` : "已清除自定义汇率");
+        showToast(fxDefault ? t("fx_reset_default", { local: LOCAL, rate: fxDefault, base: BASE }) : t("fx_cleared"));
       });
       $("fx-local")?.addEventListener("input", convLocalToBase);
       $("fx-base")?.addEventListener("input", convBaseToLocal);
@@ -2479,22 +3015,56 @@
       );
     })();
 
-    // Deep-link hash navigation + Back/Forward
+    // Cross-tab progress synchronization via storage events (preserving any unpersisted local entry deltas)
+    window.addEventListener("storage", (e) => {
+      const k = e ? e.key : null;
+      if (k === null || k === doneKey) {
+        doneStops = readEffectiveMap(doneKey, doneStops);
+        document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
+          syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+        });
+        updateDayProgress();
+      }
+      if (k === null || k === mealChoiceKey) {
+        mealChoices = readEffectiveMap(mealChoiceKey, mealChoices);
+        document.querySelectorAll('.meal-card[data-meal-key]').forEach((c) => applyMealState(c.dataset.mealKey));
+        updateDayProgress();
+      }
+      if (k === null || k === shopKey) {
+        shopSaved = readEffectiveMap(shopKey, shopSaved);
+        syncShopUI();
+      }
+      if (k === null || k === flownKey) {
+        flownSaved = readEffectiveMap(flownKey, flownSaved);
+        document.querySelectorAll('input[data-flown-flight]').forEach((cb) => {
+          cb.checked = Boolean(flownSaved[cb.dataset.flownFlight]);
+        });
+      }
+    });
+
+    // Deep-link hash navigation + Back/Forward (router.js guarantees #day-1/#main-content never blank the page)
+    const pageIds = pages.map((p) => p.id);
     function syncFromHash() {
-      const h = (location.hash || "").slice(1);
-      if (!h) { showPage("overview"); return; }
-      if (h.startsWith("prep-")) {
-        showPage("prep");
-        setTimeout(() => document.getElementById(h)?.scrollIntoView({ behavior: smoothScrollMode(), block: "start" }), 60);
-      } else if (h.startsWith("shop-")) {
-        showPage("shopping");
-        setTimeout(() => document.getElementById(h)?.scrollIntoView({ behavior: smoothScrollMode(), block: "start" }), 60);
-      } else if (h.startsWith("d") && h.includes("-")) {
-        const m = h.match(/^d(\d+)-/);
-        showPage(m ? `day-${m[1]}` : "overview");
-        setTimeout(() => document.getElementById(h)?.scrollIntoView({ behavior: smoothScrollMode(), block: "start" }), 60);
-      } else {
-        showPage(h);
+      const resolved = routerMod
+        ? routerMod.resolveHashTarget(location.hash, pageIds, (eid) => {
+            const el = document.getElementById(eid);
+            const pg = el ? el.closest(".page") : null;
+            return pg ? pg.id : null;
+          })
+        : { pageId: pageIds[0] || "overview", scrollTargetId: null, isSkipLink: false };
+      if (resolved.isSkipLink) {
+        const main = document.getElementById("main-content");
+        if (main) {
+          if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+          main.focus({ preventScroll: false });
+          main.scrollIntoView({ behavior: smoothScrollMode(), block: "start" });
+        }
+        return;
+      }
+      if (resolved.pageId) showPage(resolved.pageId);
+      if (resolved.scrollTargetId) {
+        const sid = resolved.scrollTargetId;
+        setTimeout(() => document.getElementById(sid)?.scrollIntoView({ behavior: smoothScrollMode(), block: "start" }), 60);
       }
     }
     window.addEventListener("hashchange", syncFromHash);
