@@ -2519,6 +2519,207 @@ class TestWave2AuditFixes(unittest.TestCase):
         self.assertEqual(attempts["n"], 2)
         self.assertTrue(lock_held_during_read and not any(lock_held_during_read), "self.lock must NOT be held during resp.read()")
 
+    def test_p1_12_fx_refund_original_currency_netting_and_unknown_total_deposit(self) -> None:
+        from decimal import Decimal
+        import openpyxl
+        from extras_export import _compute_confirmed_unpaid, export_xlsx
+        from ledger import LedgerValidationError, apply_merge_ledger, load_ledger, summarize_ledger
+
+        trip_dir = self.tmp / "trip-p1-12"
+        trip_dir.mkdir()
+        trip = {
+            "trip_id": "trp_p1_12",
+            "title": "P1-12 FX Refund & Unknown Total",
+            "region": "Japan",
+            "tax_fx_rules": {"base_currency": "CNY", "local_currency": "JPY", "fx_rate": "0.05"},
+            "budget": {"currency": "CNY", "items": [{"category": "住宿", "amount": 500}]},
+            "stays": [
+                {
+                    "id": "stay-jpy",
+                    "name": "Tokyo Hostel",
+                    "status": "已确认 · 到店付",
+                    "payment_state": "pay_at_property",
+                    "amount_minor": 10000,
+                    "currency": "JPY",
+                },
+                {
+                    "id": "stay-unknown-total",
+                    "name": "Ryokan TBD Price",
+                    "status": "已确认 · 到店付",
+                    "payment_state": "pay_at_property",
+                },
+            ],
+        }
+
+        # Pay 1,000 JPY deposit @ 0.05 (+50 CNY) + refund 1,000 JPY @ 0.04 (-40 CNY) on stay-jpy,
+        # AND pay 100 CNY deposit on stay-unknown-total (unknown total price).
+        apply_merge_ledger(trip_dir, [
+            {
+                "event_id": "dep-jpy",
+                "ts": "2027-04-01T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 1000,
+                "currency": "JPY",
+                "fx_to_base": "0.05",
+                "category": "住宿",
+                "note": "JPY deposit",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "ref-jpy",
+                "ts": "2027-04-02T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 1000,
+                "currency": "JPY",
+                "fx_to_base": "0.04",
+                "category": "其他",
+                "note": "full JPY refund at lower FX",
+                "reverses_event_id": "dep-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "dep-unk",
+                "ts": "2027-04-03T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 10000,
+                "currency": "CNY",
+                "fx_to_base": "1",
+                "category": "住宿",
+                "note": "deposit for unknown-total stay",
+                "linked_entity_id": "stay-unknown-total",
+                "source": "manual",
+            },
+        ], base_currency="CNY", expected_trip_id="trp_p1_12")
+
+        summary = summarize_ledger(load_ledger(trip_dir), trip=trip)
+        # Original-currency netting: 1000 - 1000 = 0 JPY paid -> 10000 JPY * 0.05 = 500.00 CNY (NOT 490.00!)
+        # Unknown-total stay with positive deposit MUST still be counted as unknown_count=1 (NOT skipped as 0!)
+        unpaid = _compute_confirmed_unpaid(trip, "CNY", summary)
+        self.assertEqual(unpaid["known_base_minor"], 50000)
+        self.assertEqual(unpaid["known_count"], 1)
+        self.assertEqual(unpaid["unknown_count"], 1)
+
+        # XLSX must show 500.00 known unpaid + 1 unknown-amount item (never 490.00 and never 0 for unknown-only!)
+        xlsx_p = export_xlsx(trip, self.tmp / "p1_12.xlsx", ledger_summary=summary)
+        wb = openpyxl.load_workbook(xlsx_p)
+        rows = {r[0].value: r for r in wb["预算明细"].iter_rows() if r[0].value}
+        self.assertEqual(Decimal(str(rows["已确认到店待付"][1].value)), Decimal("500.00"))
+        self.assertEqual(rows["未知金额的已确认待付项"][1].value, 1)
+
+        # Unknown-only stay with positive deposit must show "待核实", NEVER 0!
+        trip_unk_only = dict(trip, stays=[trip["stays"][1]])
+        wb_unk = openpyxl.load_workbook(export_xlsx(trip_unk_only, self.tmp / "p1_12_unk.xlsx", ledger_summary=summary))
+        rows_unk = {r[0].value: r for r in wb_unk["预算明细"].iter_rows() if r[0].value}
+        self.assertEqual(rows_unk["已确认到店待付"][1].value, "待核实")
+        self.assertEqual(rows_unk["未知金额的已确认待付项"][1].value, 1)
+
+        # Partial refund with FX drift: 2000 JPY paid @ 0.05, 500 JPY refunded @ 0.04 -> 1500 JPY paid -> 8500 JPY = 425 CNY
+        trip_dir2 = self.tmp / "trip-p1-12-partial"
+        trip_dir2.mkdir()
+        apply_merge_ledger(trip_dir2, [
+            {
+                "event_id": "dep-2",
+                "ts": "2027-04-01T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 2000,
+                "currency": "JPY",
+                "fx_to_base": "0.05",
+                "category": "住宿",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "ref-2",
+                "ts": "2027-04-02T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 500,
+                "currency": "JPY",
+                "fx_to_base": "0.04",
+                "category": "住宿",
+                "reverses_event_id": "dep-2",
+                "source": "manual",
+            },
+        ], base_currency="CNY", expected_trip_id="trp_p1_12")
+        unpaid_partial = _compute_confirmed_unpaid(
+            dict(trip, stays=[trip["stays"][0]]),
+            "CNY",
+            summarize_ledger(load_ledger(trip_dir2), trip=trip),
+        )
+        self.assertEqual(unpaid_partial["known_base_minor"], 42500)
+
+        # Cross-entity mismatched linked_entity_id on refund MUST be rejected
+        with self.assertRaises(LedgerValidationError):
+            apply_merge_ledger(trip_dir2, [{
+                "event_id": "ref-bad-entity",
+                "ts": "2027-04-03T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 100,
+                "currency": "JPY",
+                "fx_to_base": "0.05",
+                "category": "住宿",
+                "linked_entity_id": "wrong-stay",
+                "reverses_event_id": "dep-2",
+                "source": "manual",
+            }], base_currency="CNY", expected_trip_id="trp_p1_12")
+
+    def test_p1_13_iana_zoneinfo_first_etc_gmt_plus_5_and_hybrid_garbage_rejected(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        from time_calc import parse_local_datetime, parse_timezone, parse_utc_offset
+        from validator import validate_trip
+
+        # 1. Etc/GMT+5 MUST resolve via ZoneInfo FIRST to POSIX UTC-5 (NOT UTC+5!)
+        tz_pos = parse_timezone("Etc/GMT+5")
+        self.assertIsInstance(tz_pos, ZoneInfo)
+        self.assertEqual(datetime(2027, 4, 10, 12, 0, tzinfo=tz_pos).utcoffset(), timedelta(hours=-5))
+        resolved = parse_local_datetime("2027-04-10 12:00", "Etc/GMT+5")
+        self.assertTrue(resolved.ok)
+        self.assertEqual(resolved.tz_name, "Etc/GMT+5")
+        self.assertEqual(resolved.utc_dt, datetime(2027, 4, 10, 17, 0, tzinfo=timezone.utc))
+
+        tz_neg = parse_timezone("Etc/GMT-5")
+        self.assertIsInstance(tz_neg, ZoneInfo)
+        self.assertEqual(datetime(2027, 4, 10, 12, 0, tzinfo=tz_neg).utcoffset(), timedelta(hours=5))
+
+        # 2. Hybrid garbage strings MUST be rejected by BOTH parse_timezone and parse_utc_offset
+        for bad in ("Fake/Zone UTC+8", "Mars/Olympus GMT+9", "Asia/Tokyo UTC+9", "Etc/GMT+5 trailing", "UTC+9 extra"):
+            self.assertIsNone(parse_utc_offset(bad), f"parse_utc_offset should reject {bad!r}")
+            self.assertIsNone(parse_timezone(bad, allow_iata=False), f"parse_timezone should reject {bad!r}")
+
+        # 3. Validator accepts valid Etc/GMT+5 across all 3 timezone fields and rejects hybrid garbage
+        valid_trip = {
+            "title": "Etc/GMT+5 Valid",
+            "revision": "v1",
+            "home_zone": "Etc/GMT+5",
+            "days": [{
+                "day_id": "d1",
+                "date": "2027-04-10",
+                "city": "Bogota",
+                "zone": "Etc/GMT+5",
+                "stops": [{"stop_id": "s1", "name": "Center", "zone": "Etc/GMT+5"}],
+            }],
+        }
+        rep_ok = validate_trip(valid_trip)
+        self.assertFalse(any(e.code == "INVALID_TIMEZONE" for e in rep_ok.errors))
+
+        hybrid_trip = {
+            "title": "Hybrid TZ Bad",
+            "revision": "v1",
+            "home_zone": "Fake/Home UTC+8",
+            "days": [{
+                "day_id": "d1",
+                "date": "2027-04-10",
+                "city": "Tokyo",
+                "zone": "Mars/Olympus GMT+9",
+                "stops": [{"stop_id": "s1", "name": "Stop A", "zone": "Etc/GMT+5 bogus"}],
+            }],
+        }
+        rep_bad = validate_trip(hybrid_trip)
+        self.assertFalse(rep_bad.ok)
+        bad_locs = {e.location for e in rep_bad.errors if e.code == "INVALID_TIMEZONE"}
+        self.assertEqual(bad_locs, {"trip.home_zone", "days[1].zone", "days[1].stops[1].zone"})
+
 
 if __name__ == "__main__":
     unittest.main()

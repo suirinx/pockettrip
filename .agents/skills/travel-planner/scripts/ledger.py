@@ -530,6 +530,12 @@ def _plan(
                 )
                 continue
             refunded[ev["reverses_event_id"]] = already + ev["amount_minor"]
+            origin_linked = str(target.get("linked_entity_id") or "").strip()
+            if ev["linked_entity_id"] and origin_linked and ev["linked_entity_id"] != origin_linked:
+                errors.append(
+                    f"#{idx + 1}: [{ev['event_id']}] 退款关联实体 {ev['linked_entity_id']} 与原支出关联实体 {origin_linked} 不一致"
+                )
+                continue
         known[ev["event_id"]] = ev
         to_add.append(ev)
     return {
@@ -885,6 +891,7 @@ def summarize_ledger(
             "kind": kind,
             "category": cat,
             "amount_minor": amt,
+            "signed_amount_minor": sign * amt,
             "currency": cur,
             "fx_to_base": ev.get("fx_to_base", "1"),
             "base_amount_minor": b_amt,

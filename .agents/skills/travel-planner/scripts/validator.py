@@ -107,7 +107,7 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
 
     home_zone = trip.get("home_zone")
     if home_zone not in (None, ""):
-        if not isinstance(home_zone, str) or parse_timezone(home_zone, allow_iata=False) is None:
+        if not isinstance(home_zone, str) or parse_timezone(home_zone, allow_iata=False, allow_offset=False) is None:
             report.add_error("INVALID_TIMEZONE", "trip.home_zone", f"无效的出发地 IANA 时区：{home_zone!r}。")
 
     days = trip.get("days")
@@ -139,7 +139,7 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
 
         day_zone = day.get("zone")
         if day_zone not in (None, ""):
-            if not isinstance(day_zone, str) or parse_timezone(day_zone, allow_iata=False) is None:
+            if not isinstance(day_zone, str) or parse_timezone(day_zone, allow_iata=False, allow_offset=False) is None:
                 report.add_error("INVALID_TIMEZONE", f"{d_loc}.zone", f"无效的每日 IANA 时区：{day_zone!r}。")
 
         parsed = parse_day_date(day.get("date"))
@@ -177,7 +177,7 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
                 continue
             stop_zone = stop.get("zone")
             if stop_zone not in (None, ""):
-                if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=False) is None:
+                if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=False, allow_offset=False) is None:
                     report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{raw_stop_name}」的 IANA 时区无效：{stop_zone!r}。")
             sid = str(stop.get("stop_id") or "")
             if sid:

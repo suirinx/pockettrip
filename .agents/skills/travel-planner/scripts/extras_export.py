@@ -917,7 +917,10 @@ def _compute_confirmed_unpaid(
     fx_base = str(rules.get("base_currency") or "").upper()
     fx_rate = str(rules.get("fx_rate") or "").strip()
 
-    settled_entities: dict[str, int] = {}
+    # Track settled net amounts in BOTH original currency (exact netting without FX drift)
+    # and base currency per (linked_entity_id, event_currency).
+    settled_orig_by_cur: dict[str, dict[str, int]] = {}
+    settled_base_by_cur: dict[str, dict[str, int]] = {}
     if isinstance(ledger_summary, dict):
         evs = [e for e in (ledger_summary.get("events") or []) if isinstance(e, dict)]
         ev_by_id = {str(e.get("event_id") or "").strip(): e for e in evs if e.get("event_id")}
@@ -929,8 +932,19 @@ def _compute_confirmed_unpaid(
                     eid = str(origin.get("linked_entity_id") or "").strip()
             if not eid:
                 continue
-            signed = int(ev.get("signed_base_minor") or 0)
-            settled_entities[eid] = settled_entities.get(eid, 0) + signed
+            ev_cur = str(ev.get("currency") or base).strip().upper()
+            signed_base = int(ev.get("signed_base_minor") or 0)
+            if ev.get("signed_amount_minor") is not None:
+                signed_orig = int(ev.get("signed_amount_minor") or 0)
+            elif ev.get("amount_minor") is not None:
+                raw_amt = int(ev.get("amount_minor") or 0)
+                signed_orig = -raw_amt if ev.get("kind") == "refund" else raw_amt
+            else:
+                signed_orig = signed_base if ev_cur == base else 0
+            cur_map = settled_orig_by_cur.setdefault(eid, {})
+            cur_map[ev_cur] = cur_map.get(ev_cur, 0) + signed_orig
+            b_map = settled_base_by_cur.setdefault(eid, {})
+            b_map[ev_cur] = b_map.get(ev_cur, 0) + signed_base
 
     known_base_minor = 0
     known_count = 0
@@ -952,7 +966,8 @@ def _compute_confirmed_unpaid(
             if not is_unpaid:
                 continue
             item_id = str(item.get("id") or "").strip()
-            settled_minor = max(0, settled_entities.get(item_id, 0)) if item_id else 0
+            orig_map = settled_orig_by_cur.get(item_id, {}) if item_id else {}
+            base_map = settled_base_by_cur.get(item_id, {}) if item_id else {}
 
             item_cur = str(item.get("currency") or item.get("payable_currency") or item.get("price_currency") or "").strip().upper()
             amt_minor: int | None = None
@@ -974,25 +989,43 @@ def _compute_confirmed_unpaid(
                                 amt_minor = None
                         break
             if amt_minor is None:
-                if settled_minor > 0:
-                    continue
+                # Unknown-total pay-at-property booking: a positive deposit cannot prove 0 balance.
                 unknown_count += 1
                 continue
             use_cur = item_cur or base
-            item_base_minor: int | None = None
+
+            # 1) Net payments & refunds in the booking's ORIGINAL currency FIRST (zero FX drift).
+            same_cur_paid = max(0, orig_map.get(use_cur, 0))
+            remaining_orig = amt_minor - same_cur_paid
+            if remaining_orig <= 0:
+                continue
+
+            # 2) Convert remaining original-currency balance to base currency.
+            rem_base_minor: int | None = None
             if use_cur == base:
-                item_base_minor = amt_minor
+                rem_base_minor = remaining_orig
             elif use_cur == fx_local and base == fx_base and fx_rate:
-                item_base_minor = convert_minor(amt_minor, use_cur, fx_rate, base)
-            if item_base_minor is None:
-                if settled_minor > 0:
-                    continue
+                rem_base_minor = convert_minor(remaining_orig, use_cur, fx_rate, base)
+            if rem_base_minor is None:
                 unknown_count += 1
                 continue
-            remaining_minor = item_base_minor - settled_minor
-            if remaining_minor <= 0:
+
+            # 3) Deduct any net-positive payments recorded in OTHER currencies (ignoring FX-drift residuals where orig net <= 0).
+            other_base_paid = 0
+            for ev_c, orig_c_net in orig_map.items():
+                if ev_c == use_cur or orig_c_net <= 0:
+                    continue
+                if ev_c == base:
+                    other_base_paid += orig_c_net
+                elif ev_c == fx_local and base == fx_base and fx_rate:
+                    other_base_paid += convert_minor(orig_c_net, ev_c, fx_rate, base)
+                else:
+                    other_base_paid += max(0, base_map.get(ev_c, 0))
+
+            final_rem_base = rem_base_minor - other_base_paid
+            if final_rem_base <= 0:
                 continue
-            known_base_minor += remaining_minor
+            known_base_minor += final_rem_base
             known_count += 1
 
     return {

@@ -112,14 +112,12 @@ def is_tbd_date(value: Any) -> bool:
 
 
 def parse_utc_offset(value: Any) -> timezone | None:
+    """Parse a strict standalone UTC/GMT/numeric offset (never extracting substrings from hybrid garbage)."""
     label = str(value or "").strip()
     if not label:
         return None
     if label.upper() in ("UTC", "GMT", "Z"):
         return timezone.utc
-    labelled = re.findall(r"(?:UTC|GMT)\s*[+-]\d{1,2}(?::?\d{2})?", label, re.I)
-    if len(set(labelled)) == 1:
-        label = labelled[0]
     m = re.fullmatch(r"(?:(?:UTC|GMT)\s*)?([+-])(\d{1,2})(?::?(\d{2}))?", label, re.I)
     if not m:
         return None
@@ -130,16 +128,30 @@ def parse_utc_offset(value: Any) -> timezone | None:
     return None
 
 
-def parse_timezone(value: Any, *, allow_iata: bool = True) -> tzinfo | None:
-    """Resolve an IANA timezone name, UTC/GMT offset string, or 3-letter IATA airport code."""
+def parse_timezone(value: Any, *, allow_iata: bool = True, allow_offset: bool = True) -> tzinfo | None:
+    """Resolve an IANA ZoneInfo name FIRST, then optional strict UTC offset or 3-letter IATA airport code."""
     if isinstance(value, (timezone, ZoneInfo)):
         return value
     label = str(value or "").strip()
     if not label:
         return None
-    offset_tz = parse_utc_offset(label)
-    if offset_tz is not None:
-        return offset_tz
+    # 1. Resolve full IANA ZoneInfo FIRST so POSIX zones like Etc/GMT+5 resolve to true UTC-5 (not UTC+5).
+    if label.upper() not in ("UTC", "GMT", "Z"):
+        try:
+            return ZoneInfo(label)
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    # 2. Optional strict standalone UTC/GMT/numeric offset (never matches hybrid garbage like "Fake/Zone UTC+8").
+    if allow_offset:
+        offset_tz = parse_utc_offset(label)
+        if offset_tz is not None:
+            return offset_tz
+    elif label.upper() in ("UTC", "GMT"):
+        try:
+            return ZoneInfo(label.upper())
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    # 3. Optional 3-letter IATA airport code lookup.
     if allow_iata and _IATA_RE.fullmatch(label.upper()):
         ap_tz = airport_timezone(label)
         if ap_tz:
@@ -147,10 +159,7 @@ def parse_timezone(value: Any, *, allow_iata: bool = True) -> tzinfo | None:
                 return ZoneInfo(ap_tz)
             except (ZoneInfoNotFoundError, ValueError):
                 return None
-    try:
-        return ZoneInfo(label)
-    except (ZoneInfoNotFoundError, ValueError):
-        return None
+    return None
 
 
 def resolve_tz_info(value: Any = None, *, iata: Any = None) -> tuple[tzinfo | None, str]:
