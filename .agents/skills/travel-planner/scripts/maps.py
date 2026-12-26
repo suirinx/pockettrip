@@ -9,7 +9,7 @@ from __future__ import annotations
 from functools import lru_cache
 from html import escape
 import json
-from math import cos, hypot, pi, radians, sin
+from math import cos, hypot, radians, sin
 from pathlib import Path
 from typing import Any
 from unicodedata import east_asian_width
@@ -317,7 +317,7 @@ def route_map(
     font_sz = 10.5 if compact else 11.5
     max_labels = 18 if compact else 28
     step_stride = max(1, len(placed_points) // max_labels)
-    for idx, (px, py, badge, name, opt, color) in enumerate(placed_points):
+    for idx, (px, py, _badge, name, opt, color) in enumerate(placed_points):
         if len(placed_points) > max_labels and idx not in (0, len(placed_points) - 1) and (idx % step_stride != 0):
             continue
         clean_n = __import__("re").sub(r"[⚠️🚨🔥🎮🛍️✈️🏨]|（[^）]*）|\([^)]*\)", "", name)

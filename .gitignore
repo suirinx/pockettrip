@@ -5,45 +5,14 @@ desktop.ini
 *.tmp
 ~$*
 
-# Local workflow runtimes, caches & locks (never commit)
+# Local workflow runtimes & build caches (never commit)
 .venv/
 node_modules/
 .travel-cache/
 __pycache__/
 *.pyc
-.pytest_cache/
-.preferences.lock
-library/
 _site/
-dist/
 dist-release/
-build/
-*.egg-info/
-.impeccable/
-docs/v5/ASTRA_*
-
-# Personal user profile & private notes (copy from *.example.md locally)
-preferences.md
-wishlist.md
-private/
-tickets/
-passports/
-
-# Ignore ALL user trips by default; allow ONLY the synthetic public demos
-trips/*
-!trips/demo-tokyo-yokohama-4d/
-trips/demo-tokyo-yokohama-4d/*
-!trips/demo-tokyo-yokohama-4d/trip.json
-!trips/demo-tokyo-yokohama-4d/assets/
-!trips/demo-tokyo-yokohama-4d-en/
-trips/demo-tokyo-yokohama-4d-en/*
-!trips/demo-tokyo-yokohama-4d-en/trip.json
-!trips/demo-tokyo-yokohama-4d-en/assets/
-!trips/demo-minimal-1d/
-trips/demo-minimal-1d/*
-!trips/demo-minimal-1d/trip.json
-
-# Trip build outputs, caches, review receipts & private vouchers
 trips/**/.review/
 trips/**/.审阅记录/
 trips/**/.render-cache/
@@ -51,51 +20,30 @@ trips/**/.travel-*
 trips/**/_archive/
 trips/**/.trip.lock
 trips/**/.quotes.lock
-trips/**/notes.md
-trips/**/quotes.json
-trips/**/intake_draft.json
-trips/**/itinerary.md
-trips/**/初稿/
-trips/**/定稿/
-trips/**/扩展导出/
-trips/**/draft/
-trips/**/final/
-trips/**/exports/
+trips/demo-*/初稿/
+trips/demo-*/定稿/
+trips/demo-*/扩展导出/
+trips/demo-*/draft/
+trips/demo-*/final/
+trips/demo-*/exports/
+trips/demo-*/itinerary.md
+.preferences.lock
+preferences.md
+wishlist.md
+library/
 
-# Local secrets, environment variables & keys (case-safe for Linux/macOS/Windows)
-.[Ee][Nn][Vv]
-.[Ee][Nn][Vv].*
-!.env.example
-!.ENV.example
-credentials*.json
-*client_secret*.json
-token*.json
-id_rsa*
-id_ed25519*
-*.pem
-*.key
-*.p12
-*.pfx
-*.jks
-*.keystore
-*.sqlite*
-*.db
-*.db-wal
-*.db-shm
+# Local secrets & environment variables (never commit API keys)
+.env
+.env.local
+.env.*.local
+trips/**/.env
+trips/**/.env.local
 
-# Sensitive booking, voucher, ledger & identity files anywhere in workspace
-*.[Ee][Mm][Ll]
-*.[Pp][Kk][Pp][Aa][Ss][Ss]
-*trip-pack*.json
-*solo-ledger*.json
-*[Pp][Aa][Ss][Ss][Pp][Oo][Rr][Tt]*
-*[Tt][Ii][Cc][Kk][Ee][Tt]*
-*[Cc][Oo][Nn][Ff][Ii][Rr][Mm]*
-*[Bb][Oo][Oo][Kk][Ii][Nn][Gg]*
-*护照*
-*身份证*
-*订单*
-
-# Allow audited booking importer source and synthetic unit tests
-!/.agents/skills/travel-planner/scripts/booking_import.py
-!/.agents/skills/travel-planner/tests/test_booking_import.py
+# Local sensitive booking & identity files (active by default to prevent accidental leaks)
+trips/**/private/
+trips/**/tickets/
+trips/**/passports/
+trips/**/*passport*
+trips/**/*ticket*
+trips/**/*confirmation*
+trips/**/*booking*

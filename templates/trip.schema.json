@@ -31,9 +31,9 @@
     },
     "lang": {
       "type": "string",
-      "enum": ["zh", "en"],
+      "enum": ["", "zh", "en", "zh-CN", "zh-cn", "zh-Hans", "zh-hans", "en-US", "en-us", "en-GB", "en-gb"],
       "default": "zh",
-      "description": "Handbook UI language (\"en\" for English, \"zh\" for Simplified Chinese)"
+      "description": "Handbook UI language (\"en\" for English, \"zh\" for Simplified Chinese; accepts common BCP-47 variants)"
     },
     "output_layout": {
       "type": "string",
@@ -64,6 +64,7 @@
     "theme": {
       "type": "string",
       "enum": [
+        "",
         "editorial",
         "tokyo-autumn",
         "kyoto-moss",
@@ -75,11 +76,28 @@
     "art_tier": {
       "type": "string",
       "enum": [
+        "",
         "fast",
         "curated",
         "deluxe"
       ],
       "default": "curated"
+    },
+    "home_zone": {
+      "type": "string",
+      "description": "Optional traveler home IANA timezone (e.g. Asia/Shanghai)"
+    },
+    "emergency": {
+      "type": "object",
+      "description": "Optional basic emergency numbers (police/ambulance/embassy)"
+    },
+    "art": {
+      "type": ["string", "object"],
+      "description": "Optional cover artwork relative path or metadata object"
+    },
+    "overview_basemap": {
+      "type": "object",
+      "description": "Optional pre-rendered OpenFreeMap overview street basemap ({art, bounds, credit})"
     },
     "travelers": {
       "type": "string"
@@ -748,6 +766,18 @@
           "transport_summary": {
             "type": "string"
           },
+          "basemap": {
+            "type": "object"
+          },
+          "basemap_art": {
+            "type": "object"
+          },
+          "atlas_basemaps": {
+            "type": "object"
+          },
+          "atlas_pages": {
+            "type": "array"
+          },
           "stops": {
             "type": "array",
             "minItems": 1,
@@ -794,6 +824,15 @@
                 "place_key": {
                   "type": "string",
                   "description": "跨行程稳定地点指纹"
+                },
+                "flight_id": {
+                  "type": "string"
+                },
+                "zone": {
+                  "type": "string"
+                },
+                "iata": {
+                  "type": "string"
                 },
                 "status": {
                   "type": "string"

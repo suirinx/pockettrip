@@ -69,7 +69,7 @@ Most travel tools ask you to spin up a Docker stack, pay for a cloud subscriptio
 
 ### Prerequisites
 
-- **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/) (enough by itself for `init`, `validate`, `status`, `inspect`, `final --html-only`, `export-extras`, `serve`, `recheck`, `late`, `offers`, and `home`!)
+- **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/) (enough by itself for `init`, `validate`, `status`, `inspect`, `draft --html-only`, `final --html-only`, `export-extras`, `serve`, `recheck`, `late`, `offers`, and `home`!)
 - **Node.js 20+** and local Chrome / Edge / Chromium *(optional — required for V1 PDF/PNG posters and 4-viewport headless Playwright `verify`)*
 
 ### 1. Install Dependencies
@@ -107,7 +107,8 @@ uv run --frozen pockettrip verify   trips/demo-tokyo-yokohama-4d-en/trip.json
 uv run --frozen pockettrip export-extras trips/demo-tokyo-yokohama-4d-en/trip.json --formats kml,ics,xlsx
 ```
 
-**Fast HTML-only final rebuilds?** Once a trip has a confirmed V1 `draft` receipt, pass `--html-only` to `final` for a pure-Python single-file HTML build with inline SVG route maps (skipping PNG poster rasterization; Node + Chromium is still required to generate V1 `draft` artifacts and run Playwright `verify`).
+**Zero-Node pure-Python workflow?** Run `draft --html-only` followed by `final --confirmed --html-only` for an end-to-end pure-Python build with inline SVG route maps (zero Node/Chromium required). Installing from a wheel and want PDF/PNG posters or Playwright `verify`? Run `pockettrip setup-renderer --apply` to install `playwright-core` into your user cache.
+**Long trip (7–14 days) and want a smaller HTML?** Pass `--embed-posters map-only` (cuts 4-day HTML by ~30–40% while still exporting full 1280px share posters to disk) or `--embed-posters svg-only`. Default remains `both` (~5.8 MB for the full 4-day Tokyo–Yokohama demo with embedded daily street basemaps and dual posters).
 **Want portable ASCII folder names (`draft/`, `final/handbook.html`, `exports/`)?** Set `"output_layout": "portable"` in `trip.json` or pass `--layout portable`.
 **Starting your own trip?**
 
@@ -120,8 +121,8 @@ uv run --frozen pockettrip status trips/2027-06-kyoto/trip.json --brief
 
 > **Important mobile browser tip**: Previewing a local `.html` file inside iOS **Files QuickLook** or a chat app WebView (WeChat, WhatsApp) restricts JavaScript and `localStorage`!
 
-- **iPhone (Safari — recommended)**: Run `uv run --frozen pockettrip serve trips/<slug>/trip.json --host 0.0.0.0` on the same Wi-Fi, open the printed `http://<LAN-IP>:<port>/` URL in **Safari**, then tap **Share → Add to Home Screen** or **Save to Files → Web Archive / Safari Reader**. The server is strictly read-only and serves ONLY the single finalized HTML file (404 for everything else).
-- **Android (Chrome / Firefox)**: Transfer the `.html` file via USB / Drive / `pockettrip serve` and open directly in **Chrome** or **Firefox**.
+- **iPhone (Safari — truly offline)**: Run `uv run --frozen pockettrip serve trips/<slug>/trip.json --host 0.0.0.0 --once` on the same Wi-Fi (scan the terminal QR code with your iPhone Camera to open in **Safari**), then tap **Share → Options → Web Archive → Save to Files** (or add to **Safari Reading List** with *Automatically Save Offline* enabled). *(Important: tapping "Add to Home Screen" on a LAN `http://192.168.x.x` link only saves a network bookmark, NOT an offline cache — for an offline Home Screen icon, host the file on HTTPS such as GitHub Pages or open the downloaded `.html` in an offline HTML viewer app.)*
+- **Android (Chrome / Firefox)**: Run `pockettrip serve ... --host 0.0.0.0 --once --download` (or transfer via USB / Drive) to download the `.html` file locally, then open it directly in **Chrome** or **Firefox**.
 - **Device switching & backups**: If a restricted viewer runs in session-only mode, PocketTrip displays a clear top banner (`#storage-warn-banner`). Open the wallet drawer → **Export Trip Pack (`trip-pack/v1`)** and re-import that same JSON file on any device to restore check-ins, meal locks, shopping ticks, and ledger entries.
 
 ---
@@ -145,20 +146,22 @@ pockettrip/
     ├── SKILL.md                      # 5-phase AI travel planning workflow
     ├── assets/                       # Offline Leaflet 1.9.4, WOFF2 fonts, locales (en/zh), modular JS
     ├── scripts/                      # Python engine, StopPolicy, HTML-safe i18n, Playwright QA
-    └── tests/                        # 320+ Python tests (incl. Draft 2020-12 schema) + 19 Node.js JS tests
+    └── tests/                        # 340+ Python tests (incl. Draft 2020-12 schema) + 28+ Node.js JS tests
 ```
 
 | Command | Class | Purpose |
 |---|---|---|
-| `pockettrip init <slug> [--apply]` | Mutation (dry-run default) | Scaffold a schema-valid `trips/<slug>/trip.json` (`minimal` or `standard`) |
+| `pockettrip init <slug> [--interactive] [--apply]` | Mutation (dry-run default) | Scaffold a schema-valid `trips/<slug>/trip.json` (`minimal` or `standard`) |
+| `pockettrip setup-renderer [--apply]` | User-cache setup (dry-run default) | Install `playwright-core` into trusted user cache for wheel-installed PDF/PNG/`verify` |
 | `pockettrip status <trip> [--brief]` | Read-only | Inspect validate/draft/final/verify state & exact `next_action` |
 | `pockettrip inspect <trip> --day d2` | Read-only | Low-token structured slicer (`--summary` / `--day` / `--stop` / `--pending`) |
-| `pockettrip validate <trip>` | Read-only | Schema, time, flight-cutoff, coordinate & route checks |
+| `pockettrip validate <trip> [--strict-schema]` | Read-only | Schema, enum/typo, time, flight-cutoff, coordinate & route checks |
 | `pockettrip offers <trip> --summary` | Volatile (`quotes.json`) | Separate flight/stay true door-to-door ranking (`--filter-currency JPY`) |
-| `pockettrip draft <trip>` | Derived render | V1 review bundle + DIGEST v4 confirmation receipt |
-| `pockettrip final <trip> --confirmed` | Derived render | Single-file offline HTML (+ optional `--html-only`, `--layout portable`) |
-| `pockettrip verify <trip>` | Read-only + receipt | 4-viewport (`360/390/412/1440px`) offline QA + hash routing + privacy audit |
-| `pockettrip serve <trip>` | Read-only | Single-file local/LAN HTTP server to open/save handbook on phone |
+| `pockettrip draft <trip> [--html-only]` | Derived render | V1 review bundle + DIGEST v4 confirmation receipt (optional zero-Node `--html-only`) |
+| `pockettrip final <trip> --confirmed` | Derived render | Single-file offline HTML (`--html-only`, `--embed-posters both\|map-only\|svg-only`, `--layout portable`) |
+| `pockettrip verify <trip>` | Read-only + receipt | 4-viewport (`360/390/412/1440px`) offline QA + print/EN-leak/hash-routing/privacy gates |
+| `pockettrip serve <trip> [--download] [--qr\|--no-qr]` | Read-only | Single-file local/LAN HTTP server with terminal QR & direct-download support |
+| `pockettrip cache-prune <trip> [--prune-basemaps] [--apply]` | Mutation (dry-run default) | Safely prune stale `.render-cache/` PNGs and unreferenced orphan basemaps |
 | `pockettrip export-extras <trip>` | Derived render | Export `.ics`, `.kml`, `.xlsx` (fail-closed private spend unless `--include-spend-summary`) |
 | `pockettrip recheck / late / flight-delay / home` | On-trip & archival | Weather/delay cascade, delay rescue, and `trip-pack/v1` post-trip archival |
 

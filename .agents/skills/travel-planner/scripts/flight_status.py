@@ -24,9 +24,9 @@ from typing import Any, Iterable
 
 from boundary import assert_no_link_ancestors
 from flight_utils import (
-    AmbiguousFlightError,
-    AmbiguousTimeError,
-    FlightNotFoundError,
+    AmbiguousFlightError as AmbiguousFlightError,
+    AmbiguousTimeError as AmbiguousTimeError,
+    FlightNotFoundError as FlightNotFoundError,
     eta_delta_minutes,
     flight_key,
     merge_status_fields,

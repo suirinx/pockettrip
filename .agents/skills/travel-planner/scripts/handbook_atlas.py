@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 from atlas_data import atlas_pages_for
@@ -87,15 +88,23 @@ def build_day_posters_and_stage(
     allow_cache: bool = False,
     nav_provider: str = "",
     lang: str = "zh",
+    embed_posters: str = "both",
 ) -> tuple[list[dict[str, Any]], str]:
     """Build interactive poster leg payloads (P0-B safe) and the collapsible poster stage HTML."""
+    embed_mode = str(embed_posters or "both").strip().lower()
     sheets_for_day: list[dict[str, Any]] = []
     pages = atlas_pages_for(day)
     is_multipage = len(pages) > 1
 
     for p_idx, page in enumerate(pages, 1):
+        if embed_mode == "svg-only":
+            break
         p_path = png_map.get((idx, p_idx))
-        if not p_path or not p_path.is_file():
+        m_path = map_png_map.get((idx, p_idx))
+        if embed_mode == "map-only":
+            if not (m_path and m_path.is_file()) and not (p_path and p_path.is_file()):
+                continue
+        elif not p_path or not p_path.is_file():
             continue
         legs = build_legs(day, page, p_idx, region=region, nav_provider=nav_provider)
         spots = hotspots_for(day, page, legs, region=region)
@@ -173,6 +182,15 @@ def build_day_posters_and_stage(
                     nav_provider=str(ts.get("nav_provider") or nav_provider or ""),
                 )["from_me_url"]
 
+            en_mode = is_en_lang(lang)
+            _nav_zh_to_en = {
+                "": "Navigate",
+                "在线导航": "Navigate",
+                "Google 导航": "Google Maps",
+                "Apple 导航": "Apple Maps",
+                "高德路线导航": "Amap Directions",
+                "高德导航": "Amap Directions",
+            }
             clean_steps = []
             for st_raw in (leg.get("steps") or []):
                 if not isinstance(st_raw, dict):
@@ -182,6 +200,9 @@ def build_day_posters_and_stage(
                     st_copy["text"] = _sanitize_text_urls(st_copy["text"])
                 if st_copy.get("url"):
                     st_copy["url"] = sanitize_public_url(st_copy["url"], allow_nav_query=True)
+                if en_mode and st_copy.get("nav_label"):
+                    raw_sn = str(st_copy["nav_label"])
+                    st_copy["nav_label"] = _nav_zh_to_en.get(raw_sn, raw_sn)
                 clean_steps.append(st_copy)
 
             exit_card_out = None
@@ -214,19 +235,84 @@ def build_day_posters_and_stage(
                     dl_clean["display"] = _sanitize_text_urls(dl_clean["display"])
                 if dl_clean.get("explanation"):
                     dl_clean["explanation"] = _sanitize_text_urls(dl_clean["explanation"])
+                if en_mode:
+                    _miss_map = {
+                        "已核对的交通耗时": "verified transit duration",
+                        "预留缓冲分钟数": "buffer minutes",
+                        "到达目标类型": "anchor type (target/booked)",
+                        "耗时与缓冲的依据": "duration & buffer basis",
+                        "起终点的明确时区": "origin/destination timezones",
+                        "有效的当地到达日期": "valid local arrival date",
+                        "到达目标时刻（HH:MM）": "arrival target time (HH:MM)",
+                        "有效的非夏令时春跳到达时刻": "valid non-DST-gap arrival time",
+                        "夏令时切换处的具体 UTC 偏移或有效时刻": "explicit UTC offset at DST transition",
+                        "与到达时区一致的 UTC 偏移": "UTC offset matching arrival timezone",
+                        "有效的路程和缓冲范围": "valid transit duration and buffer range",
+                    }
+                    _anchor_map = {
+                        "预约到达": "Booked arrival",
+                        "计划到达": "Target arrival",
+                        "目标到达": "Target arrival",
+                    }
+                    if isinstance(dl_clean.get("anchor_label"), str) and dl_clean["anchor_label"] in _anchor_map:
+                        dl_clean["anchor_label"] = _anchor_map[dl_clean["anchor_label"]]
+                    if dl_clean.get("verification_badge") == "已核实班次时刻":
+                        dl_clean["verification_badge"] = "Timetable Verified"
+                    elif dl_clean.get("verification_badge") == "按耗时上界倒推":
+                        dl_clean["verification_badge"] = "Upper-Bound Back-Calc"
+                    if dl_clean.get("display") == "最晚离开待核实":
+                        dl_clean["display"] = "Leave-by time TBD"
+                    elif isinstance(dl_clean.get("display"), str):
+                        disp_d = dl_clean["display"]
+                        disp_d = re.sub(r"最晚\s*(\S+)\s*离开", r"Leave by \1", disp_d)
+                        dl_clean["display"] = disp_d
+                    if isinstance(dl_clean.get("missing"), list):
+                        dl_clean["missing"] = [_miss_map.get(str(x), str(x)) for x in dl_clean["missing"]]
+                    if isinstance(dl_clean.get("explanation"), str) and dl_clean["explanation"]:
+                        ex = dl_clean["explanation"]
+                        if ex.startswith("请补充"):
+                            ex = "Missing: " + ", ".join(_miss_map.get(part.strip(), part.strip()) for part in ex[3:].split("、") if part.strip())
+                        elif ex == "路程和缓冲超出有效日期范围":
+                            ex = "Transit duration and buffer exceed valid date range"
+                        else:
+                            ex = (
+                                ex.replace("[按耗时上界倒推]", "[Upper-Bound Back-Calc]")
+                                .replace("[已核实班次时刻]", "[Timetable Verified]")
+                                .replace("预约到达 ", "Booked arrival ")
+                                .replace("计划到达 ", "Target arrival ")
+                                .replace("目标到达 ", "Arrive by ")
+                                .replace("，按耗时上界 ", ", upper-bound transit ")
+                                .replace("，路程 ", ", transit ")
+                                .replace(" · 路程 ", " · Transit ")
+                                .replace(" · 缓冲 ", " · Buffer ")
+                                .replace(" + 缓冲 ", " + buffer ")
+                                .replace(" 分钟", " min")
+                                .replace("（", " (")
+                                .replace("）", ")")
+                            )
+                            ex = re.sub(r"(\d+(?:[–—-]\d+)?)\s*分(?!钟)", r"\1 min", ex)
+                        dl_clean["explanation"] = ex
             elif dl_raw is not None:
                 dl_clean = dl_raw
 
-            en_mode = is_en_lang(lang)
             raw_mode = str(leg["mode"] or "")
             disp_mode = _MODE_ZH_TO_EN.get(raw_mode, raw_mode) if en_mode else raw_mode
             disp_line = _sanitize_text_urls(leg.get("line", ""))
             if en_mode and disp_line.strip().lower() == disp_mode.strip().lower():
                 disp_line = ""
             raw_nav_lbl = str(leg.get("nav_label") or "")
-            disp_nav_lbl = (
-                "Navigate" if (en_mode and (not raw_nav_lbl or raw_nav_lbl == "在线导航")) else (raw_nav_lbl or "在线导航")
-            )
+            disp_nav_lbl = _nav_zh_to_en.get(raw_nav_lbl, raw_nav_lbl) if en_mode else (raw_nav_lbl or "在线导航")
+            raw_nav_note = _sanitize_text_urls(leg.get("navigation_note", ""))
+            if en_mode and raw_nav_note:
+                _note_map = {
+                    "航班请按航司与航站楼信息乘机": "Check airline & terminal info for flight boarding",
+                    "导航起终点待核实": "Origin / destination coordinates pending verification",
+                }
+                raw_nav_note = _note_map.get(raw_nav_note, raw_nav_note)
+            raw_dur = _sanitize_text_urls(leg.get("duration", ""))
+            if en_mode and raw_dur:
+                raw_dur = re.sub(r"(\d+(?:\.\d+)?)\s*小时", r"\1 hr", raw_dur)
+                raw_dur = re.sub(r"(\d+(?:[–—-]\d+)?)\s*分钟?", r"\1 min", raw_dur)
             leg_rec: dict[str, Any] = {
                 "id": f"d{idx}-p{p_idx}-l{l_i}",
                 "from": leg["from"],
@@ -240,12 +326,12 @@ def build_day_posters_and_stage(
                 "mode": disp_mode,
                 "line": disp_line,
                 "via": _sanitize_text_urls(leg.get("via", "")),
-                "duration": _sanitize_text_urls(leg.get("duration", "")),
+                "duration": raw_dur,
                 "optional": bool(leg.get("optional")),
                 "url": sanitize_public_url(leg.get("url", ""), allow_nav_query=True),
                 "to_from_me_url": to_from_me,
                 "nav_label": disp_nav_lbl,
-                "navigation_note": _sanitize_text_urls(leg.get("navigation_note", "")),
+                "navigation_note": raw_nav_note,
                 "steps": clean_steps,
                 "deadline": dl_clean,
                 "shapes": hs.get("shapes") or [],
@@ -261,20 +347,31 @@ def build_day_posters_and_stage(
 
         rel_list = xhs_rel_map.get(idx) or []
         rel_href = rel_list[p_idx - 1] if p_idx - 1 < len(rel_list) else ""
-        uri, pw, ph = poster_data_uri(p_path, trip_dir=trip_dir, allow_cache=allow_cache)
-        full_mid = media.register(uri)
-        m_path = map_png_map.get((idx, p_idx))
         m_rel_list = xhs_map_rel_map.get(idx) or []
         m_rel_href = m_rel_list[p_idx - 1] if p_idx - 1 < len(m_rel_list) else ""
-        if m_path and m_path.is_file():
+        if embed_mode == "map-only" and m_path and m_path.is_file():
             m_uri, mw, mh = poster_data_uri(m_path, trip_dir=trip_dir, allow_cache=allow_cache)
             map_mid = media.register(m_uri)
+            full_mid, pw, ph = map_mid, mw, mh
             has_map_only = True
+            has_full_poster = False
             m_file = m_path.name
+            full_file = m_path.name
         else:
-            map_mid, mw, mh = full_mid, pw, ph
-            has_map_only = False
-            m_file = p_path.name
+            assert p_path is not None
+            uri, pw, ph = poster_data_uri(p_path, trip_dir=trip_dir, allow_cache=allow_cache)
+            full_mid = media.register(uri)
+            has_full_poster = True
+            full_file = p_path.name
+            if m_path and m_path.is_file():
+                m_uri, mw, mh = poster_data_uri(m_path, trip_dir=trip_dir, allow_cache=allow_cache)
+                map_mid = media.register(m_uri)
+                has_map_only = True
+                m_file = m_path.name
+            else:
+                map_mid, mw, mh = full_mid, pw, ph
+                has_map_only = False
+                m_file = p_path.name
         thumb_uri = poster_thumb_uri(
             m_path if (m_path and m_path.is_file()) else p_path,
             trip_dir=trip_dir,
@@ -284,7 +381,7 @@ def build_day_posters_and_stage(
         sheets_for_day.append({
             "id": f"d{idx}-p{p_idx}",
             "label": _sanitize_text_urls(page.get("city") or day.get("city") or f"第 {p_idx} 幅"),
-            "file": p_path.name,
+            "file": full_file,
             "rel": rel_href,
             "media_id": full_mid,
             "width": pw,
@@ -296,6 +393,7 @@ def build_day_posters_and_stage(
             "map_width": mw,
             "map_height": mh,
             "has_map_only": has_map_only,
+            "has_full_poster": has_full_poster,
             "legs": leg_records,
         })
 
@@ -314,11 +412,35 @@ def build_day_posters_and_stage(
         )
         map_dl_name = Path(first_sh["map_file"]).stem + ".webp"
         full_dl_name = Path(first_sh["file"]).stem + ".webp"
+        first_has_full = first_sh.get("has_full_poster", True)
         init_w = first_sh.get("map_width") if first_sh.get("has_map_only") else first_sh.get("width", 1280)
         init_h = first_sh.get("map_height") if first_sh.get("has_map_only") else first_sh.get("height", 1600)
         init_thumb_mid = first_sh.get("thumb_media_id") or ""
         thumb_attr = f' data-media-id="{_e(init_thumb_mid)}"' if init_thumb_mid else ""
-        init_canvas_cls = "poster-canvas" if first_sh.get("has_map_only") else "poster-canvas map-focus"
+        init_canvas_cls = "poster-canvas" if (first_sh.get("has_map_only") or not first_has_full) else "poster-canvas map-focus"
+        ver_switch_html = (
+            f"""<div class="poster-ver-switch" role="group" aria-label="手绘路线图版本切换">
+                    <button type="button" class="pv-btn active" data-poster-ver="map" data-day-key="day-{idx}">纯地图</button>
+                    <button type="button" class="pv-btn" data-poster-ver="full" data-day-key="day-{idx}">完整长图</button>
+                  </div>"""
+            if first_has_full
+            else ""
+        )
+        save_full_html = (
+            f'<a class="p-btn p-save" href="#" download="{_e(full_dl_name)}">{_ic("download", 13)}<span>保存完整长图</span></a>'
+            if first_has_full
+            else ""
+        )
+        hint_expand_html = (
+            f'<button type="button" class="hint-expand-btn" data-expand-poster="day-{idx}">切换完整长图版</button>'
+            if first_has_full
+            else ""
+        )
+        preview_sub = (
+            "点图上站号查换乘与最晚离开 · 纯地图 / 长图可切"
+            if first_has_full
+            else "点图上站号查换乘与最晚离开 · 纯地图版"
+        )
         poster_stage_html = f"""
             <div class="poster-stage is-collapsed" id="d{idx}-map" data-day-key="day-{idx}">
               <div class="map-preview-bar">
@@ -326,7 +448,7 @@ def build_day_posters_and_stage(
                   <span class="mp-thumb-wrap"><img class="mp-thumb" src="{_TRANSPARENT_GIF}"{thumb_attr} width="560" height="420" data-poster-thumb="day-{idx}" alt="Day {idx} 手绘地图预览"></span>
                   <span class="mp-info">
                     <strong>本日手绘互动路线图</strong>
-                    <small>点图上站号查换乘与最晚离开 · 纯地图 / 长图可切</small>
+                    <small>{preview_sub}</small>
                   </span>
                 </button>
                 <div class="mp-btns">
@@ -336,14 +458,11 @@ def build_day_posters_and_stage(
               </div>
               <div class="poster-collapsible" id="poster-body-day-{idx}">
                 <div class="poster-bar">
-                  <div class="poster-ver-switch" role="group" aria-label="手绘路线图版本切换">
-                    <button type="button" class="pv-btn active" data-poster-ver="map" data-day-key="day-{idx}">纯地图</button>
-                    <button type="button" class="pv-btn" data-poster-ver="full" data-day-key="day-{idx}">完整长图</button>
-                  </div>
+                  {ver_switch_html}
                   <div class="poster-acts">
                     <button type="button" class="p-btn p-zoom-btn" data-open-lightbox="day-{idx}">{_ic("expand", 13)}<span>全屏放大</span></button>
                     <a class="p-btn p-save-map" href="#" download="{_e(map_dl_name)}">{_ic("download", 13)}<span>保存纯地图</span></a>
-                    <a class="p-btn p-save" href="#" download="{_e(full_dl_name)}">{_ic("download", 13)}<span>保存完整长图</span></a>
+                    {save_full_html}
                   </div>
                 </div>
                 {sheet_tabs}
@@ -356,7 +475,7 @@ def build_day_posters_and_stage(
                   </div>
                   <div class="poster-focus-hint" id="poster-hint-day-{idx}">
                     <span>当前为「纯地图版」· 点图上圆点或路段可查离线换乘与最晚离开</span>
-                    <button type="button" class="hint-expand-btn" data-expand-poster="day-{idx}">切换完整长图版</button>
+                    {hint_expand_html}
                   </div>
                   <div class="poster-legs" data-legs-day="day-{idx}"></div>
                 </div>

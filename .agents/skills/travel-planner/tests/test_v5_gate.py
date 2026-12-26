@@ -17,7 +17,7 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-from boundary import CACHE_ROOT, TRIPS_ROOT  # noqa: E402
+from boundary import CACHE_ROOT  # noqa: E402
 from gate import (  # noqa: E402
     DIGEST_VERSION,
     LEGACY_DIGEST_VERSION,
@@ -37,7 +37,6 @@ from gate import (  # noqa: E402
     record_draft_receipt,
     record_verify_receipt_checked,
     render_params_from,
-    upgrade_v2_receipt,
     verify_draft_receipt,
     verify_receipt_path,
 )

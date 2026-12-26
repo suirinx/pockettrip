@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+import difflib
+import json
 import math
 from pathlib import Path
 import re
@@ -94,11 +96,127 @@ def _turn_angle_deg(a: tuple[float, float], b: tuple[float, float], c: tuple[flo
     return math.degrees(math.acos(cos_t))
 
 
-def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: date | None = None) -> ValidationReport:
+_VALID_LANGS = frozenset({"zh", "en", "zh-cn", "zh-hans", "en-us", "en-gb"})
+_VALID_OUTPUT_LAYOUTS = frozenset({"zh", "portable"})
+_VALID_NAV_PROVIDERS = frozenset({"amap", "google", "apple"})
+_VALID_THEMES = frozenset({
+    "editorial",
+    "tokyo-autumn",
+    "kyoto-moss",
+    "coastal-azure",
+    "europe-stone",
+    "china-ink",
+})
+_VALID_ART_TIERS = frozenset({"fast", "curated", "deluxe"})
+_KNOWN_TOP_KEYS = frozenset({
+    "schema_version", "trip_id", "legacy_trip_ids", "legacy_key_map", "data_revision",
+    "title", "subtitle", "lang", "output_layout", "revision", "destination", "region",
+    "home_zone", "emergency", "selected_option", "active_option_id",
+    "nav_provider", "theme", "art_tier", "travelers", "recommendation", "pace_note",
+    "budget", "options", "hotels", "stays", "bookings", "flights", "days", "shopping",
+    "shopping_meta", "checklist", "packing", "assumptions", "sources", "tax_fx_rules",
+    "destination_brief", "transit_passes", "art", "overview_basemap", "notes", "meta",
+})
+
+
+def _validate_top_level_enums_and_typos(trip: dict[str, Any], report: ValidationReport) -> None:
+    lang_raw = trip.get("lang")
+    if lang_raw is not None and str(lang_raw).strip() != "":
+        if not isinstance(lang_raw, str) or lang_raw.strip().lower() not in _VALID_LANGS:
+            report.add_error(
+                "INVALID_LANG",
+                "trip.lang",
+                f"不支持的界面语言 lang={lang_raw!r}，仅支持 'zh' 或 'en'。",
+            )
+    layout_raw = trip.get("output_layout")
+    if layout_raw is not None and str(layout_raw).strip() != "":
+        if not isinstance(layout_raw, str) or layout_raw.strip().lower() not in _VALID_OUTPUT_LAYOUTS:
+            report.add_error(
+                "INVALID_OUTPUT_LAYOUT",
+                "trip.output_layout",
+                f"不支持的输出布局 output_layout={layout_raw!r}，仅支持 'zh' 或 'portable'。",
+            )
+    nav_raw = trip.get("nav_provider")
+    if nav_raw is not None and str(nav_raw).strip() != "":
+        if not isinstance(nav_raw, str) or nav_raw.strip().lower() not in _VALID_NAV_PROVIDERS:
+            report.add_error(
+                "INVALID_NAV_PROVIDER",
+                "trip.nav_provider",
+                f"不支持的导航服务 nav_provider={nav_raw!r}，仅支持 'amap'、'google' 或 'apple'。",
+            )
+    theme_raw = trip.get("theme")
+    if theme_raw is not None and str(theme_raw).strip() != "":
+        if not isinstance(theme_raw, str) or theme_raw.strip() not in _VALID_THEMES:
+            report.add_error(
+                "INVALID_THEME",
+                "trip.theme",
+                f"不支持的主题 theme={theme_raw!r}，允许值：{', '.join(sorted(_VALID_THEMES))}。",
+            )
+    tier_raw = trip.get("art_tier")
+    if tier_raw is not None and str(tier_raw).strip() != "":
+        if not isinstance(tier_raw, str) or tier_raw.strip() not in _VALID_ART_TIERS:
+            report.add_error(
+                "INVALID_ART_TIER",
+                "trip.art_tier",
+                f"不支持的配图档位 art_tier={tier_raw!r}，允许值：fast / curated / deluxe。",
+            )
+    for k in trip.keys():
+        ks = str(k)
+        if ks.startswith("_") or ks in _KNOWN_TOP_KEYS:
+            continue
+        # Normalize camelCase -> snake_case when checking close typo matches
+        norm_k = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", ks).lower()
+        matches = difflib.get_close_matches(norm_k, sorted(_KNOWN_TOP_KEYS), n=1, cutoff=0.72)
+        if matches:
+            report.add_warn(
+                "UNKNOWN_TOP_LEVEL_KEY",
+                f"trip.{ks}",
+                f"未知顶层字段 '{ks}'，是否想填写 '{matches[0]}'？",
+            )
+
+
+def _validate_strict_json_schema(trip: dict[str, Any], report: ValidationReport) -> None:
+    try:
+        import jsonschema  # type: ignore[import-not-found]
+    except ImportError:
+        report.add_error(
+            "STRICT_SCHEMA_UNAVAILABLE",
+            "root",
+            "启用了 --strict-schema，但当前环境未安装 jsonschema（请执行 `uv sync` 安装 dev 依赖）。",
+        )
+        return
+    here = Path(__file__).resolve()
+    candidates = (
+        here.parent.parent / "templates" / "trip.schema.json",
+        here.parents[4] / "templates" / "trip.schema.json" if len(here.parents) > 4 else here.parent / "trip.schema.json",
+    )
+    schema_path = next((p for p in candidates if p.is_file()), None)
+    if schema_path is None:
+        report.add_error("SCHEMA_FILE_MISSING", "root", "找不到 templates/trip.schema.json。")
+        return
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    clean = {k: v for k, v in trip.items() if not str(k).startswith("_")}
+    validator = jsonschema.Draft202012Validator(schema)
+    for err in sorted(validator.iter_errors(clean), key=lambda e: list(e.path)):
+        loc = ".".join(str(p) for p in err.path) or "root"
+        report.add_error("SCHEMA_VIOLATION", loc, f"JSON Schema 校验失败：{err.message}")
+
+
+def validate_trip(
+    trip: dict[str, Any],
+    *,
+    trip_dir: Path | None = None,
+    as_of: date | None = None,
+    strict_schema: bool = False,
+) -> ValidationReport:
     report = ValidationReport(stats={"days": 0, "total_stops": 0, "mapped_stops": 0, "sources": 0})
     if not isinstance(trip, dict):
         report.add_error("INVALID_ROOT", "root", "行程数据顶层必须是 JSON 对象。")
         return report
+
+    _validate_top_level_enums_and_typos(trip, report)
+    if strict_schema:
+        _validate_strict_json_schema(trip, report)
 
     if not str(trip.get("title") or "").strip():
         report.add_error("MISSING_TITLE", "trip.title", "缺少行程标题 title。")
@@ -178,7 +296,15 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
             stop_zone = stop.get("zone")
             if stop_zone not in (None, ""):
                 if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=False, allow_offset=False) is None:
-                    report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{raw_stop_name}」的 IANA 时区无效：{stop_zone!r}。")
+                    report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{stop['name']}」的 IANA 时区无效：{stop_zone!r}。")
+            stop_nav = stop.get("nav_provider")
+            if stop_nav is not None and str(stop_nav).strip() != "":
+                if not isinstance(stop_nav, str) or stop_nav.strip().lower() not in _VALID_NAV_PROVIDERS:
+                    report.add_error(
+                        "INVALID_NAV_PROVIDER",
+                        f"{s_loc}.nav_provider",
+                        f"不支持的站点导航服务 nav_provider={stop_nav!r}，仅支持 'amap'、'google' 或 'apple'。",
+                    )
             sid = str(stop.get("stop_id") or "")
             if sid:
                 if sid in seen_ids:
@@ -301,11 +427,13 @@ def validate_trip(trip: dict[str, Any], *, trip_dir: Path | None = None, as_of: 
             s_name = str(stop.get("name") or "").strip()
             s_short = str(stop.get("short_name") or "").strip()
             s_local = str(stop.get("local") or "").strip()
-            if len(s_name) > 14 and not s_short:
+            has_cjk_name = bool(re.search(r"[\u3400-\u9fff]", s_name))
+            max_name_len = 14 if has_cjk_name else 28
+            if len(s_name) > max_name_len and not s_short:
                 report.add_warn(
                     "OVERLONG_STOP_NAME",
                     f"{s_loc}.name",
-                    f"站点名「{s_name[:18]}…」超过 14 字（当前 {len(s_name)} 字），建议把 name 精简为地标短名、详情放入 subtitle，或补充 short_name，避免地图与标签截断。",
+                    f"站点名「{s_name[:22]}…」超过 {max_name_len} 字符（当前 {len(s_name)}），建议把 name 精简为地标短名、详情放入 subtitle，或补充 short_name，避免地图与标签截断。",
                 )
             if not s_local or s_local == s_name:
                 report.add_warn(

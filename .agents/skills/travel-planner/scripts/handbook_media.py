@@ -22,7 +22,6 @@ from boundary import (
     is_within,
     real_path,
     sanitize_public_text,
-    sanitize_public_text_urls,
     sanitize_public_url,
 )
 from io_primitives import atomic_write_bytes
@@ -42,6 +41,9 @@ _HB_JS_FILES = (
     "luggage.js",
     "ledger.js",
     "trip_pack.js",
+    "rescue.js",
+    "search.js",
+    "imap.js",
     "app.js",
 )
 _TRANSPARENT_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
@@ -74,6 +76,195 @@ class _MediaStore:
         return self._table
 
 
+def _minify_inline_css(css: str) -> str:
+    """Safely trim CSS block comments and redundant line whitespace without touching strings or url(...)."""
+    out: list[str] = []
+    i, n = 0, len(css)
+    in_str: str | None = None
+    while i < n:
+        ch = css[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(css[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        # Preserve unquoted url(...) verbatim so embedded data URIs containing /* are never mangled
+        if ch in ("u", "U") and css[i : i + 4].lower() == "url(":
+            out.append(css[i : i + 4])
+            i += 4
+            while i < n and css[i].isspace():
+                out.append(css[i])
+                i += 1
+            if i < n and css[i] in ('"', "'"):
+                continue  # quoted url(...) handled by normal string state
+            while i < n:
+                u_ch = css[i]
+                out.append(u_ch)
+                if u_ch == "\\" and i + 1 < n:
+                    out.append(css[i + 1])
+                    i += 2
+                    continue
+                i += 1
+                if u_ch == ")":
+                    break
+            continue
+        if ch == "/" and i + 1 < n and css[i + 1] == "*":
+            end = css.find("*/", i + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        out.append(ch)
+        i += 1
+    raw_lines = "".join(out).splitlines()
+    kept: list[str] = []
+    prev_escaped = False
+    for ln in raw_lines:
+        if prev_escaped:
+            kept.append(ln)
+            prev_escaped = ln.endswith("\\")
+            continue
+        s = ln.strip()
+        if s:
+            kept.append(s)
+            prev_escaped = s.endswith("\\")
+        else:
+            prev_escaped = False
+    return "\n".join(kept)
+
+
+_JS_REGEX_PREFIX_TOKENS = frozenset("=({[,;!?:&|+-*%^~<>")
+_JS_REGEX_PREFIX_WORDS = frozenset(("return", "case", "throw", "typeof", "void", "delete", "in", "of", "else", "do"))
+
+
+def _can_start_js_regex(line: str, pos: int) -> bool:
+    k = pos - 1
+    while k >= 0 and line[k].isspace():
+        k -= 1
+    if k < 0:
+        return True
+    ch = line[k]
+    if ch in _JS_REGEX_PREFIX_TOKENS:
+        return True
+    if ch.isalnum() or ch in ("_", "$"):
+        end = k + 1
+        while k >= 0 and (line[k].isalnum() or line[k] in ("_", "$")):
+            k -= 1
+        return line[k + 1 : end] in _JS_REGEX_PREFIX_WORDS
+    return False
+
+
+def _trim_inline_js(js: str) -> str:
+    """Safely strip pure full-line // comments and leading indentation outside template literals & block comments."""
+    out: list[str] = []
+    # State stack: "tpl" for template literal text; int >= 0 for brace depth inside ${...}
+    state_stack: list[str | int] = []
+    in_block = False
+
+    for raw_line in js.splitlines():
+        in_tpl_text = bool(state_stack) and state_stack[-1] == "tpl"
+        if not in_tpl_text and not in_block:
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("//"):
+                continue
+            line = stripped
+        else:
+            line = raw_line
+        out.append(line)
+
+        j, m = 0, len(raw_line)
+        q: str | None = None
+        while j < m:
+            c = raw_line[j]
+            if in_block:
+                if c == "*" and j + 1 < m and raw_line[j + 1] == "/":
+                    in_block = False
+                    j += 2
+                    continue
+                j += 1
+                continue
+            if state_stack and state_stack[-1] == "tpl":
+                if c == "\\" and j + 1 < m:
+                    j += 2
+                    continue
+                if c == "`":
+                    state_stack.pop()
+                    j += 1
+                    continue
+                if c == "$" and j + 1 < m and raw_line[j + 1] == "{":
+                    state_stack.append(0)
+                    j += 2
+                    continue
+                j += 1
+                continue
+            if q:
+                if c == "\\" and j + 1 < m:
+                    j += 2
+                    continue
+                if c == q:
+                    q = None
+                j += 1
+                continue
+            if c in ('"', "'"):
+                q = c
+                j += 1
+                continue
+            if c == "`":
+                state_stack.append("tpl")
+                j += 1
+                continue
+            if c == "/" and j + 1 < m:
+                nxt = raw_line[j + 1]
+                if nxt == "/":
+                    break
+                if nxt == "*":
+                    in_block = True
+                    j += 2
+                    continue
+                if _can_start_js_regex(raw_line, j):
+                    # Advance past regex literal (handling character classes [...] and escapes)
+                    j += 1
+                    in_cc = False
+                    while j < m:
+                        rc = raw_line[j]
+                        if rc == "\\" and j + 1 < m:
+                            j += 2
+                            continue
+                        if rc == "[":
+                            in_cc = True
+                        elif rc == "]" and in_cc:
+                            in_cc = False
+                        elif rc == "/" and not in_cc:
+                            j += 1
+                            break
+                        j += 1
+                    continue
+            if state_stack and isinstance(state_stack[-1], int):
+                if c == "{":
+                    state_stack[-1] += 1
+                elif c == "}":
+                    if state_stack[-1] == 0:
+                        state_stack.pop()
+                    else:
+                        state_stack[-1] -= 1
+            j += 1
+    # Fail-safe: if an exotic construct (e.g., regex after ')') left lexer state unbalanced at EOF, return raw js unmodified
+    if state_stack or in_block:
+        return js
+    return "\n".join(out)
+
+
 def _load_handbook_js() -> str:
     """Bundle modular assets/handbook_js/*.js into a single inline browser IIFE."""
     parts = ["(() => {", "  const __HB = {};"]
@@ -82,7 +273,7 @@ def _load_handbook_js() -> str:
         parts.append(src)
     parts.append("  if (__HB.app && typeof __HB.app.initHandbook === 'function') __HB.app.initHandbook(__HB);")
     parts.append("})();")
-    return "\n".join(parts)
+    return _trim_inline_js("\n".join(parts))
 
 
 def _strip_url_query(raw: Any, *, allow_nav_query: bool = False) -> str:
@@ -265,27 +456,58 @@ def _render_structured_prose(text: str, day_colors: list[str], *, compact: bool 
     return f'<div class="sp-stack">{"".join(out)}</div>'
 
 
-def _clerk_phrase_for(region: str) -> tuple[str, str]:
+def _clerk_phrase_for(region: str, lang: str = "zh") -> tuple[str, str]:
+    from stop_policy import is_en_lang
+
+    en = is_en_lang(lang)
     low = region.lower()
     if any(k in low for k in ("japan", "日本", "tokyo", "东京", "kyoto", "京都", "osaka", "大阪")):
-        return "すみません、これはどこにありますか？", "不好意思，请问这个商品在哪里？（直接亮屏给店员看）"
+        return (
+            "すみません、これはどこにありますか？",
+            "Excuse me, where can I find this item? (Show screen directly to staff)"
+            if en
+            else "不好意思，请问这个商品在哪里？（直接亮屏给店员看）",
+        )
     if any(k in low for k in ("korea", "韩国", "seoul", "首尔")):
-        return "저기요, 이거 어디에 있어요?", "不好意思，请问这个商品在哪里？（直接亮屏给店员看）"
+        return (
+            "저기요, 이거 어디에 있어요?",
+            "Excuse me, where can I find this item? (Show screen directly to staff)"
+            if en
+            else "不好意思，请问这个商品在哪里？（直接亮屏给店员看）",
+        )
     if any(k in low for k in ("china", "中国", "成都", "北京", "上海", "杭州", "西安", "云南")):
-        return "请问这款商品在哪个货架？", "方便现场直接展示包装图给导购核对"
-    return "Excuse me, where can I find this item?", "不好意思，请问这个商品在哪里？（直接亮屏给店员看）"
+        return (
+            "请问这款商品在哪个货架？",
+            "Show packaging photo directly to store staff"
+            if en
+            else "方便现场直接展示包装图给导购核对",
+        )
+    return (
+        "Excuse me, where can I find this item?",
+        "Show this screen directly to store staff"
+        if en
+        else "不好意思，请问这个商品在哪里？（直接亮屏给店员看）",
+    )
 
 
-def _format_stay_label(raw: Any, *, prefix_stay: bool = True) -> str:
+def _format_stay_label(raw: Any, *, prefix_stay: bool = True, lang: str = "zh") -> str:
+    from stop_policy import is_en_lang
+
+    en = is_en_lang(lang)
     txt = str(raw or "").strip()
     if not txt:
         return ""
     if any(k in txt for k in ("轻装", "免回酒店", "返程", "直赴", "直飞", "航班", "归国", "当日往返", "无住宿")):
-        return "轻装直飞返程" if any(k in txt for k in ("飞", "机场", "羽田", "成田", "航班")) else "当日返程"
+        is_flight = any(k in txt for k in ("飞", "机场", "羽田", "成田", "航班"))
+        if en:
+            return "Direct flight return" if is_flight else "Same-day return"
+        return "轻装直飞返程" if is_flight else "当日返程"
     short = re.split(r"[（(，,！!。]", txt, maxsplit=1)[0].strip()
-    if len(short) > 18:
-        short = short[:18].rstrip("· ") + "…"
-    return f"宿 {short}" if (prefix_stay and short) else short
+    if len(short) > (24 if en else 18):
+        short = short[: (24 if en else 18)].rstrip("· ") + "…"
+    if prefix_stay and short:
+        return f"Stay: {short}" if en else f"宿 {short}"
+    return short
 
 
 # ---------------------------------------------------------------------------

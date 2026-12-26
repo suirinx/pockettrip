@@ -69,7 +69,7 @@ jobs:
           done
 
           mkdir -p _site/en _site/zh _site/minimal
-          cp "trips/demo-tokyo-yokohama-4d-en/定稿/行程总规划.html" "_site/en/index.html"
+          cp "trips/demo-tokyo-yokohama-4d-en/final/handbook.html" "_site/en/index.html"
           cp "trips/demo-tokyo-yokohama-4d/定稿/行程总规划.html" "_site/zh/index.html"
           cp "trips/demo-minimal-1d/final/handbook.html" "_site/minimal/index.html"
           touch _site/.nojekyll

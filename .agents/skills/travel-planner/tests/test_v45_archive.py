@@ -16,7 +16,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import boundary  # noqa: E402
 from boundary import (  # noqa: E402
     CACHE_ROOT,
     LIBRARY_ROOT,
@@ -25,11 +24,9 @@ from boundary import (  # noqa: E402
     assert_library_path,
     library_write_lock,
 )
-import city_cards  # noqa: E402
 from city_cards import archive_city_cards, extract_city_cards, query_city_cards  # noqa: E402
 from handbook import render_handbook  # noqa: E402
 from ledger import apply_merge_ledger, load_ledger, summarize_ledger  # noqa: E402
-import recap as recap_mod  # noqa: E402
 from recap import (  # noqa: E402
     BaselineConflictError,
     apply_preference_updates,

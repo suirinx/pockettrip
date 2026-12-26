@@ -48,8 +48,9 @@
     return chosenIdx >= 0 && list[chosenIdx] ? chosenIdx : -1;
   }
 
-  function computeMealCardState(cardMeta, rows, rawChoice, showingAlts) {
+  function computeMealCardState(cardMeta, rows, rawChoice, showingAlts, lang) {
     const list = Array.isArray(rows) ? rows : [];
+    const isEn = String(lang || (cardMeta && cardMeta.lang) || "").trim().toLowerCase().startsWith("en");
     const baseLabel = String((cardMeta && cardMeta.baseLabel) || "");
     const baseNavUrl = String((cardMeta && cardMeta.baseNavUrl) || (list[0] && list[0].pickNav) || "");
     const chosenIdx = resolveMealSelection(list, rawChoice);
@@ -65,12 +66,14 @@
         hasChoice: true,
         chosenIdx,
         showingAlts: Boolean(showingAlts),
-        hint: "已选定",
+        hint: isEn ? "Picked" : "已选定",
         label: `${mealPrefix} · ${pName}`,
         compactName: `${mealPrefix} · ${pName}`,
         navUrl: pNav,
         showSwapBtn: alts > 0,
-        swapText: showingAlts ? "收起其他备选" : `换一家（其余 ${alts} 家）`,
+        swapText: showingAlts
+          ? (isEn ? "Hide other picks" : "收起其他备选")
+          : (isEn ? `Swap (${alts} more)` : `换一家（其余 ${alts} 家）`),
       };
     }
 
@@ -78,7 +81,7 @@
       hasChoice: false,
       chosenIdx: -1,
       showingAlts: false,
-      hint: `${list.length} 选 1`,
+      hint: isEn ? `${list.length} Picks` : `${list.length} 选 1`,
       label: baseLabel,
       compactName: baseLabel,
       navUrl: baseNavUrl,

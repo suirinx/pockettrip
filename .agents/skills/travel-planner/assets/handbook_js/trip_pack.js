@@ -62,7 +62,7 @@
           ? data.ledger_omitted_reason.trim()
           : "";
       const ledgerEvents = !ledgerOmitted && Array.isArray(data.ledger && data.ledger.events) ? data.ledger.events : [];
-      for (const secName of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids"]) {
+      for (const secName of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids", "field_notes"]) {
         if (data[secName] !== undefined && data[secName] !== null && !Array.isArray(data[secName])) {
           return { ok: false, code: "malformed_progress_section", section: secName };
         }
@@ -72,6 +72,7 @@
       const purchases = Array.isArray(data.purchases) ? data.purchases : [];
       const flownFlights = Array.isArray(data.flown_flights) ? data.flown_flights : [];
       const flownFlightIds = Array.isArray(data.flown_flight_ids) ? data.flown_flight_ids : [];
+      const fieldNotes = Array.isArray(data.field_notes) ? data.field_notes : [];
       return {
         ok: true,
         kind: "trip-pack",
@@ -83,6 +84,7 @@
         purchases,
         flownFlights,
         flownFlightIds,
+        fieldNotes,
       };
     }
 
@@ -108,6 +110,7 @@
       purchases: [],
       flownFlights: [],
       flownFlightIds: [],
+      fieldNotes: [],
     };
   }
 
@@ -620,8 +623,51 @@
         }
       }
 
-      const invalidTotal = ckInvalid + mlInvalid + shInvalid + flInvalid;
-      const unresolvedTotal = ckUnresolved.length + mlUnresolved.length + shUnresolved.length + flUnresolved.length;
+      const hasInNotes = Array.isArray(p.fieldNotes) && p.fieldNotes.length > 0 && Boolean(k.fieldNotesKey);
+      const notesSec = k.fieldNotesKey
+        ? loadSection(k.fieldNotesKey, cur.fieldNotesSaved, hasInNotes)
+        : { map: Object.assign({}, cur.fieldNotesSaved || {}), canPersist: false };
+      let liveNotes = notesSec.map;
+      let fnApplied = 0, fnInvalid = 0;
+      const fnUnresolved = [];
+      if (hasInNotes) {
+        const nextNotes = Object.assign({}, liveNotes);
+        for (const rec of p.fieldNotes) {
+          if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
+            fnInvalid++;
+            continue;
+          }
+          const did = String(rec.day_id || "").trim();
+          const sid = String(rec.stop_id || "").trim();
+          const noteTxt = String(rec.note || "").trim().slice(0, 160);
+          if (!sid || !noteTxt) {
+            fnInvalid++;
+            continue;
+          }
+          const composite = did ? `${did}:stop:${sid}` : sid;
+          let targetKey = composite;
+          if (typeof o.resolveStopKey === "function") {
+            targetKey = did ? o.resolveStopKey(composite) : o.resolveStopKey(sid);
+            if (!targetKey) {
+              fnUnresolved.push({ day_id: did, stop_id: sid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
+              continue;
+            }
+          }
+          nextNotes[targetKey] = noteTxt;
+          fnApplied++;
+        }
+        if (fnApplied > 0) {
+          liveNotes = nextNotes;
+          if (notesSec.canPersist) {
+            if (_writeDurableMap(storage, k.fieldNotesKey, liveNotes, persistErrors) && pendingDeltas) {
+              delete pendingDeltas[k.fieldNotesKey];
+            }
+          }
+        }
+      }
+
+      const invalidTotal = ckInvalid + mlInvalid + shInvalid + flInvalid + fnInvalid;
+      const unresolvedTotal = ckUnresolved.length + mlUnresolved.length + shUnresolved.length + flUnresolved.length + fnUnresolved.length;
       return {
         ok: persistErrors.length === 0,
         persisted: persistErrors.length === 0,
@@ -630,17 +676,20 @@
         mealChoices: liveMeals,
         shopBought: liveShop,
         flownSaved: liveFlown,
+        fieldNotesSaved: liveNotes,
         applied: {
           checkins: ckApplied,
           meals: mlApplied,
           purchases: shApplied,
           flown: flApplied,
+          fieldNotes: fnApplied,
         },
         invalid: {
           checkins: ckInvalid,
           meals: mlInvalid,
           purchases: shInvalid,
           flown: flInvalid,
+          fieldNotes: fnInvalid,
           total: invalidTotal,
         },
         unresolved: {
@@ -648,6 +697,7 @@
           meals: mlUnresolved,
           purchases: shUnresolved,
           flown: flUnresolved,
+          fieldNotes: fnUnresolved,
           total: unresolvedTotal,
         },
       };

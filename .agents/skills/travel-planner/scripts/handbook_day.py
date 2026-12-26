@@ -268,6 +268,7 @@ def render_day_pages(
     xhs_map_rel_map: dict[int, list[str]],
     trip_dir: Path | None = None,
     allow_cache: bool = False,
+    embed_posters: str = "both",
 ) -> tuple[list[str], dict[str, list[dict[str, Any]]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Render all Day 1..N sections, poster payloads, interactive map payloads, and bypass metadata."""
     day_pages: list[str] = []
@@ -306,6 +307,7 @@ def render_day_pages(
             trip_dir=trip_dir,
             allow_cache=allow_cache,
             lang=str(trip.get("lang") or "zh"),
+            embed_posters=embed_posters,
         )
         posters_payload[f"day-{idx}"] = sheets_for_day
 
@@ -331,6 +333,7 @@ def render_day_pages(
                     coord_system="wgs84",
                     place_url=str(stop.get("place_url") or ""),
                     nav_provider=str(stop.get("nav_provider") or trip.get("nav_provider") or ""),
+                    lang=str(trip.get("lang") or "zh"),
                 )
                 leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
                 leg_txt = _sanitize_text_urls(
@@ -370,23 +373,33 @@ def render_day_pages(
                 sub_txt = _sanitize_text_urls(stop.get("subtitle") or "").strip()
                 sub_html = f'<div class="stop-sub">{_e(sub_txt)}</div>' if sub_txt else ""
                 action_txt = _sanitize_text_urls(stop.get("action") or stop.get("highlight") or "").strip()
+                pin_suffix = " Pin" if is_en_lang(trip) else "定位"
                 secondary_nav_links = [
-                    f'<a href="{_e(nav["primary_url"])}" target="_blank" rel="noopener">{_e(nav["primary_label"])}定位</a>',
+                    f'<a href="{_e(nav["primary_url"])}" target="_blank" rel="noopener">{_e(nav["primary_label"])}{pin_suffix}</a>',
                     f'<a href="{_e(nav["secondary_url"])}" target="_blank" rel="noopener">{_e(nav["secondary_label"])}</a>',
                     f'<a href="{_e(nav["place_url"])}" target="_blank" rel="noopener">地点详情</a>' if nav.get("place_url") else "",
                 ]
                 sec_nav_html = '<div class="nav-pills nav-sec">' + "".join(x for x in secondary_nav_links if x) + "</div>"
+                stop_key = str(stop.get("stop_id") or stop.get("id") or f"{day_id}-s{s_idx:02d}").strip()
+                stop_composite_key = f"{day_id}:stop:{stop_key}"
+                field_note_html = (
+                    f'<details class="field-note-fold no-print">'
+                    f'<summary>{_ic("list", 12)}<span>现场随手记</span></summary>'
+                    f'<input type="text" class="field-note-input" maxlength="160" '
+                    f'data-field-note="{_e(stop_composite_key)}" data-day-id="{_e(day_id)}" data-stop-id="{_e(stop_key)}" '
+                    f'placeholder="记一条现场备忘（自动随回家包带回）" aria-label="现场随手记">'
+                    f'</details>'
+                )
                 more_inner = (
                     (f'<p class="action-p">{_e(action_txt)}</p>' if action_txt else "")
                     + bk_html
                     + sec_nav_html
+                    + field_note_html
                 )
                 more_label = "详细攻略 · 更多地图" if action_txt else "更多地图入口"
                 more_html = f'<details class="stop-more" open><summary>{_ic("chevron-right", 13, "sum-chev")}<span>{more_label}</span></summary><div class="stop-more-body">{more_inner}</div></details>'
                 s_min = _hhmm_to_min(t_start)
                 e_min = _hhmm_to_min(t_end)
-                stop_key = str(stop.get("stop_id") or stop.get("id") or f"{day_id}-s{s_idx:02d}").strip()
-                stop_composite_key = f"{day_id}:stop:{stop_key}"
                 stop_zone = str(stop.get("zone") or day.get("zone") or "").strip()
                 inst = instant_by_idx.get(s_idx) or {}
                 s_utc = str(inst.get("start_utc") or "")
@@ -550,6 +563,7 @@ def render_day_pages(
                         coord_system="wgs84",
                         place_url=str(pk.get("place_url") or ""),
                         nav_provider=str(pk.get("nav_provider") or trip.get("nav_provider") or ""),
+                        lang=str(trip.get("lang") or "zh"),
                     )
                     if not first_pick_nav_url:
                         first_pick_nav_url = r_nav["from_me_url"]
@@ -749,11 +763,25 @@ def render_day_pages(
         day_zone = str(day.get("zone") or "")
         day_date_iso = str(day.get("date") or "")
         stay_chip_raw = stay_obj.get("name") if stay_obj else (day.get("overnight") or "")
-        stay_chip_short = _format_stay_label(stay_chip_raw, prefix_stay=False)
+        stay_chip_short = _format_stay_label(stay_chip_raw, prefix_stay=False, lang=str(trip.get("lang") or "zh"))
 
         day_passes = [p for p in all_passes if day_id in (p.get("covered_days") or [])]
         day_pass_html = render_pass_breakeven_fold(day_passes, scope_id=f"d{idx}-pass-fold", title="本日适用通票", extra_cls="pass-day-fold")
         queue_pill_html = f'<span class="nu-queue-pill" data-nu-queue="day-{idx}" hidden></span>' if has_day_queue else ""
+
+        day_pager_html = ""
+        if len(days) > 1:
+            prev_link = (
+                f'<a class="day-pager-btn" href="#day-{idx - 1}" data-view="day-{idx - 1}">← <span>上一天</span> <b>D{idx - 1}</b></a>'
+                if idx > 1
+                else '<span class="day-pager-spacer"></span>'
+            )
+            next_link = (
+                f'<a class="day-pager-btn next" href="#day-{idx + 1}" data-view="day-{idx + 1}"><b>D{idx + 1}</b> <span>下一天</span> →</a>'
+                if idx < len(days)
+                else '<span class="day-pager-spacer"></span>'
+            )
+            day_pager_html = f'<nav class="day-pager no-print" aria-label="逐日翻页">{prev_link}{next_link}</nav>'
 
         day_pages.append(f"""
         <section id="day-{idx}" class="page" data-tab="itinerary" data-day="{idx}" data-day-id="{_e(day_id)}" data-date="{_e(day_date_iso)}" data-zone="{_e(day_zone)}">
@@ -808,6 +836,7 @@ def render_day_pages(
               {take_home_end_html}
               {alt_html}
               {f'<h2 class="sr-only">住宿与当日提醒</h2><div class="day-foot-cards" id="d{idx}-foot">{stay_card_html}{notes_html}</div>' if (stay_card_html or notes_html) else ''}
+              {day_pager_html}
             </div>
           </div>
         </section>

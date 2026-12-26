@@ -59,10 +59,16 @@ def collect_shopping_catalog(
             if it_cat not in shopping_categories:
                 shopping_categories.append(it_cat)
             tag = str(it.get("tag") or "").strip()
-            is_must = any(k in tag for k in ("必买", "核心", "首推", "限定", "硬核"))
-            is_airport = bool(it.get("airport_duty_free")) or any(
-                k in (tag + str(it.get("store") or "") + str(grp.get("area") or ""))
-                for k in ("机场", "免税店", "TIAT", "羽田", "安检后")
+            tag_low = tag.lower()
+            is_must = any(k in tag for k in ("必买", "核心", "首推", "限定", "硬核")) or any(
+                k in tag_low for k in ("must", "core", "top pick", "limited", "essential")
+            )
+            loc_blob = tag + str(it.get("store") or "") + str(grp.get("area") or "")
+            loc_low = loc_blob.lower()
+            is_airport = (
+                bool(it.get("airport_duty_free"))
+                or any(k in loc_blob for k in ("机场", "免税店", "TIAT", "羽田", "安检后"))
+                or any(k in loc_low for k in ("airport", "duty-free", "duty free", "haneda", "narita", "airside"))
             )
             is_take_home = bool(it.get("take_home", True))
             rec = {

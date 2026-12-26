@@ -17,7 +17,7 @@ from typing import Any
 from boundary import sanitize_public_text
 from geo_nav import place_nav_links, stop_to_next_nav
 from schema_model import collect_pending_assumptions, format_day_date
-from stop_policy import is_en_lang, is_optional_stop
+from stop_policy import is_optional_stop
 
 _VENDOR_LEAFLET = Path(__file__).resolve().parent.parent / "assets" / "vendor" / "leaflet"
 

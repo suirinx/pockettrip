@@ -154,7 +154,7 @@ jobs:
           done
 
           mkdir -p dist-release
-          cp "trips/demo-tokyo-yokohama-4d-en/定稿/行程总规划.html" "dist-release/PocketTrip-Tokyo-Demo-EN.html"
+          cp "trips/demo-tokyo-yokohama-4d-en/final/handbook.html" "dist-release/PocketTrip-Tokyo-Demo-EN.html"
           cp "trips/demo-tokyo-yokohama-4d/定稿/行程总规划.html" "dist-release/PocketTrip-Tokyo-Demo-ZH.html"
           cp "trips/demo-minimal-1d/final/handbook.html" "dist-release/PocketTrip-Minimal-Starter-EN.html"
           (cd dist-release && sha256sum *.html > SHA256SUMS.txt)

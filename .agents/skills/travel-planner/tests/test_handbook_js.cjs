@@ -13,6 +13,7 @@ const i18n = require(path.join(JS_DIR, "i18n.js"));
 const storage = require(path.join(JS_DIR, "storage.js"));
 const router = require(path.join(JS_DIR, "router.js"));
 const tripPack = require(path.join(JS_DIR, "trip_pack.js"));
+const search = require(path.join(JS_DIR, "search.js"));
 
 function makeMemStorage(init = {}) {
   const map = new Map(Object.entries(init));
@@ -1182,4 +1183,157 @@ test("Astra R3 P1 #17 & #18 & P2 #23: exact day_id restore (no bare fallback), m
   assert.equal(i18n.localizeLedgerCategory("购物", "en"), "Shopping");
   assert.equal(i18n.localizeLedgerCategory("其他", "en"), "Other");
   assert.equal(i18n.localizeLedgerCategory("餐饮", "zh"), "餐饮");
+});
+
+test("v5.2 optimizations: EN meal labels, EN ledger validation errors, search filter, and field_notes trip-pack round-trip", async () => {
+  // 1) meal.js English labels
+  const mealRows = [
+    { candId: "c1", pickName: "Gion Soba", pickNav: "https://maps.google.com/?q=1" },
+    { candId: "c2", pickName: "Kamo Udon", pickNav: "https://maps.google.com/?q=2" },
+    { candId: "c3", pickName: "Ramen Shop", pickNav: "https://maps.google.com/?q=3" },
+  ];
+  const stUnpickedEn = meal.computeMealCardState({ baseLabel: "Lunch · Gion" }, mealRows, "", false, "en");
+  assert.equal(stUnpickedEn.hint, "3 Picks");
+  const stPickedEn = meal.computeMealCardState({ baseLabel: "Lunch · Gion" }, mealRows, "c2", false, "en");
+  assert.equal(stPickedEn.hint, "Picked");
+  assert.equal(stPickedEn.swapText, "Swap (2 more)");
+  const stAltsEn = meal.computeMealCardState({ baseLabel: "Lunch · Gion" }, mealRows, "c2", true, "en");
+  assert.equal(stAltsEn.swapText, "Hide other picks");
+  const stPickedZh = meal.computeMealCardState({ baseLabel: "午餐 · 祇园" }, mealRows, "c1", false, "zh");
+  assert.equal(stPickedZh.hint, "已选定");
+
+  // 2) ledger.js English validation error messages
+  const mem = makeMemStorage();
+  const locks = makeFakeWebLocks();
+  const key = "travel:trp_en_opt:solo-ledger:v1";
+  const enCfg = { tripId: "trp_en_opt", baseCurrency: "USD", lang: "en" };
+  const badAmt = await ledger.commitLedgerMutation(
+    mem, key, enCfg,
+    { type: "add", event: { event_id: "m-bad1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 0, currency: "USD", fx_to_base: "1", base_currency: "USD", base_amount_minor: 0, category: "餐饮" } },
+    { locks }
+  );
+  assert.equal(badAmt.ok, false);
+  assert.equal(/[\u4e00-\u9fff]/.test(badAmt.error), false, `EN ledger error leaked Chinese: ${badAmt.error}`);
+
+  const badRef = await ledger.commitLedgerMutation(
+    mem, key, enCfg,
+    { type: "add", event: { event_id: "m-bad2", ts: "2027-05-01T01:00:00Z", kind: "refund", amount_minor: 100, currency: "USD", fx_to_base: "1", base_currency: "USD", base_amount_minor: 100, category: "餐饮", reverses_event_id: "missing-id" } },
+    { locks }
+  );
+  assert.equal(badRef.ok, false);
+  assert.equal(/[\u4e00-\u9fff]/.test(badRef.error), false, `EN refund error leaked Chinese: ${badRef.error}`);
+
+  // 3) search.js filterSearchHits
+  const hits = search.filterSearchHits([
+    { title: "Fushimi Inari", hay: "fushimi inari shrine kyoto" },
+    { title: "Kiyomizu-dera", hay: "kiyomizu dera temple" },
+  ], "SHRINE");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].title, "Fushimi Inari");
+
+  // 4) trip-pack/v1 optional field_notes round-trip (omitted when empty)
+  const state = ledger.loadStateFromStorage(mem, key, enCfg);
+  const packEmpty = ledger.buildTripPack({
+    tripId: "trp_en_opt",
+    dataRevision: 1,
+    exportedAt: "2027-05-03T10:00:00Z",
+    baseCurrency: "USD",
+    ledgerState: state,
+    fieldNotes: [],
+  });
+  assert.equal("field_notes" in packEmpty, false);
+
+  const packWithNotes = ledger.buildTripPack({
+    tripId: "trp_en_opt",
+    dataRevision: 1,
+    exportedAt: "2027-05-03T10:00:00Z",
+    baseCurrency: "USD",
+    ledgerState: state,
+    fieldNotes: [
+      { day_id: "d1", stop_id: "d1-s01", note: "Arrive before 07:30" },
+      { day_id: "d1", stop_id: "d1-s02", note: "   " },
+    ],
+  });
+  assert.equal(packWithNotes.field_notes.length, 1);
+  assert.equal(packWithNotes.field_notes[0].note, "Arrive before 07:30");
+
+  const parsed = tripPack.parseImportPayload(JSON.stringify(packWithNotes), {
+    tripId: "trp_en_opt",
+    baseCurrency: "USD",
+  });
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.fieldNotes.length, 1);
+  assert.equal(parsed.fieldNotes[0].stop_id, "d1-s01");
+
+  const badNotesPack = Object.assign({}, packWithNotes, { field_notes: "bad" });
+  const parsedBad = tripPack.parseImportPayload(JSON.stringify(badNotesPack), {
+    tripId: "trp_en_opt",
+    baseCurrency: "USD",
+  });
+  assert.equal(parsedBad.ok, false);
+  assert.equal(parsedBad.code, "malformed_progress_section");
+
+  // 5) Round-1 review regressions: EN Web Locks degradedReason has 0 CJK, commitProgressRestoreLocked validates & persists fieldNotes, app.js has 0 undeclared safeStorage refs
+  const degEn = await ledger.commitLedgerMutation(
+    mem, key, enCfg,
+    { type: "add", event: { event_id: "m-en-ok1", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 500, currency: "USD", fx_to_base: "1", base_currency: "USD", base_amount_minor: 500, category: "餐饮" } },
+    { locks: null }
+  );
+  assert.equal(degEn.ok, true);
+  assert.equal(degEn.degraded, true);
+  assert.equal(/[\u4e00-\u9fff]/.test(degEn.degradedReason), false, `EN degradedReason leaked Chinese: ${degEn.degradedReason}`);
+
+  const progMem = makeMemStorage();
+  const restoreRes = await tripPack.commitProgressRestoreLocked(
+    progMem,
+    {
+      doneKey: "k-done",
+      mealChoiceKey: "k-meal",
+      shopKey: "k-shop",
+      flownKey: "k-flown",
+      fieldNotesKey: "k-notes",
+      lockName: "travel-progress:test-notes",
+    },
+    {
+      fieldNotes: [
+        { day_id: "d1", stop_id: "d1-s01", note: "East gate faster" },
+        { day_id: "d9", stop_id: "missing-stop", note: "Should be unresolved" },
+        "bad-row",
+      ],
+    },
+    {
+      locks,
+      resolveStopKey: (k) => (k === "d1:stop:d1-s01" ? k : null),
+      currentMaps: {},
+    }
+  );
+  assert.equal(restoreRes.ok, true);
+  assert.equal(restoreRes.applied.fieldNotes, 1);
+  assert.equal(restoreRes.unresolved.fieldNotes.length, 1);
+  assert.equal(restoreRes.invalid.fieldNotes, 1);
+  assert.equal(restoreRes.fieldNotesSaved["d1:stop:d1-s01"], "East gate faster");
+  assert.equal(JSON.parse(progMem.getItem("k-notes"))["d1:stop:d1-s01"], "East gate faster");
+
+  const fs = require("node:fs");
+  const appSrc = fs.readFileSync(path.join(JS_DIR, "app.js"), "utf8");
+  assert.equal(/\bsafeStorage\b/.test(appSrc), false, "app.js must never reference undeclared safeStorage");
+  assert.match(appSrc, /lbVerBtn\.hidden\s*=\s*!asset\.hasFull/, "syncPosterLightbox must hide #lb-ver-toggle in map-only mode");
+  assert.equal(/liveNotes\[k\]\s*\|\|\s*inp\.value/.test(appSrc), false, "collectCurrentTripPack must not fall back to stale inp.value");
+
+  // 6) Round-2 regression: buildTripPack passes lang to assertStateExportable (EN duplicate error has 0 CJK)
+  assert.throws(
+    () =>
+      ledger.buildTripPack({
+        tripId: "trp_en_opt",
+        baseCurrency: "USD",
+        lang: "en",
+        ledgerState: {
+          events: [
+            { event_id: "dup-1", kind: "expense" },
+            { event_id: "dup-1", kind: "expense" },
+          ],
+        },
+      }),
+    (err) => err && !/[\u4e00-\u9fff]/.test(String(err.message || ""))
+  );
 });

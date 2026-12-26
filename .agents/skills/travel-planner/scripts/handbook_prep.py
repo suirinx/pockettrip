@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 import json
 import math
-from pathlib import Path
 import re
 from typing import Any
 
@@ -20,7 +19,7 @@ from handbook_media import (
     _strip_url_query,
 )
 from schema_model import day_stay
-from stop_policy import normalize_budget_items, safe_public_entity_token, safe_public_trip_token
+from stop_policy import normalize_budget_items, safe_public_entity_token
 from time_calc import parse_iso_date
 from trip_identity import resolve_trip_identity
 
@@ -265,6 +264,9 @@ def solo_tools_dialog(tax_fx: dict[str, Any]) -> str:
       <div class="tip-chips" role="group" aria-label="小费比例">{tips}</div>
       <p class="tip-out" id="tip-out" aria-live="polite">—</p>
       <p class="tf-rule" id="tip-rule"></p>
+      <div class="sl-io" style="margin-top:10px">
+        <button type="button" class="btn-solid sm" id="fx-to-ledger">{_ic("wallet", 13)}<span>填入记一笔</span></button>
+      </div>
     </section>
   </div>
 </dialog>"""
@@ -711,18 +713,21 @@ def render_prep_page(
       <header class="page-head">
         <div class="page-head-row">
           <h1>行前准备、必带行李与预约</h1>
-          <button type="button" class="btn-solid sm no-print" id="btn-print-prep">{_ic("print", 14)}<span>打印 / 存 PDF</span></button>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn-solid sm" id="btn-print-prep">{_ic("print", 14)}<span>打印当前页</span></button>
+            <button type="button" class="btn-ghost sm" id="btn-print-all">{_ic("print", 14)}<span>打印全本行程</span></button>
+          </div>
         </div>
         <p class="lede">勾选状态实时保存在本机浏览器中（完全离线可用）。</p>
         <div class="prep-jumps no-print">
-          {f'<a href="#prep-brief">目的地速查</a>' if brief_html else ''}
-          {f'<a href="#prep-flights">航班动态</a>' if flights_html else ''}
-          {f'<a href="#prep-passes">通票回本</a>' if prep_passes_html else ''}
-          {f'<a href="#prep-packing">必带行李</a>' if packing_html else ''}
-          {f'<a href="#prep-timeline">行前倒计时</a>' if chk_html else ''}
-          {f'<a href="#prep-bookings">提前预约</a>' if bookings_html else ''}
-          {f'<a href="#prep-budget">分项预算</a>' if budget_rows else ''}
-          {f'<a href="#prep-sources">官方来源</a>' if src_html else ''}
+          {'<a href="#prep-brief">目的地速查</a>' if brief_html else ''}
+          {'<a href="#prep-flights">航班动态</a>' if flights_html else ''}
+          {'<a href="#prep-passes">通票回本</a>' if prep_passes_html else ''}
+          {'<a href="#prep-packing">必带行李</a>' if packing_html else ''}
+          {'<a href="#prep-timeline">行前倒计时</a>' if chk_html else ''}
+          {'<a href="#prep-bookings">提前预约</a>' if bookings_html else ''}
+          {'<a href="#prep-budget">分项预算</a>' if budget_rows else ''}
+          {'<a href="#prep-sources">官方来源</a>' if src_html else ''}
           <button type="button" class="prep-jump-tool" data-open-solo-tools aria-haspopup="dialog" aria-controls="solo-tools-modal">{_ic("wallet", 13)}<span>随身记账 · 汇率退税</span></button>
         </div>
       </header>

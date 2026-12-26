@@ -20,7 +20,17 @@ pockettrip = "pockettrip.cli:main"
 [dependency-groups]
 dev = [
     "jsonschema>=4.23.0",
+    "ruff>=0.11.0",
 ]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 140
+src = ["pockettrip", ".agents/skills/travel-planner/scripts", ".agents/skills/travel-planner/tests"]
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "W6"]
+ignore = ["B008", "B023", "B904", "B905"]
 
 [tool.hatch.build.targets.sdist]
 only-include = [

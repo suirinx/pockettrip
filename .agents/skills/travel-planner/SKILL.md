@@ -29,23 +29,25 @@ uv run --frozen pockettrip <subcommand> ...
 3. **Phase 2 · V1 Review Bundle**: Run `validate` (0 ERROR) → `draft` (writes DIGEST v4 receipt + syncs `itinerary.md` + builds `初稿/` or `draft/` PDF, overview PNG, and interactive map). Present open choices and **stop for user confirmation**.
 4. **Phase 3 · Final Offline Package**: After confirmation, run `prepare-basemaps` if needed → `final --confirmed --decision "..."` (WebP deduplication + render cache + SHA-256 build manifest + strict CSP; pass `--html-only` for pure-Python zero-Node fast HTML builds; optionally `export-extras --formats kml,ics,xlsx` — public XLSX never injects `private/ledger.json` unless `--include-spend-summary` is passed).
 5. **Phase 4 · Mandatory Offline Verify**: Always run `verify` (airplane-mode 4-viewport `360/390/412/1440px` full tab sweep + hash routing + hotspot coord parity + privacy scan + manifest digest verification, exit code `0`; supports verified `NA` on trips without multi-pick meals or >=2 Day-1 stops). Run unit tests when modifying scripts.
-6. **Phase 5 · Mobile Transfer, Road & Home**: Use `pockettrip serve <trip> --host 0.0.0.0` on local Wi-Fi so mobile Safari/Chrome can save the single finalized HTML offline (warn iOS users against opening raw HTML inside Files QuickLook). On the road use `late` / `flight-delay` / `recheck` (`--brief` saves 50%+ tokens); back home run `home <trip> trip-pack.json` (preview first, add `--apply` to persist).
+6. **Phase 5 · Mobile Transfer, Road & Home**: Use `pockettrip serve <trip> --host 0.0.0.0 --once [--qr|--no-qr] [--download]` on trusted Wi-Fi (LAN interactive TTY prints a scannable terminal QR code automatically). For truly offline iPhone use, save via Safari **Share → Options → Web Archive → Save to Files** (warn users NOT to rely on "Add to Home Screen" on LAN `http://` links or iOS Files QuickLook). On the road use `late` / `flight-delay` / `recheck` (`--brief` saves 50%+ tokens); back home run `home <trip> trip-pack.json` (preview first, add `--apply` to persist).
 
 ## 3. Core Command Cheat Sheet (All Subcommands in `schema-and-cli.md`)
 ```bash
-uv run --frozen pockettrip init         <slug> --template standard --lang en [--apply]
-uv run --frozen pockettrip status       <trip> --brief
-uv run --frozen pockettrip inspect      <trip> --summary|--day d2|--stop d2-s01|--pending --brief
-uv run --frozen pockettrip validate     <trip>
-uv run --frozen pockettrip offers       <trip> --summary [--filter-currency JPY]
-uv run --frozen pockettrip draft        <trip> [--layout portable]
-uv run --frozen pockettrip final        <trip> --confirmed --decision "Confirmed" [--html-only]
-uv run --frozen pockettrip verify       <trip>
-uv run --frozen pockettrip serve        <trip> [--host 0.0.0.0]
-uv run --frozen pockettrip recheck      <trip> --window T-1 --brief
-uv run --frozen pockettrip late         <trip> --delay-min 45 --brief
-uv run --frozen pockettrip flight-delay <trip> MU523 --eta "00:20+1d" --brief [--apply]
-uv run --frozen pockettrip home         <trip> trip-pack.json --brief [--apply]
+uv run --frozen pockettrip init           <slug> --template standard --lang en [--interactive] [--apply]
+uv run --frozen pockettrip setup-renderer [--apply]
+uv run --frozen pockettrip status         <trip> --brief
+uv run --frozen pockettrip inspect        <trip> --summary|--day d2|--stop d2-s01|--pending --brief
+uv run --frozen pockettrip validate       <trip> [--strict-schema]
+uv run --frozen pockettrip offers         <trip> --summary [--filter-currency JPY]
+uv run --frozen pockettrip draft          <trip> [--layout portable] [--html-only]
+uv run --frozen pockettrip final          <trip> --confirmed --decision "Confirmed" [--html-only] [--embed-posters both|map-only|svg-only]
+uv run --frozen pockettrip verify         <trip>
+uv run --frozen pockettrip serve          <trip> [--host 0.0.0.0] [--once] [--download] [--qr|--no-qr]
+uv run --frozen pockettrip cache-prune    <trip> [--prune-basemaps] [--apply]
+uv run --frozen pockettrip recheck        <trip> --window T-1 --brief
+uv run --frozen pockettrip late           <trip> --delay-min 45 --brief
+uv run --frozen pockettrip flight-delay   <trip> MU523 --eta "00:20+1d" --brief [--apply]
+uv run --frozen pockettrip home           <trip> trip-pack.json --brief [--apply]
 ```
 
 ## 4. Visual & Interactive Guardrails (12 Rules — Replaces `DESIGN.md` During Planning)

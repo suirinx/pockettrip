@@ -32,7 +32,7 @@ import tempfile
 from typing import Any
 
 from route_legs import effective_day_legs
-from stop_policy import is_cancelled_status, is_optional_stop
+from stop_policy import is_optional_stop
 
 try:  # v5 shared primitives (fsync + Windows replace retry; strict reads never mask corrupt files)
     from io_primitives import CorruptStateError, atomic_write_json as _io_atomic_write_json, read_json_strict_or_missing
@@ -68,6 +68,7 @@ LEGACY_DIGEST_VERSION = 2
 SOURCE_DIGEST_VERSION = 1
 TRIP_SOURCE_NAMES: tuple[str, ...] = ("trip.json", "行程.json")
 DEFAULT_REQUIRED_ROLES: tuple[str, ...] = ("proposal_pdf", "overview_png", "interactive_map_html")
+HTML_ONLY_DRAFT_ROLES: tuple[str, ...] = ("proposal_html", "interactive_map_html")
 OPTIONAL_NA_VERIFY_CHECK_CODES: frozenset[str] = frozenset({"meal_single_select", "done_auto_group"})
 
 _FLIGHT_DECISION_FIELDS: tuple[str, ...] = (
@@ -670,8 +671,10 @@ def record_draft_receipt(
     trip_dir: Path,
     trip: dict[str, Any],
     role_files: dict[str, Path],
+    *,
+    draft_mode: str = "full",
 ) -> Path:
-    """Write role-based SHA-256 review receipt (digest_version=3 + reviewed options) for V1 artifacts."""
+    """Write role-based SHA-256 review receipt (digest_version=4 + reviewed options) for V1 artifacts."""
     digest = plan_digest(trip)
     files_meta: dict[str, dict[str, str]] = {}
     for role, path in role_files.items():
@@ -681,6 +684,7 @@ def record_draft_receipt(
     payload = {
         "schema": 3,
         "kind": "draft_receipt",
+        "draft_mode": draft_mode,
         "digest_version": DIGEST_VERSION,
         "trip_id": str(trip.get("trip_id") or ""),
         "plan_digest": digest,
@@ -1214,6 +1218,7 @@ def record_confirmation(
     *,
     decision_note: str = "",
     selected_option: str = "",
+    required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
 ) -> Path:
     """Persist the user's explicit confirmation decision into the verified receipt.
 
@@ -1223,7 +1228,7 @@ def record_confirmation(
     path = receipt_path(trip_dir, digest)
     if not path.is_file():
         ok_opt, _, data_opt = _find_matching_option_receipt(
-            trip_dir, trip, digest, DEFAULT_REQUIRED_ROLES, selected_option.strip()
+            trip_dir, trip, digest, required_roles, selected_option.strip()
         )
         if ok_opt and isinstance(data_opt, dict) and data_opt.get("plan_digest"):
             path = receipt_path(trip_dir, str(data_opt["plan_digest"]))

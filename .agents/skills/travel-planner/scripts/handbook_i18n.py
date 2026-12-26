@@ -13,7 +13,7 @@ Architectural guarantees (v5.0.2):
 from __future__ import annotations
 
 from functools import lru_cache
-from html import escape, unescape
+from html import escape
 from html.parser import HTMLParser
 import json
 from pathlib import Path
@@ -121,6 +121,14 @@ def _translate_ui_patterns(text: str, exact_map: dict[str, str]) -> str:
     )
     out = re.sub(r"·\s*(\d+)\s*站\b", r"· \1 Stops", out)
     out = re.sub(r"^(\d+)\s*选\s*(\d+)$", r"\1 Picks", out)
+    out = re.sub(r"^Day\s*(\d+)\s*手绘地图预览$", r"Day \1 Illustrated Map Preview", out)
+    out = re.sub(r"^Day\s*(\d+)\s*手绘路线图$", r"Day \1 Illustrated Route Map", out)
+    out = re.sub(r"^放大查看\s*(.+?)\s*包装图$", r"Enlarge packaging photo: \1", out)
+    out = re.sub(r"^货架价\s*([A-Z]{3})$", r"Shelf price \1", out)
+    out = re.sub(r"^货架价（([A-Z]{3})）$", r"Shelf price (\1)", out)
+    out = re.sub(r"^账单\s*([A-Z]{3})$", r"Bill \1", out)
+    out = re.sub(r"^账单金额（([A-Z]{3})）$", r"Bill amount (\1)", out)
+    out = re.sub(r"^第\s*(\d+)\s*幅$", r"Sheet \1", out)
     out = re.sub(r"^换一家（其余\s*(\d+)\s*家）$", r"Swap (\1 more)", out)
     out = re.sub(r"^带回国\s*\((\d+)\)$", r"Shopping (\1)", out)
     out = re.sub(r"^出行前必核\s*(\d+)\s*项$", r"Pre-Trip Checks (\1)", out)
@@ -134,11 +142,48 @@ def _translate_ui_patterns(text: str, exact_map: dict[str, str]) -> str:
     out = re.sub(r"^看\s*D(\d+)\s*行程\s*→$", r"View Day \1 →", out)
     out = re.sub(r"^返程\s*([A-Z0-9]+)\s*限\s*([0-9.]+)\s*kg$", r"Return \1 limit \2 kg", out)
     out = re.sub(r"^返程\s*([A-Z0-9]+)\s*·\s*", r"Return \1 · ", out)
+    out = re.sub(r"^默认\s*([0-9.]+)\s*kg$", r"Default \1 kg", out)
+    out = re.sub(r"^\(默认\s*([0-9.]+)\s*kg\)$", r"(Default \1 kg)", out)
+    out = re.sub(r"随身行李限重\s*([0-9.]+)\s*kg", r"Carry-on limit \1 kg", out)
+    out = re.sub(r"^最晚发车\s*(.+)$", r"Last departure \1", out)
+    out = re.sub(r"^拨打急救电话\s*(.+)$", r"Call emergency \1", out)
+    out = re.sub(r"^拨打使领馆电话\s*(.+)$", r"Call embassy \1", out)
+    out = re.sub(r"^拨打\s*(.+)$", r"Call \1", out)
+    out = re.sub(r"^信息已过有效期（至\s*(.+?)）\s*·\s*出行前请复核$", r"Brief expired (valid until \1) · Verify before departure", out)
+    out = re.sub(r"^·\s*核实日：(.+?)\s*·\s*有效期至：(.+)$", r"· Verified: \1 · Valid until: \2", out)
+    out = re.sub(r"^·\s*核实日：(.+)$", r"· Verified: \1", out)
+    out = re.sub(r"^·\s*有效期至：(.+)$", r"· Valid until: \1", out)
+    out = re.sub(r"^有效期至：(.+)$", r"Valid until: \1", out)
     out = re.sub(r"^兜底：(.+)$", r"Fallback: \1", out)
     out = re.sub(r"^桥接：(.+?)\s*·\s*省时\s*(.+)$", r"Bypass: \1 · saves \2", out)
     out = re.sub(r"^已完成\s*(\d+)\s*/\s*(\d+)$", r"Done \1 / \2", out)
     out = re.sub(r"^票价\s*(.+)$", r"Pass price: \1", out)
-    out = re.sub(r"^删去非必去站后缺少直达桥接路段（bypass_legs）：(.+)$", r"Missing direct bypass legs after skipping optional stops: \1", out)
+    # Transit pass break-even reason notes (may be single or joined with '；')
+    if any(
+        tok in out
+        for tok in (
+            "通票缺少有效起止时间",
+            "通票缺少有效价格",
+            "缺少票价或币种：",
+            "存在跨币种路段：",
+            "路段时刻未知无法核对有效期：",
+            "删去非必去站后缺少直达桥接路段（bypass_legs）：",
+        )
+    ):
+        parts_out: list[str] = []
+        for seg in out.split("；"):
+            seg_s = seg.strip()
+            if seg_s == "通票缺少有效起止时间（valid_from/valid_until）或币种，无法计算回本线":
+                seg_s = "Pass is missing valid_from/valid_until or currency; break-even cannot be computed"
+            elif seg_s == "通票缺少有效价格 price_minor":
+                seg_s = "Pass is missing a valid price_minor"
+            else:
+                seg_s = re.sub(r"^缺少票价或币种：(.+)$", r"Missing fare or currency: \1", seg_s)
+                seg_s = re.sub(r"^存在跨币种路段：(.+)$", r"Cross-currency legs: \1", seg_s)
+                seg_s = re.sub(r"^路段时刻未知无法核对有效期：(.+)$", r"Leg time unknown (cannot verify validity window): \1", seg_s)
+                seg_s = re.sub(r"^删去非必去站后缺少直达桥接路段（bypass_legs）：(.+)$", r"Missing direct bypass legs after skipping optional stops: \1", seg_s)
+            parts_out.append(seg_s)
+        out = "; ".join(parts_out)
     out = re.sub(r"^招牌\s*·\s*(.+)$", r"Specialty · \1", out)
     out = re.sub(r"^查看全部\s*(\d+)\s*款图鉴$", r"View all \1 picks", out)
     out = re.sub(r"^\(返程\s*([A-Z0-9]+)\s*限\s*([0-9.]+)\s*kg\)$", r"(Return \1 limit \2 kg)", out)
@@ -147,16 +192,21 @@ def _translate_ui_patterns(text: str, exact_map: dict[str, str]) -> str:
     out = re.sub(r"^核实日：(.+)$", r"Verified: \1", out)
     out = re.sub(r"^来源：(.+?)\s*·\s*核实日：(.+?)\s*·\s*有效期至：(.+)$", r"Source: \1 · Verified: \2 · Valid until: \3", out)
     out = re.sub(r"^来源：(.+?)\s*·\s*核实日：(.+)$", r"Source: \1 · Verified: \2", out)
+    out = re.sub(r"^来源：(.+)$", r"Source: \1", out)
     out = re.sub(r"^([A-Z]{3})\s*当地币$", r"\1 Local", out)
     out = re.sub(r"^([A-Z]{3})\s*本币$", r"\1 Base", out)
     out = re.sub(r"^满配线：回本（省\s*(.+?)）$", r"Full route: pays off (saves \1)", out)
+    out = re.sub(r"^满配线：回本（恰好持平）$", "Full route: breaks even", out)
     out = re.sub(r"^满配线：不回本（差\s*(.+?)）$", r"Full route: below break-even (short \1)", out)
     out = re.sub(r"^满配线：不划算（亏\s*(.+?)）$", r"Full route: below break-even (short \1)", out)
     out = re.sub(r"^满配线：至少覆盖\s*(.+?)（部分路段缺票价，待核实）$", r"Full route: covers at least \1 (some fares unverified)", out)
+    out = re.sub(r"^满配线：暂无法判断是否回本$", "Full route: break-even unknown", out)
     out = re.sub(r"^核心线：回本（省\s*(.+?)）$", r"Core route: pays off (saves \1)", out)
+    out = re.sub(r"^核心线：回本（恰好持平）$", "Core route: breaks even", out)
     out = re.sub(r"^核心线：不回本（差\s*(.+?)）$", r"Core route: below break-even (short \1)", out)
     out = re.sub(r"^核心线：不划算（亏\s*(.+?)）$", r"Core route: below break-even (short \1)", out)
     out = re.sub(r"^核心线：至少覆盖\s*(.+?)（部分路段缺票价，待核实）$", r"Core route: covers at least \1 (some fares unverified)", out)
+    out = re.sub(r"^核心线：暂无法判断是否回本$", "Core route: break-even unknown", out)
     out = re.sub(r"^满配线覆盖单程合计：(.+)$", r"Full route single-ride sum: \1", out)
     out = re.sub(r"^核心线覆盖单程合计：(.+)$", r"Core route single-ride sum: \1", out)
     out = re.sub(r"^通票价：(.+)$", r"Pass price: \1", out)

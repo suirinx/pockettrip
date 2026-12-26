@@ -1832,7 +1832,6 @@ class TestV45SoloCli(unittest.TestCase):
         self.assertTrue(props["read_only"])
         self.assertGreaterEqual(len(props["proposals"]), 2)
         p_id0 = props["proposals"][0]["proposal_id"]
-        p_id1 = props["proposals"][1]["proposal_id"]
         self.assertRegex(p_id0, r"^P-[0-9a-f]{12}$")
         sha = props["prefs_sha256"]
 

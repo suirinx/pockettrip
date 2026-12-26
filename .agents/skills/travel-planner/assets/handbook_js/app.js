@@ -387,16 +387,19 @@
     function getActivePosterAsset(sh, ver) {
       const mapSrc = resolveMedia(sh.map_media_id || sh.map_src);
       const fullSrc = resolveMedia(sh.media_id || sh.src);
-      const useMap = ver !== "full" && sh.has_map_only && mapSrc;
+      const hasFull = sh.has_full_poster !== false;
+      const effVer = !hasFull && ver === "full" ? "map" : ver === "full" ? "full" : "map";
+      const useMap = (effVer !== "full" && sh.has_map_only && mapSrc) || !hasFull;
       return {
-        ver: ver === "full" ? "full" : "map",
-        src: useMap ? mapSrc : fullSrc,
+        ver: effVer,
+        hasFull,
+        src: useMap ? (mapSrc || fullSrc) : fullSrc,
         mapSrc: mapSrc || fullSrc,
-        fullSrc,
+        fullSrc: hasFull ? fullSrc : "",
         width: useMap ? (sh.map_width || 1280) : (sh.width || 1280),
         height: useMap ? (sh.map_height || 1240) : (sh.height || 1600),
         file: useMap ? (sh.map_file || sh.file) : sh.file,
-        useCssCrop: ver !== "full" && !sh.has_map_only,
+        useCssCrop: effVer !== "full" && !sh.has_map_only && hasFull,
       };
     }
 
@@ -405,7 +408,9 @@
       const sh = sheets[sheetIdx];
       if (!sh) return;
       activeSheetByDay[dayKey] = sheetIdx;
-      const ver = verOverride || activeVerByDay[dayKey] || "map";
+      const hasFull = sh.has_full_poster !== false;
+      const reqVer = verOverride || activeVerByDay[dayKey] || "map";
+      const ver = !hasFull ? "map" : reqVer;
       activeVerByDay[dayKey] = ver;
       const asset = getActivePosterAsset(sh, ver);
       const stage = document.querySelector(`.poster-stage[data-day-key="${dayKey}"]`);
@@ -420,17 +425,20 @@
       const legsEl = stage.querySelector(`.poster-legs[data-legs-day="${dayKey}"]`);
       const saveMapEl = stage.querySelector(".p-save-map");
       const saveFullEl = stage.querySelector(".p-save");
+      const verSwitchEl = stage.querySelector(".poster-ver-switch");
       if (imgEl && asset.src) {
         imgEl.src = asset.src;
         imgEl.width = asset.width;
         imgEl.height = asset.height;
       }
       if (canvas) canvas.classList.toggle("map-focus", asset.useCssCrop);
+      if (verSwitchEl) verSwitchEl.hidden = !asset.hasFull;
       if (saveMapEl) {
         saveMapEl.href = asset.mapSrc || "#";
         saveMapEl.download = (sh.map_file || sh.file || "map.webp").replace(/\.png$/i, ".webp");
       }
       if (saveFullEl) {
+        saveFullEl.hidden = !asset.hasFull;
         saveFullEl.href = asset.fullSrc || "#";
         saveFullEl.download = (sh.file || "poster.webp").replace(/\.png$/i, ".webp");
       }
@@ -439,7 +447,10 @@
       if (hint) {
         const hb = hint.querySelector(".hint-expand-btn");
         const sp = hint.querySelector("span");
-        if (hb) hb.textContent = asset.ver === "map" ? t("poster_btn_to_full") : t("poster_btn_to_map");
+        if (hb) {
+          hb.hidden = !asset.hasFull;
+          hb.textContent = asset.ver === "map" ? t("poster_btn_to_full") : t("poster_btn_to_map");
+        }
         if (sp) {
           sp.textContent = asset.ver === "map" ? t("poster_hint_map") : t("poster_hint_full");
         }
@@ -579,7 +590,10 @@
         lbSave.textContent = asset.ver === "map" ? t("poster_save_map") : t("poster_save_full");
       }
       const lbVerBtn = document.getElementById("lb-ver-toggle");
-      if (lbVerBtn) lbVerBtn.textContent = asset.ver === "map" ? t("poster_lb_to_full") : t("poster_lb_to_map");
+      if (lbVerBtn) {
+        lbVerBtn.hidden = !asset.hasFull;
+        lbVerBtn.textContent = asset.ver === "map" ? t("poster_lb_to_full") : t("poster_lb_to_map");
+      }
       const srcSvg = document.querySelector(`svg[data-hit-day="${lbDayKey}"]`);
       const lbHit = document.getElementById("lb-hit");
       if (lbHit) {
@@ -658,12 +672,11 @@
         bar.dataset.groupId = gid;
         bar.dataset.dayKey = dayKey;
         bar.dataset.expanded = String(isOpen);
-        const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
         bar.innerHTML =
           `<button type="button" class="done-group-btn" aria-expanded="${isOpen}">` +
-          `<span class="dgb-left"><span class="dgb-badge"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${_isEn ? `Done (${run.items.length})` : `已完成 ${run.items.length} 项`}</span></span>` +
+          `<span class="dgb-left"><span class="dgb-badge"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>${isEn ? `Done (${run.items.length})` : `已完成 ${run.items.length} 项`}</span></span>` +
           `<span class="dgb-range">${esc(firstLbl)} ～ ${esc(lastLbl)}</span></span>` +
-          `<span class="dgb-toggle"><span>${isOpen ? (_isEn ? "Hide" : "收起") : (_isEn ? "Show" : "展开查看")}</span>` +
+          `<span class="dgb-toggle"><span>${isOpen ? (isEn ? "Hide" : "收起") : (isEn ? "Show" : "展开查看")}</span>` +
           `<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span>` +
           `</button>`;
         ol.insertBefore(bar, run.items[0].el);
@@ -705,10 +718,9 @@
         const txtEl = document.querySelector(`[data-day-prog-txt="${dk}"]`);
         const fillEl = document.querySelector(`[data-day-prog-fill="${dk}"]`);
         if (txtEl) {
-          const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
-        txtEl.textContent = skippedCount > 0
-          ? (_isEn ? `Done ${visitedCount} · Skipped ${skippedCount} / ${total}` : `已完成 ${visitedCount} · 跳过 ${skippedCount} / ${total}`)
-          : (_isEn ? `Done ${doneCount} / ${total}` : `已完成 ${doneCount} / ${total}`);
+          txtEl.textContent = skippedCount > 0
+            ? (isEn ? `Done ${visitedCount} · Skipped ${skippedCount} / ${total}` : `已完成 ${visitedCount} · 跳过 ${skippedCount} / ${total}`)
+            : (isEn ? `Done ${doneCount} / ${total}` : `已完成 ${doneCount} / ${total}`);
         }
         if (fillEl) fillEl.style.transform = `scaleX(${pct / 100})`;
 
@@ -736,8 +748,7 @@
             nuTitle.textContent = isEn ? "All done for today" : "今日行程圆满收官";
           } else {
             bar.classList.remove("all-done");
-            const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
-      nuStatus.textContent = `${_isEn ? "Next Up" : "下一项"} · ${nextItem.dataset.time || ""}`;
+            nuStatus.textContent = `${isEn ? "Next Up" : "下一项"} · ${nextItem.dataset.time || ""}`;
             nuTitle.textContent = nextItem.dataset.label || "";
             if (nuNav) {
               const rawUrl = nextItem.dataset.navUrl || "";
@@ -767,10 +778,9 @@
       const mainBtn = card.querySelector(".stop-done-btn");
       if (mainBtn) {
         const sp = mainBtn.querySelector("span");
-        const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
-      if (sp) sp.textContent = _isEn
-        ? (st === "visited" ? (isMeal ? "Eaten" : "Done") : (isMeal ? "Eat" : "Done"))
-        : (st === "visited" ? (isMeal ? "已吃" : "已打卡") : (isMeal ? "已吃" : "打卡"));
+        if (sp) sp.textContent = isEn
+          ? (st === "visited" ? (isMeal ? "Eaten" : "Done") : (isMeal ? "Eat" : "Done"))
+          : (st === "visited" ? (isMeal ? "已吃" : "已打卡") : (isMeal ? "已吃" : "打卡"));
         mainBtn.setAttribute("aria-pressed", String(st === "visited"));
       }
       const skipBtn = card.querySelector(".stop-skip-btn");
@@ -853,27 +863,28 @@
         {
           baseLabel: card.dataset.baseLabel || card.dataset.label || "",
           baseNavUrl: card.dataset.baseNavUrl || (rowsMeta[0] && rowsMeta[0].pickNav) || "",
+          lang: appLang,
         },
         rowsMeta,
         mealChoices[mealKey],
-        card.classList.contains("showing-alts")
+        card.classList.contains("showing-alts"),
+        appLang
       );
 
       card.classList.toggle("has-choice", st.hasChoice);
       if (!st.hasChoice) card.classList.remove("showing-alts");
-      const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
       rowEls.forEach((row, idx) => {
         const isChosen = st.hasChoice && idx === st.chosenIdx;
         row.classList.toggle("is-chosen", isChosen);
         const btn = row.querySelector(".meal-pick-btn");
         if (btn) {
-          if (isChosen) btn.textContent = _isEn ? "Unpick" : "取消选定";
-          else if (st.hasChoice) btn.textContent = _isEn ? "Switch" : "改选这家";
-          else btn.textContent = _isEn ? "Pick This" : "就吃这家";
+          if (isChosen) btn.textContent = isEn ? "Unpick" : "取消选定";
+          else if (st.hasChoice) btn.textContent = isEn ? "Switch" : "改选这家";
+          else btn.textContent = isEn ? "Pick This" : "就吃这家";
         }
       });
 
-      if (hint) hint.textContent = _isEn ? String(st.hint || "").replace(/(\d+)\s*选\s*1/, "$1 Picks").replace("已选定", "Picked").replace("已选 1 家", "Picked") : st.hint;
+      if (hint) hint.textContent = isEn ? String(st.hint || "").replace(/(\d+)\s*选\s*1/, "$1 Picks").replace("已选定", "Picked").replace("已选 1 家", "Picked") : st.hint;
       if (compactName) compactName.textContent = st.compactName;
       card.dataset.label = st.label;
       if (st.navUrl) card.dataset.navUrl = st.navUrl;
@@ -891,216 +902,29 @@
       const btn = document.querySelector(`[data-toggle-cards="${dk}"]`);
       if (!btn) return;
       const boxes = [...document.querySelectorAll(`#${dk} .stop-more`)];
-      const _isEn = (document.documentElement.lang || "").toLowerCase().startsWith("en");
-      btn.textContent = boxes.some((b) => b.open) ? (_isEn ? "Compact" : "紧凑速览") : (_isEn ? "Details" : "展开详情");
+      btn.textContent = boxes.some((b) => b.open) ? (isEn ? "Compact" : "紧凑速览") : (isEn ? "Details" : "展开详情");
     }
     if (window.matchMedia && window.matchMedia("(max-width: 1079px)").matches) {
       document.querySelectorAll(".hero-summary-fold, .stop-more, .shop-tips-fold").forEach((d) => d.removeAttribute("open"));
     }
     document.querySelectorAll("[data-toggle-cards]").forEach((b) => syncDensityBtn(b.dataset.toggleCards));
 
-    // ---------- 4. Embedded Interactive Leaflet Map ----------
-    let imap = null, imapLayer = null, imapInitDone = false;
-    let imapActiveDay = "all", imapShowOpt = true, imapSelectedId = null;
-    let imapLastBounds = null, imapNeedsFit = false;
-    const imapMarkers = new Map();
-
-    function fitImapBoundsSafe() {
-      const canvas = document.getElementById("imap-canvas");
-      if (!imap || !imapLastBounds || !imapLastBounds.length) return;
-      if (!canvas || canvas.clientWidth === 0 || canvas.clientHeight === 0) {
-        imapNeedsFit = true;
-        return;
-      }
-      imap.invalidateSize();
-      imap.fitBounds(imapLastBounds, { padding: [36, 36], maxZoom: 15 });
-      imapNeedsFit = false;
-    }
-
-    function initImapIfNeeded() {
-      if (imapInitDone) {
-        if (imap) {
-          setTimeout(() => {
-            imap.invalidateSize();
-            if (imapNeedsFit) fitImapBoundsSafe();
-          }, 60);
-        }
-        return;
-      }
-      imapInitDone = true;
-      const imapData = appData.imap || { days: [] };
-      const canvas = document.getElementById("imap-canvas");
-      const offlineBanner = document.getElementById("imap-offline-banner");
-      const overlaySrc = imapData.offline_overlay
-        ? resolveMedia(imapData.offline_overlay.media_id || imapData.offline_overlay.src)
-        : "";
-      if (typeof window.L !== "undefined") {
-        imap = L.map("imap-canvas", { zoomControl: true });
-        const esriBase = L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-          { attribution: "&copy; Esri &copy; OpenStreetMap", maxZoom: 16 }
-        );
-        const esriRef = L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-          { maxZoom: 16, opacity: 0.88 }
-        );
-        const esriGroup = L.layerGroup([esriBase, esriRef]);
-        const streetLayer = L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-          { attribution: "&copy; Esri &copy; OpenStreetMap contributors", maxZoom: 18 }
-        );
-        const underPane = imap.createPane("offlineUnderlay");
-        underPane.style.zIndex = 150;
-        underPane.style.pointerEvents = "none";
-        let offlineLayer = null;
-        if (overlaySrc && imapData.offline_overlay && imapData.offline_overlay.bounds) {
-          const [w, s, e, n] = imapData.offline_overlay.bounds;
-          offlineLayer = L.imageOverlay(overlaySrc, [[s, w], [n, e]], { opacity: 1.0, pane: "offlineUnderlay" });
-          offlineLayer.addTo(imap);
-        }
-        let activeBase = offlineLayer || esriGroup, errs = 0, sErrs = 0;
-        const setOfflineBannerMsg = (hasEmbedded) => {
-          if (!offlineBanner) return;
-          offlineBanner.textContent = hasEmbedded ? t("imap_offline_embedded") : t("imap_offline_schematic");
-          offlineBanner.style.display = "block";
-        };
-        const switchToOfflineBase = () => {
-          [esriGroup, streetLayer].forEach((l) => { if (imap.hasLayer(l)) imap.removeLayer(l); });
-          activeBase = offlineLayer;
-          setOfflineBannerMsg(Boolean(offlineLayer));
-          document.querySelectorAll("#imap-tile-switch .it-btn").forEach((b) =>
-            b.classList.toggle("active", b.dataset.layer === "offline")
-          );
-        };
-        esriBase.on("tileerror", () => {
-          errs++;
-          if (errs >= 3 && activeBase === esriGroup) {
-            switchToOfflineBase();
-          }
-        });
-        streetLayer.on("tileerror", () => {
-          sErrs++;
-          if (sErrs >= 3 && activeBase === streetLayer) switchToOfflineBase();
-        });
-        // Privacy & offline honesty: ALWAYS default to offline base (embedded or schematic) with zero unsolicited network tile requests.
-        // External Esri / street tiles activate ONLY when the user explicitly clicks #imap-tile-switch.
-        switchToOfflineBase();
-
-        document.getElementById("imap-tile-switch")?.addEventListener("click", (e) => {
-          const btn = e.target.closest(".it-btn");
-          if (!btn) return;
-          const mode = btn.dataset.layer;
-          document.querySelectorAll(".it-btn").forEach((b) => b.classList.toggle("active", b === btn));
-          [esriGroup, streetLayer].forEach((l) => { if (imap.hasLayer(l)) imap.removeLayer(l); });
-          offlineBanner.style.display = "none";
-          if (mode === "esri") { esriGroup.addTo(imap); activeBase = esriGroup; }
-          else if (mode === "osm") { streetLayer.addTo(imap); activeBase = streetLayer; }
-          else if (mode === "offline") { activeBase = offlineLayer; setOfflineBannerMsg(Boolean(offlineLayer)); }
-        });
-        imapLayer = L.layerGroup().addTo(imap);
-        imap.on("popupopen", (ev) => adaptMobileMapLinks(ev.popup && ev.popup.getElement ? ev.popup.getElement() : null));
-      } else {
-        offlineBanner.style.display = "block";
-        if (overlaySrc && canvas) {
-          canvas.innerHTML = `<img src="${esc(overlaySrc)}" width="1020" height="560" style="width:100%;height:100%;object-fit:contain;background:var(--bg)" alt="离线路线底图">`;
-        }
-      }
-      renderImap();
-    }
-
-    function renderImap() {
-      const imapData = appData.imap || { days: [] };
-      const pillsEl = document.getElementById("imap-day-pills");
-      const listEl = document.getElementById("imap-stop-list");
-      const sumEl = document.getElementById("imap-summary");
-      if (!pillsEl || !listEl) return;
-      pillsEl.innerHTML = [
-        `<button type="button" class="imap-pill ${imapActiveDay === "all" ? "active" : ""}" data-imday="all">${esc(t("all_days", { n: imapData.days.length }))}</button>`,
-        ...imapData.days.map(
-          (d) =>
-            `<button type="button" class="imap-pill ${imapActiveDay === d.day_index ? "active" : ""}" data-imday="${d.day_index}"><span class="dot" style="background:${d.color}"></span>D${d.day_index}</button>`
-        ),
-      ].join("");
-      const visible = imapActiveDay === "all" ? imapData.days : imapData.days.filter((d) => d.day_index === imapActiveDay);
-      if (imapLayer) imapLayer.clearLayers();
-      imapMarkers.clear();
-      const bounds = [];
-      let count = 0;
-      const cards = [];
-      for (const day of visible) {
-        const stops = day.stops.filter((s) => imapShowOpt || !s.optional);
-        const mainCoords = [];
-        const byIdx = new Map();
-        for (const s of day.stops) {
-          byIdx.set(s.index, s);
-          if (s.stop_id) byIdx.set(s.stop_id, s);
-        }
-        for (const s of stops) {
-          count++;
-          const priLabel = i18nMod.localizeProviderLabel(s.nav.primary_label, appLang);
-          const secLabel = i18nMod.localizeProviderLabel(s.nav.secondary_label, appLang);
-          cards.push(`
-            <article class="im-card ${s.optional ? "optional" : ""} ${imapSelectedId === s.stop_id ? "selected" : ""}" data-imstop="${esc(s.stop_id)}">
-              <button type="button" class="im-top-btn" data-select-imstop="${esc(s.stop_id)}">
-                <span class="im-num" style="background:${day.color}">${s.index}</span>
-                <span class="im-title">${s.optional ? esc(t("opt_prefix")) : ""}${esc(s.name)}</span>
-                <span class="im-time">${esc(s.time)}</span>
-              </button>
-              <div class="im-nav">
-                <a class="im-go" href="${esc(s.nav.from_me_url)}" target="_blank" rel="noopener">${esc(t("nav_here"))}</a>
-                <a href="${esc(s.nav.primary_url)}" target="_blank" rel="noopener">${esc(t("map_pin", { label: priLabel }))}</a>
-                <a href="${esc(s.nav.secondary_url)}" target="_blank" rel="noopener">${esc(secLabel)}</a>
-              </div>
-            </article>
-          `);
-          if (imap && s.lat != null && s.lon != null) {
-            const ll = [s.lat, s.lon];
-            bounds.push(ll);
-            if (!s.optional) mainCoords.push(ll);
-            const icon = L.divIcon({
-              className: "",
-              html: `<div class="pin-dot ${s.optional ? "opt" : ""}" style="background:${day.color};border-color:${s.optional ? day.color : "#fff"};color:${s.optional ? day.color : "#fff"}">${s.index}</div>`,
-              iconSize: [26, 26],
-              iconAnchor: [13, 13],
-            });
-            const popupHtml = `<div style="min-width:200px"><div style="font-size:11px;color:#767A82;font-weight:700">DAY ${day.day_index} · #${s.index} ${esc(s.time)}</div><div style="font-size:14px;font-weight:700;margin:3px 0 6px">${esc(s.name)}</div><div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center"><a href="${esc(mapLinkHref(s.nav.from_me_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:#fff;background:${day.color};padding:4px 10px;border-radius:7px;text-decoration:none">${esc(t("nav_here"))} ↗</a><a href="${esc(mapLinkHref(s.nav.primary_url))}"${_mapLinkTarget} style="font-size:12px;font-weight:700;color:${day.color};text-decoration:none">${esc(t("map_pin", { label: priLabel }))} ↗</a></div></div>`;
-            const mk = L.marker(ll, { icon }).bindPopup(popupHtml).addTo(imapLayer);
-            mk.on("click", () => selectImapStop(s.stop_id, false));
-            imapMarkers.set(s.stop_id, mk);
-          }
-        }
-        if (imap) {
-          if (mainCoords.length >= 2) {
-            L.polyline(mainCoords, { color: "#fff", weight: 7, opacity: 0.85 }).addTo(imapLayer);
-            L.polyline(mainCoords, { color: day.color, weight: 3.4, opacity: 0.94 }).addTo(imapLayer);
-          }
-          for (const s of stops) {
-            if (!s.optional || s.lat == null || s.lon == null) continue;
-            const lf = byIdx.get(s.link_from);
-            if (lf && lf.lat != null) L.polyline([[lf.lat, lf.lon], [s.lat, s.lon]], { color: day.color, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(imapLayer);
-            const rj = byIdx.get(s.rejoin);
-            if (rj && rj.lat != null) L.polyline([[s.lat, s.lon], [rj.lat, rj.lon]], { color: day.color, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(imapLayer);
-          }
-        }
-      }
-      listEl.innerHTML = cards.length ? cards.join("") : `<div class="empty-state">${esc(t("imap_empty"))}</div>`;
-      adaptMobileMapLinks(listEl);
-      sumEl.textContent = t("imap_summary", { days: visible.length, stops: count });
-      if (imap && bounds.length) {
-        imapLastBounds = bounds.slice();
-        imapNeedsFit = true;
-        setTimeout(fitImapBoundsSafe, 80);
-      }
-    }
-    function selectImapStop(id, pan) {
-      imapSelectedId = id;
-      document.querySelectorAll(".im-card").forEach((el) => el.classList.toggle("selected", el.dataset.imstop === id));
-      const mk = imapMarkers.get(id);
-      if (mk && imap) {
-        if (pan) imap.panTo(mk.getLatLng(), { animate: !prefersReducedMotion() });
-        mk.openPopup();
-      }
-    }
+    // ---------- 4. Embedded Interactive Leaflet Map (delegated to imap.js) ----------
+    const imapCtrl = HB.imap.createImapController({
+      appData,
+      appLang,
+      i18nMod,
+      t,
+      esc,
+      resolveMedia,
+      mapLinkHref,
+      mapLinkTarget: _mapLinkTarget,
+      adaptMobileMapLinks,
+      prefersReducedMotion,
+    });
+    const initImapIfNeeded = imapCtrl.initImapIfNeeded;
+    const renderImap = imapCtrl.renderImap;
+    const selectImapStop = imapCtrl.selectImapStop;
 
     // ---------- 5. Page Navigation, Lightbox & Global Clicks ----------
     const pageById = new Map(pages.map((p) => [p.id, p]));
@@ -1114,7 +938,15 @@
       pills.forEach((a) => {
         const active = a.dataset.view === target.id;
         a.classList.toggle("active", active);
-        if (active) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+        if (active) {
+          a.setAttribute("aria-current", "page");
+          const nav = a.parentElement;
+          if (nav && nav.scrollWidth > nav.clientWidth) {
+            nav.scrollLeft = Math.max(0, a.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2);
+          }
+        } else {
+          a.removeAttribute("aria-current");
+        }
       });
       mobBtns.forEach((b) => {
         const hit = (b.dataset.jump === "day-1" && target.id.startsWith("day-")) || b.dataset.jump === target.id;
@@ -1122,7 +954,7 @@
         if (hit) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       });
       if (target.id === "map-view") {
-        if (opts.mapDay) imapActiveDay = opts.mapDay;
+        if (opts.mapDay) imapCtrl.setActiveDay(opts.mapDay);
         initImapIfNeeded();
         if (opts.mapDay) renderImap();
       }
@@ -1541,7 +1373,7 @@
 
       const imDayBtn = e.target.closest(".imap-pill");
       if (imDayBtn) {
-        imapActiveDay = imDayBtn.dataset.imday === "all" ? "all" : Number(imDayBtn.dataset.imday);
+        imapCtrl.setActiveDay(imDayBtn.dataset.imday === "all" ? "all" : Number(imDayBtn.dataset.imday));
         renderImap();
         return;
       }
@@ -1588,131 +1420,109 @@
     });
 
     document.getElementById("imap-opt-toggle")?.addEventListener("click", (e) => {
-      imapShowOpt = !imapShowOpt;
-      e.currentTarget.classList.toggle("active", imapShowOpt);
-      e.currentTarget.setAttribute("aria-pressed", String(imapShowOpt));
+      const nextShow = imapCtrl.toggleOptional();
+      e.currentTarget.classList.toggle("active", nextShow);
+      e.currentTarget.setAttribute("aria-pressed", String(nextShow));
       renderImap();
     });
     ["leg-modal", "poster-lightbox", "map-modal", "search-modal", "product-lightbox", "rescue-modal"].forEach((id) => {
       document.getElementById(id)?.addEventListener("click", (e) => { if (e.target.id === id) closeDialog(id); });
     });
 
-    // Offline 「回酒店 / 去机场」 Rescue Card controller (Micro-feature ②)
-    (() => {
-      const rBtn = document.getElementById("btn-open-rescue");
-      const rDlg = document.getElementById("rescue-modal");
-      if (!rBtn || !rDlg) return;
-      let rOpener = null;
-      const rescueMeta = appData.rescue || {};
-      const staysById = rescueMeta.stays_by_id || {};
-      const dayStayMap = rescueMeta.day_stay_map || {};
-      const defaultStayId = rescueMeta.default_stay_id || "";
-
-      function syncRescueStayForActiveDay() {
-        const activePage = document.querySelector(".page.active");
-        const dayKey = activePage && activePage.id && activePage.id.startsWith("day-") ? activePage.id : lastDayId;
-        const mappedId = dayStayMap[dayKey] || "";
-        const mappedStay = mappedId ? staysById[mappedId] : null;
-        let chosen = mappedStay;
-        let badgeTxt = t("rescue_stay_tonight");
-        if (!chosen || chosen.is_departure_only) {
-          chosen = (defaultStayId && staysById[defaultStayId]) || chosen;
-          badgeTxt = mappedStay && mappedStay.is_departure_only ? t("rescue_stay_airport") : t("rescue_stay_tonight");
-        }
-        if (!chosen) return;
-        const setTxt = (id, txt, hideIfEmpty) => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          el.textContent = txt || "";
-          if (hideIfEmpty) el.hidden = !txt;
-        };
-        setTxt("rescue-stay-badge", badgeTxt, false);
-        setTxt("rescue-stay-name", chosen.name, false);
-        setTxt("rescue-stay-status", chosen.status, true);
-        setTxt("rescue-stay-loc", chosen.location, true);
-        setTxt("rescue-stay-local", chosen.local, false);
-        const cutEl = document.getElementById("rescue-stay-cutoff");
-        if (cutEl) {
-          const sp = cutEl.querySelector("span") || cutEl;
-          sp.textContent = chosen.checkin_cutoff || "";
-          cutEl.hidden = !chosen.checkin_cutoff;
-        }
-        const accEl = document.getElementById("rescue-stay-access");
-        if (accEl) {
-          const sp = accEl.querySelector("span") || accEl;
-          sp.textContent = chosen.access || "";
-          accEl.hidden = !chosen.access;
-        }
-        const navEl = document.getElementById("rescue-stay-nav");
-        if (navEl && chosen.from_me_url) {
-          navEl.dataset.webUrl = chosen.from_me_url;
-          navEl.setAttribute("href", mapLinkHref(chosen.from_me_url));
-          if (isMobileUA) navEl.removeAttribute("target");
-        }
-        const cpEl = document.getElementById("rescue-stay-copy");
-        if (cpEl) cpEl.dataset.copy = chosen.local || chosen.name || "";
+    // Offline 「回酒店 / 去机场」 Rescue Card controller (delegated to rescue.js)
+    HB.rescue.initRescue({
+      appData,
+      t,
+      mapLinkHref,
+      isMobileUA,
+      adaptMobileMapLinks,
+      openDialog,
+      getLastDayId: () => lastDayId,
+    });
+    document.getElementById("btn-print-prep")?.addEventListener("click", () => {
+      document.body.classList.remove("print-all");
+      window.print();
+    });
+    document.getElementById("btn-print-all")?.addEventListener("click", () => {
+      document.body.classList.add("print-all");
+      const mql = window.matchMedia ? window.matchMedia("print") : null;
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        if (mql && mql.matches) return;
+        cleaned = true;
+        document.body.classList.remove("print-all");
+        window.removeEventListener("afterprint", cleanup);
+        window.removeEventListener("focus", cleanup);
+        if (mql && typeof mql.removeEventListener === "function") mql.removeEventListener("change", onMedia);
+      };
+      const onMedia = (ev) => { if (!ev.matches) cleanup(); };
+      window.addEventListener("afterprint", cleanup);
+      window.addEventListener("focus", cleanup);
+      if (mql && typeof mql.addEventListener === "function") mql.addEventListener("change", onMedia);
+      try {
+        window.print();
+      } catch (_) {
+        cleanup();
       }
+    });
 
-      rDlg.addEventListener("close", () => {
-        if (rOpener && typeof rOpener.focus === "function" && document.contains(rOpener)) rOpener.focus();
-        rOpener = null;
-      });
-      rBtn.addEventListener("click", (e) => {
-        rOpener = e.currentTarget;
-        syncRescueStayForActiveDay();
-        adaptMobileMapLinks(rDlg);
-        openDialog("rescue-modal");
-      });
-    })();
-    document.getElementById("btn-print-prep")?.addEventListener("click", () => window.print());
-
-    // ---------- 6. Offline Quick Search (minimal whitelisted #trip-data payload) ----------
-    let searchIndex = [];
-    try {
-      const td = JSON.parse(document.getElementById("trip-data")?.textContent || "{}");
-      if (Array.isArray(td.search_index)) searchIndex = td.search_index;
-    } catch (_) {
-      searchIndex = [];
-    }
-
-    const searchInput = document.getElementById("search-input");
-    const searchRes = document.getElementById("search-results");
-    function renderSearch(q) {
-      if (!searchRes) return;
-      const kw = String(q || "").trim().toLowerCase();
-      const hits = kw ? searchIndex.filter((it) => String(it.hay || "").includes(kw)).slice(0, 20) : searchIndex.slice(0, 10);
-      if (!hits.length) {
-        searchRes.innerHTML = `<div style="padding:18px;text-align:center;color:var(--muted);font-size:13px">${esc(t("search_no_match_hint"))}</div>`;
-        return;
-      }
-      searchRes.innerHTML = hits
-        .map(
-          (it) =>
-            `<button type="button" class="sr-item" data-jump-page="${esc(it.page)}" data-jump-card="${esc(it.target)}">` +
-            `<div class="sr-top"><span class="sr-tag ${esc(it.kind)}">${esc(it.tag)}</span><strong>${esc(it.title)}</strong></div>` +
-            (it.sub ? `<small>${esc(String(it.sub).slice(0, 120))}</small>` : "") +
-            `</button>`
-        )
-        .join("");
-    }
-    function openSearch() {
-      openDialog("search-modal");
-      renderSearch(searchInput?.value || "");
-      setTimeout(() => searchInput?.focus(), 40);
-    }
-    document.getElementById("btn-open-search")?.addEventListener("click", openSearch);
-    searchInput?.addEventListener("input", () => renderSearch(searchInput.value));
-    document.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openSearch(); return; }
-      if (e.key === "Enter" || e.key === " ") {
-        const hitEl = e.target.closest && e.target.closest(".hit-shape[data-leg][data-day]");
-        if (hitEl) { e.preventDefault(); openLegModal(hitEl.dataset.day, Number(hitEl.dataset.leg)); }
-      }
+    // ---------- 6. Offline Quick Search (delegated to search.js) ----------
+    HB.search.initSearch({
+      t,
+      esc,
+      openDialog,
+      openLegModal,
     });
 
     const fabTop = document.getElementById("fab-top");
     window.addEventListener("scroll", () => { if (fabTop) fabTop.classList.toggle("show", window.scrollY > 440); }, { passive: true });
     fabTop?.addEventListener("click", () => window.scrollTo({ top: 0, behavior: smoothScrollMode() }));
+
+    // ---------- 6b. Optional 1-Line Stop Field Notes (persisted locally & exported in trip-pack/v1) ----------
+    const fieldNotesKey = storageKey + "-notes";
+    let fieldNotesSaved = readEffectiveMap(fieldNotesKey, {});
+    function syncFieldNotesUI() {
+      document.querySelectorAll(".field-note-input[data-field-note]").forEach((inp) => {
+        const k = inp.dataset.fieldNote;
+        const val = typeof fieldNotesSaved[k] === "string" ? fieldNotesSaved[k] : "";
+        if (inp.value !== val) inp.value = val;
+        const fold = inp.closest(".field-note-fold");
+        if (fold) fold.classList.toggle("has-note", Boolean(val.trim()));
+      });
+    }
+    syncFieldNotesUI();
+    document.addEventListener("input", (e) => {
+      const inp = e.target.closest && e.target.closest(".field-note-input[data-field-note]");
+      if (!inp) return;
+      const k = inp.dataset.fieldNote;
+      const val = String(inp.value || "").slice(0, 160);
+      if (val.trim()) fieldNotesSaved[k] = val;
+      else delete fieldNotesSaved[k];
+      const fold = inp.closest(".field-note-fold");
+      if (fold) fold.classList.toggle("has-note", Boolean(val.trim()));
+      if (!pendingProgressDeltas[fieldNotesKey]) pendingProgressDeltas[fieldNotesKey] = Object.create(null);
+      pendingProgressDeltas[fieldNotesKey][k] = val.trim() ? { op: "set", value: val } : { op: "delete" };
+      enqueueProgressMutation(
+        fieldNotesKey,
+        () => fieldNotesSaved,
+        (liveMap) => {
+          const next = Object.assign({}, liveMap);
+          if (val.trim()) {
+            next[k] = val;
+            return { map: next, entryDeltas: { [k]: { op: "set", value: val } } };
+          }
+          delete next[k];
+          return { map: next, entryDeltas: { [k]: { op: "delete" } } };
+        },
+        (commitRes) => {
+          if (commitRes && commitRes.map) {
+            fieldNotesSaved = commitRes.map;
+          }
+          renderStorageBanner();
+        }
+      );
+    });
 
     // ---------- 7. Offline Packing & Prep Persistence ----------
     let saved = {};
@@ -2133,6 +1943,7 @@
         baseCurrency: BASE,
         minorUnits: MINOR,
         draftSchema: DRAFT_SCHEMA,
+        lang: appLang,
       };
       const $ = (id) => document.getElementById(id);
       const digits = (c) => ledgerMod.digitsOf(MINOR, c);
@@ -2491,11 +2302,25 @@
           }
         }
 
+        const liveNotes = readEffectiveMap(fieldNotesKey, fieldNotesSaved);
+        const fieldNotesOut = [];
+        document.querySelectorAll(".field-note-input[data-field-note]").forEach((inp) => {
+          const k = inp.dataset.fieldNote;
+          const noteTxt = String(liveNotes[k] || "").trim().slice(0, 160);
+          if (!noteTxt) return;
+          fieldNotesOut.push({
+            day_id: inp.dataset.dayId || "",
+            stop_id: inp.dataset.stopId || "",
+            note: noteTxt,
+          });
+        });
+
         return ledgerMod.buildTripPack({
           tripId: ledgerCfg.tripId,
           dataRevision: Number.isInteger(appData.data_revision) ? appData.data_revision : 1,
           baseCurrency: BASE,
           draftSchema: DRAFT_SCHEMA,
+          lang: appLang,
           ledgerState: state,
           allowOmittedLedger: isStorageUnreadableState(state),
           checkins,
@@ -2503,6 +2328,7 @@
           purchases,
           flownFlightIds: flownIds,
           flownFlights,
+          fieldNotes: fieldNotesOut,
         });
       }
 
@@ -2639,6 +2465,7 @@
                 mealChoiceKey,
                 shopKey,
                 flownKey,
+                fieldNotesKey,
                 lockName: progressLockName,
               },
               parsed,
@@ -2648,7 +2475,7 @@
                 resolveItemKey,
                 resolveFlightKey,
                 pendingDeltas: pendingProgressDeltas,
-                currentMaps: { doneStops, mealChoices, shopSaved, flownSaved },
+                currentMaps: { doneStops, mealChoices, shopSaved, flownSaved, fieldNotesSaved },
               }
             );
           const restorePromise = progressCommitChain.then(runRestore, runRestore);
@@ -2671,6 +2498,11 @@
             cb.checked = Boolean(flownSaved[cb.dataset.flownFlight]);
           });
 
+          if (progRes.fieldNotesSaved) {
+            fieldNotesSaved = progRes.fieldNotesSaved;
+            syncFieldNotesUI();
+          }
+
           updateDayProgress();
           renderStorageBanner();
 
@@ -2689,11 +2521,12 @@
             ledgerInvalid: st.invalid || 0,
             progressInvalid: progInvTotal,
             unresolved: progUnresTotal,
-            unresolvedDetails: progRes.unresolved || { checkins: [], meals: [], purchases: [], flown: [], total: 0 },
+            unresolvedDetails: progRes.unresolved || { checkins: [], meals: [], purchases: [], flown: [], fieldNotes: [], total: 0 },
             checkins: progRes.applied.checkins,
             meals: progRes.applied.meals,
             purchases: progRes.applied.purchases,
             flown: progRes.applied.flown,
+            fieldNotes: progRes.applied.fieldNotes || 0,
           };
 
           if (!progRes.persisted) {
@@ -2819,6 +2652,9 @@
         $("fx-local").value = plainMajor(lm, LOCAL);
       }
       let tfMode = "incl";
+      let lastTfNetMinor = null;
+      let lastTipTotalMinor = null;
+      let lastFxSource = null;
       const withBase = (m) => (LOCAL === BASE || !hasFx() ? fmt(m, LOCAL) : `${fmt(m, LOCAL)} ≈ ${fmt(convMinor(m, LOCAL, fxRate(), BASE), BASE)}`);
       function renderTaxFree() {
         const thr = Number(tf.tax_free_threshold_minor || 0);
@@ -2837,6 +2673,7 @@
         const status = $("tf-status");
         const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
         if (!p) {
+          lastTfNetMinor = null;
           status.className = "tf-status";
           status.textContent = t("tf_prompt");
           ["tf-incl", "tf-tax", "tf-fee", "tf-refund", "tf-net"].forEach((id) => set(id, "—"));
@@ -2851,6 +2688,7 @@
         const met = rate.n > 0n && cmp >= thr;
         const fee = met ? pctOf(incl, feePct) : 0;
         const refund = met ? Math.max(0, tax - fee) : 0;
+        lastTfNetMinor = incl - refund;
         if (rate.n === 0n) { status.className = "tf-status short"; status.textContent = t("tf_no_tax_status"); }
         else if (met) { status.className = "tf-status met"; status.textContent = t("tf_met"); }
         else { status.className = "tf-status short"; status.textContent = t("tf_short", { diff: fmt(thr - cmp, LOCAL) }); }
@@ -2858,15 +2696,16 @@
         set("tf-tax", fmt(tax, LOCAL));
         set("tf-fee", met ? "−" + fmt(fee, LOCAL) : "—");
         set("tf-refund", withBase(refund));
-        set("tf-net", withBase(incl - refund));
+        set("tf-net", withBase(lastTfNetMinor));
       }
       let tipPct = "0";
       function renderTip() {
         $("tip-rule").textContent = tf.tipping_rule || "";
         const bill = toMinor($("tip-bill").value, LOCAL);
-        if (!bill) { $("tip-out").textContent = "—"; return; }
+        if (!bill) { lastTipTotalMinor = null; $("tip-out").textContent = "—"; return; }
         const tip = pctOf(bill, tipPct);
-        $("tip-out").textContent = t("tip_out", { tip: fmt(tip, LOCAL), total: withBase(bill + tip) });
+        lastTipTotalMinor = bill + tip;
+        $("tip-out").textContent = t("tip_out", { tip: fmt(tip, LOCAL), total: withBase(lastTipTotalMinor) });
       }
       function renderFx() { renderFxMeta(); renderTaxFree(); renderTip(); }
 
@@ -3003,16 +2842,57 @@
         renderFx(); convLocalToBase();
         showToast(fxDefault ? t("fx_reset_default", { local: LOCAL, rate: fxDefault, base: BASE }) : t("fx_cleared"));
       });
-      $("fx-local")?.addEventListener("input", convLocalToBase);
-      $("fx-base")?.addEventListener("input", convBaseToLocal);
-      $("tf-price")?.addEventListener("input", renderTaxFree);
+      $("fx-local")?.addEventListener("input", () => { lastFxSource = "fx-local"; convLocalToBase(); });
+      $("fx-base")?.addEventListener("input", () => { lastFxSource = "fx-base"; convBaseToLocal(); });
+      $("tf-price")?.addEventListener("input", () => { lastFxSource = "tf"; renderTaxFree(); });
       dlg.querySelectorAll("[data-tfmode]").forEach((b) =>
-        b.addEventListener("click", () => { tfMode = b.dataset.tfmode; setPressed("[data-tfmode]", "tfmode", tfMode); renderTaxFree(); })
+        b.addEventListener("click", () => { lastFxSource = "tf"; tfMode = b.dataset.tfmode; setPressed("[data-tfmode]", "tfmode", tfMode); renderTaxFree(); })
       );
-      $("tip-bill")?.addEventListener("input", renderTip);
+      $("tip-bill")?.addEventListener("input", () => { lastFxSource = "tip"; renderTip(); });
       dlg.querySelectorAll("[data-tip]").forEach((b) =>
-        b.addEventListener("click", () => { tipPct = b.dataset.tip; setPressed("[data-tip]", "tip", tipPct); renderTip(); })
+        b.addEventListener("click", () => { lastFxSource = "tip"; tipPct = b.dataset.tip; setPressed("[data-tip]", "tip", tipPct); renderTip(); })
       );
+      $("fx-to-ledger")?.addEventListener("click", () => {
+        const pickFrom = (src) => {
+          if (src === "tf" && lastTfNetMinor && lastTfNetMinor > 0) return { amtMinor: lastTfNetMinor, curSlot: "local", suggestedCat: "购物" };
+          if (src === "tip" && lastTipTotalMinor && lastTipTotalMinor > 0) return { amtMinor: lastTipTotalMinor, curSlot: "local", suggestedCat: "餐饮" };
+          if (src === "fx-base") {
+            const fb = toMinor($("fx-base")?.value, BASE);
+            if (fb && fb > 0) return { amtMinor: fb, curSlot: "base", suggestedCat: null };
+          }
+          if (src === "fx-local") {
+            const fl = toMinor($("fx-local")?.value, LOCAL);
+            if (fl && fl > 0) return { amtMinor: fl, curSlot: "local", suggestedCat: null };
+          }
+          return null;
+        };
+        const order = [lastFxSource, "tf", "tip", "fx-local", "fx-base"].filter(Boolean);
+        let picked = null;
+        for (const src of order) {
+          picked = pickFrom(src);
+          if (picked) break;
+        }
+        if (!picked) {
+          showToast(t("fx_nothing_to_send"));
+          return;
+        }
+        const { amtMinor, curSlot, suggestedCat } = picked;
+        const targetCur = curSlot === "base" ? BASE : LOCAL;
+        setKind("expense");
+        formCur = LOCAL === BASE ? "base" : curSlot;
+        setPressed("[data-cur]", "cur", formCur);
+        if (suggestedCat) {
+          const catBtn = catBtns.find((b) => b.dataset.cat === suggestedCat);
+          if (catBtn) pickCat(catBtn, false);
+        }
+        const amtEl = $("sl-amount");
+        if (amtEl) amtEl.value = plainMajor(amtMinor, targetCur);
+        selectTab($("solo-tab-ledger"), false);
+        const bodyEl = dlg.querySelector(".solo-body");
+        if (bodyEl) bodyEl.scrollTop = 0;
+        $("sl-note")?.focus();
+        showToast(t("fx_sent_to_ledger", { amt: fmt(amtMinor, targetCur) }));
+      });
     })();
 
     // Cross-tab progress synchronization via storage events (preserving any unpersisted local entry deltas)
@@ -3039,6 +2919,10 @@
         document.querySelectorAll('input[data-flown-flight]').forEach((cb) => {
           cb.checked = Boolean(flownSaved[cb.dataset.flownFlight]);
         });
+      }
+      if (k === null || k === fieldNotesKey) {
+        fieldNotesSaved = readEffectiveMap(fieldNotesKey, fieldNotesSaved);
+        syncFieldNotesUI();
       }
     });
 

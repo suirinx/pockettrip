@@ -13,23 +13,12 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { PROJECT_ROOT, playwrightRuntime, browserLocation } = require("./playwright_env.cjs");
 
-const _CN_SECRET_LABELS =
-  "订单编号|订单号|预订编号|预订号|预定编号|预定号|预约编号|预约号|" +
-  "确认编号|确认码|确认号|电子客票号|电子客票|机票号|客票号|票号|" +
-  "取票码|凭证号|凭据号|护照编号|护照号码|护照号|" +
-  "身份证编号|身份证号码|身份证号|证件编号|证件号码|证件号";
-const _EN_STRICT_SECRET_LABELS =
-  "Record\\s+Locator|" +
-  "Booking\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
-  "Reservation\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
-  "Confirmation\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
-  "Order\\s+(?:Reference|Ref|Number|No|Code|ID)|" +
-  "E-?ticket\\s+(?:Number|No|Code|ID)|" +
-  "Ticket\\s+(?:Number|No|Code|ID)|" +
-  "Passport\\s+(?:Number|No|ID)|" +
-  "Voucher\\s+(?:Number|No|Code|ID)|" +
-  "PNR";
-const _EN_BROAD_SECRET_LABELS = "Reservation|Confirmation|Passport|E-?ticket";
+const _PRIVACY_RULES = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "..", "assets", "privacy_rules.json"), "utf8")
+);
+const _CN_SECRET_LABELS = _PRIVACY_RULES.cn_secret_labels.join("|");
+const _EN_STRICT_SECRET_LABELS = _PRIVACY_RULES.en_strict_secret_labels.join("|");
+const _EN_BROAD_SECRET_LABELS = _PRIVACY_RULES.en_broad_secret_labels.join("|");
 const _LABELED_SECRET_RE = new RegExp(
   "(?:" +
     `(?<cn_label>${_CN_SECRET_LABELS})` +
@@ -49,13 +38,7 @@ const _LABELED_SECRET_RE = new RegExp(
 const _ETICKET_13_RE = /(?<![+\dA-Za-z])\d{3}[ \t-]?\d{10}(?![\dA-Za-z])/g;
 const _DATE_LIKE_VAL_RE = /^(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?$/;
 const _YEAR_4_RE = /^(?:19|20)\d{2}$/;
-const _PROSE_STOPWORDS = new Set([
-  "REQUIRED", "CONFIRMED", "RECOMMENDED", "AVAILABLE", "OPTIONAL", "CONTROL", "CHECK",
-  "EMAIL", "ONLINE", "OFFLINE", "VALID", "NEEDED", "PENDING", "CANCELLED", "CANCELED",
-  "INCLUDED", "EXCLUDED", "NUMBER", "REFERENCE", "TICKET", "PASSPORT", "BOOKING",
-  "RESERVATION", "CONFIRMATION", "COUNTER", "OFFICE", "HOLDER", "PHOTO", "POLICY",
-  "STATUS", "DETAIL", "DETAILS", "PORTAL", "RECEIPT", "VOUCHER",
-]);
+const _PROSE_STOPWORDS = new Set(_PRIVACY_RULES.prose_stopwords_upper);
 
 function _isSensitiveSecretMatch(m, fullText) {
   const g = m.groups || {};
@@ -1325,6 +1308,119 @@ async function run() {
       if (passOver.sw > passOver.cw) {
         failures.push(`mobile-390 展开通票回本线后横向溢出（sw=${passOver.sw} > cw=${passOver.cw}）`);
       }
+    }
+
+    // P0-2 EN UI Leak Gate: fail if English handbooks leak Chinese UI chrome in title, visible chrome, attrs, modals, search tags, or nav labels
+    const enAudit = await mPage.evaluate(() => {
+      const htmlLang = (document.documentElement.lang || "").toLowerCase();
+      let appObj = {};
+      let tripObj = {};
+      try { appObj = JSON.parse(document.getElementById("app-data")?.textContent || "{}"); } catch (_) {}
+      try { tripObj = JSON.parse(document.getElementById("trip-data")?.textContent || "{}"); } catch (_) {}
+      const isEn = htmlLang.startsWith("en") || String(appObj.lang || "").toLowerCase().startsWith("en");
+      if (!isEn) return { applicable: false, leaks: [] };
+      const leakRe = /(手绘地图预览|手绘路线图|放大查看|包装图|减少购买数量|增加购买数量|纯地图|完整长图|1280\s*长图|值得购物清单高清图片|Google\s*地图|Apple\s*地图|高德地图|高德导航|Google\s*导航|Apple\s*导航|按耗时上界倒推|最晚离开待核实|已核实班次时刻|目的地行前速查|带回国|打印\s*\/\s*存\s*PDF|打印当前页|打印全本行程|拨打|关闭应急卡|仅勾选已实际乘飞|随身行李限重|最晚发车|暂无法判断是否回本|恰好持平|不好意思，请问这个商品|轻装直飞返程|当日返程|酒店官方信息|按需切换|离线旅行指南|·\s*路程|·\s*缓冲|预约到达|计划到达|通票缺少有效|缺少票价或币种|存在跨币种路段|路段时刻未知|删去非必去站后缺少|航班请按航司|导航起终点待核实|D\d+\s*(?:美食|备选))/;
+      const cjkDurRe = /\d+\s*分钟?/;
+      const leaks = [];
+      if (document.title && leakRe.test(document.title)) {
+        leaks.push(`title:${document.title.slice(0, 60)}`);
+      }
+      const skipCls = new Set(["stop-local", "local-sign", "it-local", "pick-local", "plb-local", "dc-name", "action-p", "stop-sub", "pick-spec", "rescue-local"]);
+      for (const el of document.querySelectorAll("*")) {
+        const tag = el.tagName ? el.tagName.toLowerCase() : "";
+        if (tag === "script" || tag === "style" || tag === "svg") continue;
+        const isProtected = el.closest('[translate="no"]') || [...(el.classList || [])].some((c) => skipCls.has(c));
+        for (const attr of ["aria-label", "alt", "title", "placeholder"]) {
+          const val = el.getAttribute(attr);
+          if (val && leakRe.test(val)) leaks.push(`attr[${attr}]:${val.slice(0, 60)}`);
+        }
+        if (!isProtected) {
+          for (const nd of el.childNodes) {
+            if (nd.nodeType === 3) {
+              const txt = (nd.nodeValue || "").trim();
+              if (txt && leakRe.test(txt)) leaks.push(`text[${tag}]:${txt.slice(0, 60)}`);
+            }
+          }
+        }
+      }
+      if (appObj.clerk_phrase && leakRe.test(String(appObj.clerk_phrase.zh || ""))) {
+        leaks.push(`clerk_phrase.zh:${String(appObj.clerk_phrase.zh).slice(0, 50)}`);
+      }
+      for (const it of tripObj.search_index || []) {
+        if (it && typeof it.tag === "string" && leakRe.test(it.tag)) leaks.push(`search.tag:${it.tag}`);
+        if (it && typeof it.title === "string" && leakRe.test(it.title)) leaks.push(`search.title:${it.title}`);
+      }
+      for (const d of (appObj.imap && appObj.imap.days) || []) {
+        for (const s of d.stops || []) {
+          const nav = s && s.nav;
+          if (nav && (leakRe.test(String(nav.primary_label || "")) || leakRe.test(String(nav.secondary_label || "")))) {
+            leaks.push(`imap.nav:${nav.primary_label}/${nav.secondary_label}`);
+          }
+        }
+      }
+      for (const sheets of Object.values(appObj.posters || {})) {
+        for (const sh of sheets || []) {
+          for (const leg of sh.legs || []) {
+            if (leakRe.test(String(leg.nav_label || ""))) leaks.push(`poster.nav_label:${leg.nav_label}`);
+            if (leakRe.test(String(leg.navigation_note || ""))) leaks.push(`poster.navigation_note:${leg.navigation_note}`);
+            if (cjkDurRe.test(String(leg.duration || ""))) leaks.push(`poster.duration:${leg.duration}`);
+            for (const st of leg.steps || []) {
+              if (st && leakRe.test(String(st.nav_label || ""))) leaks.push(`poster.step.nav_label:${st.nav_label}`);
+            }
+            const dl = leg.deadline;
+            if (dl && typeof dl === "object") {
+              if (leakRe.test(String(dl.display || ""))) leaks.push(`poster.deadline.display:${dl.display}`);
+              if (leakRe.test(String(dl.anchor_label || ""))) leaks.push(`poster.deadline.anchor:${dl.anchor_label}`);
+              if (leakRe.test(String(dl.verification_badge || ""))) leaks.push(`poster.deadline.badge:${dl.verification_badge}`);
+              if (leakRe.test(String(dl.explanation || ""))) leaks.push(`poster.deadline.explanation:${String(dl.explanation).slice(0, 60)}`);
+            }
+          }
+        }
+      }
+      return { applicable: true, leaks: [...new Set(leaks)].slice(0, 20) };
+    });
+    checks.enUiLeakGate = enAudit;
+    if (enAudit.applicable && enAudit.leaks.length) {
+      failures.push(`EN 模式检测到中文 UI 泄漏：${enAudit.leaks.slice(0, 6).join(", ")}`);
+    }
+
+    // P0-3 Print Media Gate: active page prints (not forced to #prep), desktop stacks cleanly, print-all works, Dark Mode resets ink to dark
+    await switchTabAndWait(mPage, "day-1");
+    await mPage.setViewportSize({ width: 1280, height: 900 });
+    await mPage.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await mPage.emulateMedia({ media: "print" });
+    const printCheck = await mPage.evaluate(() => {
+      const d1 = document.getElementById("day-1");
+      const prep = document.getElementById("prep");
+      const cockpit = d1 ? d1.querySelector(".day-cockpit") : null;
+      const rail = d1 ? d1.querySelector(".day-side-rail") : null;
+      const bodyColor = getComputedStyle(document.body).color;
+      const rootStyle = getComputedStyle(document.documentElement);
+      const singleOk = {
+        day1Visible: d1 ? getComputedStyle(d1).display !== "none" : false,
+        prepHidden: prep ? getComputedStyle(prep).display === "none" : true,
+        cockpitStacked: cockpit ? getComputedStyle(cockpit).display === "block" : true,
+        railStatic: rail ? getComputedStyle(rail).position === "static" : true,
+        darkInkReset:
+          bodyColor === "rgb(17, 17, 17)" &&
+          rootStyle.getPropertyValue("--ink").trim() === "#111111" &&
+          rootStyle.getPropertyValue("--surface").trim() === "#ffffff",
+      };
+      document.body.classList.add("print-all");
+      const ov = document.getElementById("overview");
+      const mv = document.getElementById("map-view");
+      const printAllOk = {
+        allPagesVisible: Boolean((!ov || getComputedStyle(ov).display !== "none") && (!d1 || getComputedStyle(d1).display !== "none") && (!prep || getComputedStyle(prep).display !== "none")),
+        mapHidden: mv ? getComputedStyle(mv).display === "none" : true,
+      };
+      document.body.classList.remove("print-all");
+      return Object.assign(singleOk, printAllOk);
+    });
+    await mPage.emulateMedia({ media: "screen" });
+    await mPage.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+    checks.printMediaActivePage = printCheck;
+    if (!printCheck.day1Visible || !printCheck.prepHidden || !printCheck.cockpitStacked || !printCheck.railStatic || !printCheck.darkInkReset || !printCheck.allPagesVisible || !printCheck.mapHidden) {
+      failures.push(`@media print 异常（${JSON.stringify(printCheck)}）`);
     }
 
     if (mErrors.length) failures.push(`mobile-390 JS 运行错误：${mErrors.join("; ")}`);

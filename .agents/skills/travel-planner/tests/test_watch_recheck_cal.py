@@ -15,7 +15,6 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import calendar_sync  # noqa: E402
 from calendar_sync import (  # noqa: E402
     CalendarListIncompleteError,
     CalendarResponseLost,

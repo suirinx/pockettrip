@@ -64,8 +64,8 @@
 ## 快速上手
 
 ### 环境要求
-- **Python 3.12+** 与 [`uv`](https://docs.astral.sh/uv/)（仅装 Python 即可运行 `init` / `validate` / `status` / `inspect` / `final --html-only` / `export-extras` / `serve` / 路上命令）
-- **Node.js 20+** 与本机 Chrome / Edge / Chromium *（可选——生成 V1 PDF/手绘海报与断网四视口 `verify` 时需要）*
+- **Python 3.12+** 与 [`uv`](https://docs.astral.sh/uv/)（仅装 Python 即可端到端跑通 `init` / `validate` / `status` / `inspect` / `draft --html-only` / `final --html-only` / `export-extras` / `serve` / 路上命令）
+- **Node.js 20+** 与本机 Chrome / Edge / Chromium *（可选——生成 V1 PDF/手绘海报与断网四视口 `verify` 时需要；Wheel 独立安装后可运行 `pockettrip setup-renderer --apply` 一键配置用户级渲染依赖）*
 
 ### 安装与体验示范行程
 
@@ -74,7 +74,7 @@ git clone https://github.com/suirinx/pockettrip.git
 cd pockettrip
 
 uv sync --frozen
-npm ci                                        # 若仅使用纯 Python `final --html-only` 可跳过
+npm ci                                        # 若仅使用纯 Python `draft --html-only` + `final --html-only` 可跳过
 uv run --frozen pockettrip doctor --smoke     # 环境与无头浏览器冒烟自检
 
 # 复制个人偏好模板（已默认加入 .gitignore，绝不会误传 GitHub）
@@ -85,28 +85,31 @@ cp wishlist.example.md wishlist.md
 运行 5 步完整流水线（中文示范用 `demo-tokyo-yokohama-4d`，英文示范用 `demo-tokyo-yokohama-4d-en`，1 日极简示范用 `demo-minimal-1d`）：
 
 ```bash
-uv run --frozen pockettrip validate      trips/demo-tokyo-yokohama-4d/trip.json
+uv run --frozen pockettrip validate      trips/demo-tokyo-yokohama-4d/trip.json --strict-schema
 uv run --frozen pockettrip draft         trips/demo-tokyo-yokohama-4d/trip.json --no-basemaps
 uv run --frozen pockettrip final         trips/demo-tokyo-yokohama-4d/trip.json --confirmed --decision "Demo confirmed"
 uv run --frozen pockettrip verify        trips/demo-tokyo-yokohama-4d/trip.json
 uv run --frozen pockettrip export-extras trips/demo-tokyo-yokohama-4d/trip.json --formats kml,ics,xlsx
 ```
 
-想快速新建自己的行程，或在已有 V1 初稿确认收据后快速用纯 Python 仅重出单文件 HTML（跳过 PNG 海报渲染；生成 V1 初稿与浏览器 `verify` 仍需 Node + Chromium）？
+想快速新建自己的行程、全程纯 Python 零浏览器出稿，或给 7–14 天长行程瘦身 HTML？
 
 ```bash
-uv run --frozen pockettrip init 2027-06-kyoto --template standard --lang zh --apply
+uv run --frozen pockettrip init 2027-06-kyoto --template standard --lang zh --interactive --apply
 uv run --frozen pockettrip status trips/2027-06-kyoto/trip.json --brief
-# 在完成 `draft` 后，可加 --html-only 跳过 PNG 海报、仅用纯 Python 快速生成单文件 HTML：
+# 零 Node/Chromium 纯 Python 端到端出稿（支持 V1 初稿 + 确认门禁 + Final 单文件 HTML）：
+uv run --frozen pockettrip draft trips/demo-minimal-1d/trip.json --html-only --no-basemaps --layout portable
 uv run --frozen pockettrip final trips/demo-minimal-1d/trip.json --confirmed --html-only --layout portable
+# 长行程瘦身 HTML（默认 both 同时内嵌纯地图+长图；map-only 减重约 40%，独立 PNG 海报仍完整保留）：
+uv run --frozen pockettrip final trips/demo-tokyo-yokohama-4d/trip.json --confirmed --embed-posters map-only
 ```
 
 ### 手机端离线打开建议（避开微信/iOS 文件预览坑）
 
 > **注意**：在微信内置浏览器或 iPhone「文件 App 快速预览（QuickLook）」里直接点开 `.html`，系统会限制 JS 或本地存储。
 
-- **iPhone（推荐 Safari）**：电脑与手机连同一 Wi-Fi，执行 `uv run --frozen pockettrip serve trips/<slug>/trip.json --host 0.0.0.0`，用手机 **Safari** 打开终端输出的局域网网址，再点 **分享 → 添加到主屏幕 / 存储到“文件”**。该服务严格只读，仅暴露单份定稿 HTML（访问其余路径一律返回 404）。
-- **Android**：通过 USB、网盘或 `pockettrip serve` 传到手机，用 **Chrome / Firefox** 直接打开即可。
+- **iPhone（真正断网可用的保存方式）**：电脑与手机连同一 Wi-Fi，执行 `uv run --frozen pockettrip serve trips/<slug>/trip.json --host 0.0.0.0 --once`（手机相机直接扫描终端二维码在 **Safari** 打开），点击 **分享 → 选项 → 网页归档（Web Archive）→ 存储到“文件”**（或加入已开启「自动离线存储」的 Safari 阅读列表）。*(避坑提示：局域网 `http://` 直接点「添加到主屏幕」只会生成在线书签，离开 Wi-Fi 会白屏；如需主屏幕离线图标请托管到个人 HTTPS 如 GitHub Pages，或加 `--download` 下载到本地 HTML 阅读器打开。)*
+- **Android**：运行 `pockettrip serve ... --host 0.0.0.0 --once --download`（或通过 USB / 网盘）下载到本地，再用 **Chrome / Firefox** 直接打开即可。
 - **跨设备迁移**：钱包抽屉支持直接导出与导入完整 **`trip-pack/v1`** JSON（同时恢复账本、打卡、选餐与购物勾选）。
 
 详细的大白话教程请直接阅读 [**小白一看就懂完整指南 (ZH)**](旅行工作流小白指南.md)（英文版见 [**Beginner's Guide (EN)**](BEGINNER_GUIDE.md)）。

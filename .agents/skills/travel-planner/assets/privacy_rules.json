@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "cn_secret_labels": [
+    "订单编号", "订单号", "预订编号", "预订号", "预定编号", "预定号",
+    "预约编号", "预约号", "确认编号", "确认码", "确认号",
+    "电子客票号", "电子客票", "机票号", "客票号", "票号",
+    "取票码", "凭证号", "凭据号",
+    "护照编号", "护照号码", "护照号",
+    "身份证编号", "身份证号码", "身份证号",
+    "证件编号", "证件号码", "证件号"
+  ],
+  "en_strict_secret_labels": [
+    "Record\\s+Locator",
+    "Booking\\s+(?:Reference|Ref|Number|No|Code|ID)",
+    "Reservation\\s+(?:Reference|Ref|Number|No|Code|ID)",
+    "Confirmation\\s+(?:Reference|Ref|Number|No|Code|ID)",
+    "Order\\s+(?:Reference|Ref|Number|No|Code|ID)",
+    "E-?ticket\\s+(?:Number|No|Code|ID)",
+    "Ticket\\s+(?:Number|No|Code|ID)",
+    "Passport\\s+(?:Number|No|ID)",
+    "Voucher\\s+(?:Number|No|Code|ID)",
+    "PNR"
+  ],
+  "en_broad_secret_labels": [
+    "Reservation",
+    "Confirmation",
+    "Passport",
+    "E-?ticket"
+  ],
+  "prose_stopwords_upper": [
+    "REQUIRED", "CONFIRMED", "RECOMMENDED", "AVAILABLE", "OPTIONAL",
+    "CONTROL", "CHECK", "EMAIL", "ONLINE", "OFFLINE", "VALID", "NEEDED",
+    "PENDING", "CANCELLED", "CANCELED", "INCLUDED", "EXCLUDED",
+    "NUMBER", "REFERENCE", "TICKET", "PASSPORT", "BOOKING",
+    "RESERVATION", "CONFIRMATION", "COUNTER", "OFFICE", "HOLDER",
+    "PHOTO", "POLICY", "STATUS", "DETAIL", "DETAILS",
+    "PORTAL", "RECEIPT", "VOUCHER"
+  ]
+}

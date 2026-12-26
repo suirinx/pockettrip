@@ -24,7 +24,6 @@ from route_legs import effective_day_legs
 from schema_model import normalize_trip
 from stop_policy import is_optional_stop, stop_booking_refs, stop_hard_lock_reasons
 from time_calc import (
-    compute_leg_deadline,
     compute_leg_deadlines,
     elapsed_minutes_utc,
     format_clock,

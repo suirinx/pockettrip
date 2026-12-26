@@ -32,7 +32,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from route_advice import (
-    _align,
     _anchor_core,
     _day_ref,
     _planned_depart,

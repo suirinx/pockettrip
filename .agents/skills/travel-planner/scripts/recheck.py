@@ -19,10 +19,8 @@ from __future__ import annotations
 import copy
 from datetime import date, datetime, timedelta, timezone
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 from typing import Any, Callable
 from urllib.parse import urlencode
 import urllib.request
@@ -801,7 +799,6 @@ def _cascade_for_flight(trip: dict[str, Any], flt: dict[str, Any], delay_min: in
 
     # 1. Airport onward transit legs (last train / bus / booked anchor)
     hotel_eta: datetime | None = None
-    hotel_eta_orig: datetime | None = None
     for day in impacted_days:
         day_id = str(day.get("day_id") or "")
         d = parse_iso_date(day.get("date"))
@@ -825,9 +822,8 @@ def _cascade_for_flight(trip: dict[str, Any], flt: dict[str, Any], delay_min: in
             leg_fallback = [str(leg.get(k)) for k in ("fallback", "b_plan") if leg.get(k)]
             if minutes is not None:
                 eta = shift_datetime_utc(new_leave, timedelta(minutes=minutes), leg_tz or arr_tz)
-                eta_orig = shift_datetime_utc(orig_leave, timedelta(minutes=minutes), leg_tz or arr_tz)
                 if to_stop.get("stay_id") or to_stop.get("is_stay") or leg.get("to_stay"):
-                    hotel_eta, hotel_eta_orig = eta, eta_orig
+                    hotel_eta = eta
 
             last_raw = leg.get("last_departure") or leg.get("last_service")
             if last_raw and d is not None:
@@ -882,7 +878,6 @@ def _cascade_for_flight(trip: dict[str, Any], flt: dict[str, Any], delay_min: in
         transfer = transfer if type(transfer) is int and transfer >= 0 else DEFAULT_HOTEL_TRANSFER_MIN
         if hotel_eta is None:
             hotel_eta = shift_datetime_utc(new_leave, timedelta(minutes=transfer), stay_tz or arr_tz)
-            hotel_eta_orig = shift_datetime_utc(orig_leave, timedelta(minutes=transfer), stay_tz or arr_tz)
         explicit_until = stay.get("check_in_until") or stay.get("late_checkin_until")
         deadline_dt: datetime | None = None
         planned_dt: datetime | None = None

@@ -7,7 +7,16 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { WORKSPACE_ROOT, playwrightRuntime, browserLocation } = require("./playwright_env.cjs");
 
-const REAL_WORKSPACE_ROOT = fs.realpathSync(WORKSPACE_ROOT);
+let _cachedRealWorkspaceRoot = null;
+function getRealWorkspaceRoot() {
+  if (_cachedRealWorkspaceRoot) return _cachedRealWorkspaceRoot;
+  const st = _lstatOrNull(WORKSPACE_ROOT);
+  if (st && st.isSymbolicLink()) {
+    throw new Error("安全拦截：项目工作区根目录不得为符号链接或目录联接。");
+  }
+  _cachedRealWorkspaceRoot = fs.realpathSync(WORKSPACE_ROOT);
+  return _cachedRealWorkspaceRoot;
+}
 
 function _normCase(p) {
   return process.platform === "win32" ? p.toLowerCase() : p;
@@ -55,9 +64,10 @@ function assertSafeTarget(targetRaw, allowedRootRaw) {
   if (!targetRaw || typeof targetRaw !== "string") {
     throw new Error("导出目标路径无效。");
   }
+  const realWorkspaceRoot = getRealWorkspaceRoot();
   const allowedRoot = path.resolve(allowedRootRaw || WORKSPACE_ROOT);
   const realAllowedRoot = fs.realpathSync(allowedRoot);
-  if (!_isWithin(realAllowedRoot, REAL_WORKSPACE_ROOT)) {
+  if (!_isWithin(realAllowedRoot, realWorkspaceRoot)) {
     throw new Error("导出根目录越出项目工作区，拒绝写入。");
   }
   const targetAbs = path.resolve(targetRaw);
@@ -88,7 +98,7 @@ function assertSafeTarget(targetRaw, allowedRootRaw) {
   const parentDir = path.dirname(targetAbs);
   if (fs.existsSync(parentDir)) {
     const realParent = fs.realpathSync(parentDir);
-    if (!_isWithin(realParent, realAllowedRoot) || !_isWithin(realParent, REAL_WORKSPACE_ROOT)) {
+    if (!_isWithin(realParent, realAllowedRoot) || !_isWithin(realParent, realWorkspaceRoot)) {
       throw new Error(`导出父目录解析后越出项目边界：${path.basename(targetAbs)}`);
     }
   }
@@ -132,14 +142,26 @@ async function run() {
     args: launchArgs,
   });
 
-  try {
+  const contexts = new Map();
+  async function getPageFor(scale, locale) {
+    const key = `${scale}|${locale}`;
+    if (contexts.has(key)) return contexts.get(key).page;
     const context = await browser.newContext({
-      deviceScaleFactor: 1,
-      locale: "zh-CN",
+      deviceScaleFactor: scale,
+      locale,
     });
-    const page = await context.newPage();
-    await page.route(/^https?:\/\//i, (route) => route.abort());
+    try {
+      const page = await context.newPage();
+      await page.route(/^https?:\/\//i, (route) => route.abort());
+      contexts.set(key, { context, page });
+      return page;
+    } catch (err) {
+      await context.close().catch(() => {});
+      throw err;
+    }
+  }
 
+  try {
     for (let jobIdx = 0; jobIdx < jobs.length; jobIdx++) {
       const job = jobs[jobIdx];
       if (!job || typeof job.url !== "string" || !/^file:\/\//i.test(job.url)) {
@@ -150,6 +172,9 @@ async function run() {
       // Re-verify parent & target after mkdir (blocks race / pre-existing symlink)
       assertSafeTarget(targetAbs, job.allowedRoot);
 
+      const scale = Number.isFinite(Number(job.scale)) && Number(job.scale) > 0 ? Number(job.scale) : 1;
+      const locale = typeof job.locale === "string" && job.locale.trim() ? job.locale.trim() : "zh-CN";
+      const page = await getPageFor(scale, locale);
       await page.setViewportSize({ width: job.width, height: job.height });
       await page.goto(job.url, { waitUntil: "load" });
       await page.evaluate(async () => {
@@ -189,6 +214,9 @@ async function run() {
       }
     }
   } finally {
+    for (const entry of contexts.values()) {
+      try { await entry.context.close(); } catch {}
+    }
     await browser.close();
   }
 }

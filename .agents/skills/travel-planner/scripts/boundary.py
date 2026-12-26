@@ -1135,29 +1135,21 @@ def sanitize_public_text_urls(text: str, *, allow_nav_query: bool = False) -> st
     return out
 
 
-_LABELED_SECRET_CN_LABELS = (
-    r"订单编号|订单号|预订编号|预订号|预定编号|预定号|预约编号|预约号|"
-    r"确认编号|确认码|确认号|电子客票号|电子客票|机票号|客票号|票号|"
-    r"取票码|凭证号|凭据号|护照编号|护照号码|护照号|"
-    r"身份证编号|身份证号码|身份证号|证件编号|证件号码|证件号"
-)
+def _load_privacy_rules() -> dict[str, Any]:
+    rules_path = Path(__file__).resolve().parent.parent / "assets" / "privacy_rules.json"
+    if rules_path.is_file():
+        import json as _json
 
-_LABELED_SECRET_EN_STRICT_LABELS = (
-    r"Record\s+Locator|"
-    r"Booking\s+(?:Reference|Ref|Number|No|Code|ID)|"
-    r"Reservation\s+(?:Reference|Ref|Number|No|Code|ID)|"
-    r"Confirmation\s+(?:Reference|Ref|Number|No|Code|ID)|"
-    r"Order\s+(?:Reference|Ref|Number|No|Code|ID)|"
-    r"E-?ticket\s+(?:Number|No|Code|ID)|"
-    r"Ticket\s+(?:Number|No|Code|ID)|"
-    r"Passport\s+(?:Number|No|ID)|"
-    r"Voucher\s+(?:Number|No|Code|ID)|"
-    r"PNR"
-)
+        data = _json.loads(rules_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    raise RuntimeError(f"Missing canonical privacy rules asset: {rules_path}")
 
-_LABELED_SECRET_EN_BROAD_LABELS = (
-    r"Reservation|Confirmation|Passport|E-?ticket"
-)
+
+_PRIVACY_RULES = _load_privacy_rules()
+_LABELED_SECRET_CN_LABELS = "|".join(_PRIVACY_RULES["cn_secret_labels"])
+_LABELED_SECRET_EN_STRICT_LABELS = "|".join(_PRIVACY_RULES["en_strict_secret_labels"])
+_LABELED_SECRET_EN_BROAD_LABELS = "|".join(_PRIVACY_RULES["en_broad_secret_labels"])
 
 _LABELED_SECRET_RE = re.compile(
     r"(?:"
@@ -1184,43 +1176,7 @@ _DATE_LIKE_VAL_RE = re.compile(
     r"^(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?$"
 )
 _YEAR_4_RE = re.compile(r"^(?:19|20)\d{2}$")
-_PROSE_STOPWORDS_UPPER: frozenset[str] = frozenset({
-    "REQUIRED",
-    "CONFIRMED",
-    "RECOMMENDED",
-    "AVAILABLE",
-    "OPTIONAL",
-    "CONTROL",
-    "CHECK",
-    "EMAIL",
-    "ONLINE",
-    "OFFLINE",
-    "VALID",
-    "NEEDED",
-    "PENDING",
-    "CANCELLED",
-    "CANCELED",
-    "INCLUDED",
-    "EXCLUDED",
-    "NUMBER",
-    "REFERENCE",
-    "TICKET",
-    "PASSPORT",
-    "BOOKING",
-    "RESERVATION",
-    "CONFIRMATION",
-    "COUNTER",
-    "OFFICE",
-    "HOLDER",
-    "PHOTO",
-    "POLICY",
-    "STATUS",
-    "DETAIL",
-    "DETAILS",
-    "PORTAL",
-    "RECEIPT",
-    "VOUCHER",
-})
+_PROSE_STOPWORDS_UPPER: frozenset[str] = frozenset(_PRIVACY_RULES["prose_stopwords_upper"])
 
 
 def _is_sensitive_labeled_value(match: re.Match[str], full_text: str) -> bool:

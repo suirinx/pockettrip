@@ -692,8 +692,10 @@ class TestV51Hardening(unittest.TestCase):
             encoding="utf-8",
             cwd=str(PROJECT_ROOT),
         )
+        import pockettrip
+
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("pockettrip 1.0.0", proc.stdout)
+        self.assertIn(f"pockettrip {pockettrip.__version__}", proc.stdout)
 
         # Workspace override via --workspace invoked from an UNRELATED clean cwd using workspace-relative paths!
         with tempfile.TemporaryDirectory(prefix="pt-ext-ws-") as ext_ws_str, \
@@ -1090,10 +1092,8 @@ class TestV51Hardening(unittest.TestCase):
             build_calendar_milestones,
             build_event_body,
             legacy_logical_key,
-            logical_key,
             plan_calendar_sync,
             save_state,
-            trip_identity,
         )
         from extras_export import export_ics
         from stop_policy import safe_public_entity_token
@@ -1367,7 +1367,6 @@ class TestV51Hardening(unittest.TestCase):
             legacy_plan_digest_v2,
             legacy_plan_digest_v3,
             record_build_manifest,
-            record_verify_receipt_checked,
             verify_build_manifest_match,
             verify_persisted_verify_receipt,
             verify_receipt_path,
@@ -1930,7 +1929,6 @@ class TestV51Hardening(unittest.TestCase):
     def test_astra_r3_privacy_validator_geo_gate_cli_and_serve_hardening(self) -> None:
         import argparse
         import io as _io
-        import threading
         import travel_cli as tcli
         from extras_export import export_ics
         from gate import _sanitize_verify_summary, check_v3_upgrade, legacy_plan_digest_v3
@@ -2173,7 +2171,6 @@ class TestV51Hardening(unittest.TestCase):
         handler_cls = captured_handler["cls"]
         write_started = threading.Event()
         allow_finish = threading.Event()
-        statuses: list[int] = []
 
         def _invoke_req(method: str, block_write: bool = False):
             inst = handler_cls.__new__(handler_cls)

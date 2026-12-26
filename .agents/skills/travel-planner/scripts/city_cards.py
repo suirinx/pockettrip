@@ -26,7 +26,6 @@ import json
 from pathlib import Path
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from boundary import (
     assert_library_path,

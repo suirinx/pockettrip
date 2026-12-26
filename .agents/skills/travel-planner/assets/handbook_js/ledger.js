@@ -104,6 +104,10 @@
    * Any existing corrupt JSON, currency mismatch, trip_id mismatch, or invalid event returns {ok: false}
    * with raw bytes preserved for backup export — callers MUST refuse writes.
    */
+  function _lmsg(cfg, zh, en) {
+    return String((cfg && cfg.lang) || "").trim().toLowerCase().startsWith("en") ? en : zh;
+  }
+
   function inspectStorageState(storage, key, cfg) {
     const c = cfg || {};
     const base = String(c.baseCurrency || "CNY");
@@ -120,7 +124,11 @@
         missing: false,
         code: "storage_unreadable",
         raw: null,
-        error: "本机浏览器存储无法读取，已停止写入以防覆盖旧账。",
+        error: _lmsg(
+          c,
+          "本机浏览器存储无法读取，已停止写入以防覆盖旧账。",
+          "Local browser storage cannot be read; ledger writes are paused to prevent data loss."
+        ),
         state: freshState(c),
       };
     }
@@ -139,7 +147,11 @@
         missing: false,
         code: "corrupt_json",
         raw,
-        error: "本机账本存储已损坏（JSON 解析失败），已拒写以防覆盖旧账；请先点击「导出原始备份」保留现场数据。",
+        error: _lmsg(
+          c,
+          "本机账本存储已损坏（JSON 解析失败），已拒写以防覆盖旧账；请先点击「导出原始备份」保留现场数据。",
+          "Local ledger storage is corrupt (invalid JSON). Writes paused — export a Raw Backup first."
+        ),
         state: freshState(c),
       };
     }
@@ -150,7 +162,11 @@
         missing: false,
         code: "corrupt_structure",
         raw,
-        error: "本机账本存储结构异常（缺少合法 events 数组），已拒写以防覆盖旧账；请先点击「导出原始备份」。",
+        error: _lmsg(
+          c,
+          "本机账本存储结构异常（缺少合法 events 数组），已拒写以防覆盖旧账；请先点击「导出原始备份」。",
+          "Local ledger structure is invalid (missing events array). Writes paused — export a Raw Backup first."
+        ),
         state: freshState(c),
       };
     }
@@ -162,7 +178,11 @@
         missing: false,
         code: "currency_mismatch",
         raw,
-        error: `本机存量账本本币（${storedBase}）与当前行程（${base}）不符，已拒写以防丢账；请先点击「导出原始备份」。`,
+        error: _lmsg(
+          c,
+          `本机存量账本本币（${storedBase}）与当前行程（${base}）不符，已拒写以防丢账；请先点击「导出原始备份」。`,
+          `Stored ledger base currency (${storedBase}) does not match current trip (${base}). Writes paused — export a Raw Backup first.`
+        ),
         state: freshState(c),
       };
     }
@@ -174,7 +194,11 @@
         missing: false,
         code: "trip_id_mismatch",
         raw,
-        error: `本机存量账本归属行程（${storedTid}）与当前行程（${expectedTripId}）不符，已拒写以防串账；请先点击「导出原始备份」。`,
+        error: _lmsg(
+          c,
+          `本机存量账本归属行程（${storedTid}）与当前行程（${expectedTripId}）不符，已拒写以防串账；请先点击「导出原始备份」。`,
+          `Stored ledger trip_id (${storedTid}) does not match current trip (${expectedTripId}). Writes paused — export a Raw Backup first.`
+        ),
         state: freshState(c),
       };
     }
@@ -185,7 +209,11 @@
         missing: false,
         code: "corrupt_structure",
         raw,
-        error: "本机账本删除标记损坏，已拒写以防复活已撤销记录；请先点击「导出原始备份」。",
+        error: _lmsg(
+          c,
+          "本机账本删除标记损坏，已拒写以防复活已撤销记录；请先点击「导出原始备份」。",
+          "Stored ledger tombstones are corrupt. Writes paused — export a Raw Backup first."
+        ),
         state: freshState(c),
       };
     }
@@ -201,7 +229,11 @@
           missing: false,
           code: "corrupt_event",
           raw,
-          error: "本机存量账本含异常或币种不符的记录，已拒写以防静默丢账；请先点击「导出原始备份」。",
+          error: _lmsg(
+            c,
+            "本机存量账本含异常或币种不符的记录，已拒写以防静默丢账；请先点击「导出原始备份」。",
+            "Stored ledger contains a malformed or mismatched-currency entry. Writes paused — export a Raw Backup first."
+          ),
           state: freshState(c),
         };
       }
@@ -212,7 +244,11 @@
           missing: false,
           code: "duplicate_event_id",
           raw,
-          error: `本机存量账本存在重复事件 ID（${eid}），已拒写并禁止撤销以防误删多笔；请先点击「导出原始备份」。`,
+          error: _lmsg(
+            c,
+            `本机存量账本存在重复事件 ID（${eid}），已拒写并禁止撤销以防误删多笔；请先点击「导出原始备份」。`,
+            `Duplicate event_id (${eid}) detected in local ledger. Writes and undo paused — export a Raw Backup first.`
+          ),
           state: freshState(c),
         };
       }
@@ -277,15 +313,19 @@
    * Never resurrects tombstoned events on concurrent tab mutations, and re-verifies refund caps.
    */
   function applyLedgerOp(fresh, op, cfg) {
+    const c = cfg || {};
     if (!fresh || fresh._corrupt) {
       return {
         ok: false,
         blocked: true,
         code: (fresh && fresh._corruptCode) || "corrupt_state",
-        error: (fresh && fresh._corruptError) || "本机账本存储异常，已停止写入；请先点击「导出原始备份」。",
+        error: (fresh && fresh._corruptError) || _lmsg(
+          c,
+          "本机账本存储异常，已停止写入；请先点击「导出原始备份」。",
+          "Local ledger storage is corrupt; writes paused — export a Raw Backup first."
+        ),
       };
     }
-    const c = cfg || {};
     const base = String(c.baseCurrency || "CNY");
     const minorMap = c.minorUnits || DEFAULT_MINOR;
     const seenIds = new Set();
@@ -296,7 +336,11 @@
           ok: false,
           blocked: true,
           code: "duplicate_event_id",
-          error: `本机存量账本存在重复事件 ID（${eid}），已拒绝操作以防误删多笔；请先点击「导出原始备份」。`,
+          error: _lmsg(
+            c,
+            `本机存量账本存在重复事件 ID（${eid}），已拒绝操作以防误删多笔；请先点击「导出原始备份」。`,
+            `Duplicate event_id (${eid}) detected in local ledger; action blocked — export a Raw Backup first.`
+          ),
         };
       }
       seenIds.add(eid);
@@ -307,10 +351,10 @@
     if (op.type === "add") {
       const ev = op.event;
       if (!validEvent(ev, base, minorMap)) {
-        return { ok: false, error: "无效记账事件" };
+        return { ok: false, error: _lmsg(c, "无效记账事件", "Invalid ledger entry") };
       }
       if (deletedSet.has(ev.event_id)) {
-        return { ok: false, error: "该记录已被撤销，禁止重复写入" };
+        return { ok: false, error: _lmsg(c, "该记录已被撤销，禁止重复写入", "This entry was already undone and cannot be re-added") };
       }
       if (byId[ev.event_id]) {
         return { ok: true, state: fresh, duplicate: true };
@@ -318,16 +362,20 @@
       if (ev.kind === "refund") {
         const target = byId[ev.reverses_event_id];
         if (!target || target.kind !== "expense") {
-          return { ok: false, error: "原支出已被其他标签页撤销或不存在，已刷新明细" };
+          return { ok: false, error: _lmsg(c, "原支出已被其他标签页撤销或不存在，已刷新明细", "Original expense was undone in another tab or no longer exists") };
         }
         if (target.currency !== ev.currency) {
-          return { ok: false, error: "退款币种与原支出不一致" };
+          return { ok: false, error: _lmsg(c, "退款币种与原支出不一致", "Refund currency does not match original expense") };
         }
         const remain = target.amount_minor - refundedOfEvents(fresh.events, target.event_id);
         if (ev.amount_minor > remain) {
           return {
             ok: false,
-            error: `退款不能超过原支出当前剩余 ${fmt(remain, target.currency, minorMap)}（已按最新明细复核）`,
+            error: _lmsg(
+              c,
+              `退款不能超过原支出当前剩余 ${fmt(remain, target.currency, minorMap)}（已按最新明细复核）`,
+              `Refund cannot exceed remaining ${fmt(remain, target.currency, minorMap)} (re-checked against latest ledger)`
+            ),
           };
         }
       }
@@ -341,10 +389,10 @@
         if (deletedSet.has(id)) {
           return { ok: true, state: fresh, alreadyDeleted: true };
         }
-        return { ok: false, error: "该记录不存在或已被其他标签页撤销" };
+        return { ok: false, error: _lmsg(c, "该记录不存在或已被其他标签页撤销", "Entry does not exist or was already undone in another tab") };
       }
       if (fresh.events.some((x) => x.kind === "refund" && x.reverses_event_id === id)) {
-        return { ok: false, error: "该支出已存在关联退款，无法直接撤销，请先撤销退款" };
+        return { ok: false, error: _lmsg(c, "该支出已存在关联退款，无法直接撤销，请先撤销退款", "This expense has linked refunds; undo the refund(s) first") };
       }
       fresh.events = fresh.events.filter((x) => x.event_id !== id);
       deletedSet.add(id);
@@ -407,7 +455,7 @@
       return { ok: true, state: fresh, stats: { added, skipped, conflicts, invalid } };
     }
 
-    return { ok: false, error: "未知账本操作" };
+    return { ok: false, error: _lmsg(c, "未知账本操作", "Unknown ledger operation") };
   }
 
   /**
@@ -458,8 +506,11 @@
           ok: false,
           storageError: true,
           state: loadStateFromStorage(storage, key, cfg),
-          error:
+          error: _lmsg(
+            cfg,
             "本机浏览器存储写入失败（隐私模式或容量已满）：当前输入已保留且未保存，请点击下方「导出草稿 JSON」备份已有记录。",
+            "Browser storage write failed (private mode or quota full): your input is kept unsaved; tap 'Export Ledger JSON' below to back up."
+          ),
         };
       }
     };
@@ -480,8 +531,11 @@
     const result = runCritical();
     return Object.assign({}, result, {
       degraded: true,
-      degradedReason:
+      degradedReason: _lmsg(
+        cfg,
         "当前离线查看器不支持 Web Locks 并发锁，已降级为单标签页安全读写；请避免同时在两个标签页编辑账本。",
+        "This offline viewer does not support Web Locks; running in single-tab safe mode — avoid editing the ledger in two tabs simultaneously."
+      ),
     });
   }
 
@@ -590,9 +644,16 @@
     return Boolean(state && state._corrupt);
   }
 
-  function assertStateExportable(state) {
+  function assertStateExportable(state, cfg) {
     if (state && state._corrupt) {
-      const err = new Error(state._corruptError || "本机账本存储异常，已禁止常规导出；请仅使用「导出原始备份」。");
+      const err = new Error(
+        state._corruptError ||
+          _lmsg(
+            cfg,
+            "本机账本存储异常，已禁止常规导出；请仅使用「导出原始备份」。",
+            "Local ledger storage is corrupted; standard export is blocked — use 'Raw Backup' only."
+          )
+      );
       err.code = state._corruptCode || "corrupt_state";
       err.blocked = true;
       throw err;
@@ -601,7 +662,13 @@
     for (const e of Array.isArray(state && state.events) ? state.events : []) {
       const eid = String((e && e.event_id) || "");
       if (eid && seen.has(eid)) {
-        const err = new Error(`本机账本存在重复事件 ID（${eid}），已禁止常规导出；请先使用「导出原始备份」。`);
+        const err = new Error(
+          _lmsg(
+            cfg,
+            `本机账本存在重复事件 ID（${eid}），已禁止常规导出；请先使用「导出原始备份」。`,
+            `Duplicate event ID (${eid}) detected in local ledger; standard export is blocked — use 'Raw Backup' first.`
+          )
+        );
         err.code = "duplicate_event_id";
         err.blocked = true;
         throw err;
@@ -615,7 +682,7 @@
    * Refuses blocked/corrupt or duplicate-ID states so fake empty ledgers are NEVER exported.
    */
   function exportLedgerDraft(state, cfg, exportedAt) {
-    assertStateExportable(state);
+    assertStateExportable(state, cfg);
     const c = cfg || {};
     return {
       schema: String(c.draftSchema || "solo-ledger-draft/v1"),
@@ -646,12 +713,14 @@
     );
     let ledger = null;
     if (!isUnreadable) {
-      assertStateExportable(p.ledgerState);
-      ledger = exportLedgerDraft(p.ledgerState, {
+      const exportCfg = {
         tripId,
         baseCurrency,
         draftSchema: p.draftSchema || "solo-ledger-draft/v1",
-      }, exportedAt);
+        lang: p.lang,
+      };
+      assertStateExportable(p.ledgerState, exportCfg);
+      ledger = exportLedgerDraft(p.ledgerState, exportCfg, exportedAt);
       delete ledger.exported_at; // inner ledger follows contract §6 shape
     }
 
@@ -709,6 +778,18 @@
       if (!flownFlightIds.includes(fid)) flownFlightIds.push(fid);
     }
 
+    const fieldNotes = [];
+    for (const fn of Array.isArray(p.fieldNotes) ? p.fieldNotes : []) {
+      if (!fn || !fn.day_id || !fn.stop_id) continue;
+      const txt = String(fn.note || "").trim().slice(0, 160);
+      if (!txt) continue;
+      fieldNotes.push({
+        day_id: String(fn.day_id),
+        stop_id: String(fn.stop_id),
+        note: txt,
+      });
+    }
+
     const pack = {
       schema: "trip-pack/v1",
       trip_id: tripId,
@@ -721,6 +802,7 @@
       flown_flight_ids: flownFlightIds,
       flown_flights: flownFlights,
     };
+    if (fieldNotes.length) pack.field_notes = fieldNotes;
     if (isUnreadable) {
       pack.base_currency = baseCurrency;
       pack.ledger_omitted_reason = "storage_unreadable";

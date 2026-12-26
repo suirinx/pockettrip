@@ -13,11 +13,9 @@ Parses `.txt`, `.md`, or `.docx` rough travel notes into `trips/<slug>/intake_dr
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import tempfile
 from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile

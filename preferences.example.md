@@ -18,6 +18,6 @@
 
 ## 4. Handbook & Navigation
 - **Handbook language**: `"en"` (set `"lang": "zh"` for Simplified Chinese UI)
-- **One portable file**: Deliver `trips/<slug>/定稿/行程总规划.html` (100% offline single-file HTML)
+- **One portable file**: Deliver `trips/<slug>/final/handbook.html` (portable ASCII layout) or `trips/<slug>/定稿/行程总规划.html` (100% offline single-file HTML)
 - **Street-first navigation**: Every primary button routes from **my current location → destination** (`from_me_url`)
 - **Offline GPS backup**: Export a lightweight `.kml` pin pack for **Organic Maps**

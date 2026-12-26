@@ -1,9 +1,9 @@
-# Travel 工作流演进架构与分期实施规格书（v5.0.1 · 极限背包客单人自用冻结版）
+# Travel 工作流演进架构与分期实施规格书（v5.1.0 · 开源双语加固版）
 
-> **文档状态**：v5.0.1 稳定冻结版（**v3.5 / v4.0 / v4.5 / v5.0 / v5.0.1 全阶段实施完成**；停止继续扩功能，聚焦可靠性、性能与真机打磨）
-> **生效范围**：严格仅限当前 PocketTrip 项目工作区，不向全局配置扩散
-> **基线版本**：v3 → v4.5（142 测）→ v5.0（263 测）→ v5.0.1（Astra R3 全部 P0/P1 清零 + 文档 63% 瘦身 + WebP/Verify 提速 + 3 项轻量微功能）
-> **演进状态**：**v3.5 ✅ → v4.0 ✅ → v4.5 ✅ → v5.0 ✅ → v5.0.1 ✅（功能冻结）**
+> **文档状态**：v5.1.0 稳定演进版（**v3.5 / v4.0 / v4.5 / v5.0 / v5.0.1 / v5.1.0 全阶段实施完成**；核心产品边界稳定，聚焦可靠性、双语体验、离线打包与工程维护性）
+> **生效范围**：严格仅限当前 PocketTrip 项目工作区（及 `POCKETTRIP_HOME` / `--workspace` 指定工作区），不向全局配置扩散
+> **基线版本**：v3 → v4.5（142 测）→ v5.0（263 测）→ v5.0.1 → v5.1.0（340+ Python 测 + 28+ Node 测 · 中英双语 + 便携布局 + 严格 SHA-256 CSP + DIGEST v4 + 4 视口验收）
+> **演进状态**：**v3.5 ✅ → v4.0 ✅ → v4.5 ✅ → v5.0 ✅ → v5.0.1 ✅ → v5.1.0 ✅**
 
 ---
 
@@ -13,7 +13,7 @@
 
 | 决策项 | 已锁定口径 | 核心工程约束 |
 |---|---|---|
-| **D1 · 单人自用与轻量隐私隔离** | **纯个人自用，仅保留单一 `定稿/行程总规划.html`**；不构建三级受众投影（`companion/public/personal`）、去 EXIF 管线、多人 AA 或同行精简版 | 沿用现有 `boundary.py` + `.gitignore` + `private/` 物理隔离（证件/订单原件/私密账本留 `private/`，绝不嵌进可转发产物） |
+| **D1 · 单人自用与轻量隐私隔离** | **纯个人自用，仅保留单一 `定稿/行程总规划.html`（或 `portable` 布局下 `final/handbook.html`）**；不构建三级受众投影（`companion/public/personal`）、多人 AA 或同行精简版；v5.1 起内嵌本地光栅图由原始像素重编码剥离 EXIF/GPS/XMP 元数据 | 沿用现有 `boundary.py` + `.gitignore` + `private/` 物理隔离（证件/订单原件/私密账本留 `private/`，绝不嵌进可转发产物；公开 XLSX 默认不读 `private/ledger.json`） |
 | **D2 · 机票与住宿分开独立比价** | **机票与住宿永远分开评估（`mode="flight"` vs `mode="hotel"`），绝不强制捆绑打包** | **机票默认无托运行李（`checked_bag_needed=False`）**，明确展示行李政策徽章（`仅随身小包 / 含手提登机箱 / 含托运 / 行李政策未知`）；**住宿涵盖青旅床位（Hostel）、胶囊旅馆、平价宾馆、机场免费过夜，按真实含税总价越便宜越好排序** |
 | **D3 · 零自建服务器轻接入比价** | 免 Key 国际源（可选 `fli` / Google Flights）+ 官方公开搜索直链（Google Flights / Skyscanner / 携程 / 飞猪 / Booking / Agoda / Hostelworld）+ 手录兜底；v4.0 用 `/schedule` 定时扫价 | 不建 Docker/Postgres，不纳入里程积分；每项费用显式标注 `included / confirmed_zero / extra / unknown`，绝不重复计税，**任一核心费用为 `unknown` 绝不授予「最低总价」**；`link_only` 绝不伪造价格历史；行情全部存 `quotes.json`，刷新不碰 `trip.json` |
 | **D4 · 统一时钟、稳定 ID 与防篡改验收** | 单一 UTC/IANA/DST/跨午夜时钟引擎（`time_calc.py` + `assets/airports.min.json`）驱动展示、校验与本地 ICS；显式一次性 `migrate-ids` 固化稳定 ID；构建清单绑定 `final` 与 `verify` 精确 SHA-256 | 保留 `revision` 字符串与 `meals[].picks[]` / `stays[].id` / `bookings[].id` 100% 向下兼容；软目标（`anchor_kind=="target"`）保留 `WARN` 且仍输出 `latest`，硬预约（`booked`）冲突阻断 `ERROR`；`TBD` 日期绝不产虚假时刻提醒 |
@@ -46,7 +46,7 @@
    - `normalize_trip()` 永远保持纯只读，绝不写盘或每次随机生成 UUID。
    - `migrate-ids` 仅对原始 JSON 做补丁式写入，**绝不回写归一化后的坐标**（防止 `gcj02` 被二次纠偏）。
 3. **跨文件事务可恢复（v4.0 起）**：涉及同时写 `trip.json` 与 `private/*` 的命令（如 `import-booking`、`merge-ledger`）按 `--dry-run` 校验 `base_data_revision` + SHA-256，在 `private/.ops/<operation_id>.json` 记录 `pending → committed` 保障崩溃重放幂等。
-4. **核心红线不退化**：保留所有站点/餐饮/弹窗/地图的 `from_me_url`（当前位置 → 该目的地）直达导航、100% 兼容现有 v2 `trip.json` 与旧版 `行程.json`、保留全部既有单测与 360/390/1440px 断网 `verify`。
+4. **核心红线不退化**：保留所有站点/餐饮/弹窗/地图的 `from_me_url`（当前位置 → 该目的地）直达导航、100% 兼容现有 v2 `trip.json` 与旧版 `行程.json`、保留全部既有单测与 360/390/412/1440px 断网四视口 `verify`。
 
 ---
 
@@ -180,11 +180,11 @@ pockettrip/
 | v3.5 | `travel_cli.py offers <trip> --mode flight\|hotel [--add-json ...] [--select <id>] [--links] [--live-fli] [--summary]` | 独立机票（免托运优先）与住宿（青旅/胶囊/平价宾馆低价优先）比价、冻结选择与直链/实时查询 |
 | v3.5 | `travel_cli.py draft <trip>` | 自动载入可选 `quotes.json` 渲染 V1 独立机票/住宿比价表，写 3 角色审阅收据 |
 | v3.5 | `travel_cli.py final <trip> --confirmed` | 产出单人全能离线手册与双版本海报，并写入绑定产物 SHA-256 的 Build Manifest |
-| v3.5 | `travel_cli.py verify <trip>` | 验前验后双核 Build Manifest 哈希 + 断网三视口自动验收 + 写入脱敏 Verify Receipt |
+| v3.5 | `travel_cli.py verify <trip>` | 验前验后双核 Build Manifest 哈希 + 断网四视口（360/390/412/1440px）自动验收 + 写入脱敏 Verify Receipt |
 | v3.5 | `travel_cli.py doctor` | 增加 `assets/airports.min.json` 静态机场库就绪检查 |
 | v3.5 | `travel_cli.py export-extras <trip> --formats ics,kml,xlsx` | 统一时钟稳定 UID/TZID 本地 `.ics`、防公式注入 `.xlsx` 与 `.kml` |
 | v4.0 | `travel_cli.py import-booking <trip> (--file <private/...> \| --gmail-payload <...>) [--dry-run \| --apply]` | EML/PDF/PKPass/选定 Gmail 脱敏解析、三层去重索引与确认回填 |
-| v4.0 | `travel_cli.py watch <trip> [--notify]` | 同条件 `live_quote` 定时扫价、告警去重与到期停机 |
+| v4.0 | `travel_cli.py watch <trip> (--add-flight\|--add-hotel\|--run\|--list\|--schedule-hint) [--apply]` | 同条件 `live_quote` 定时扫价、告警去重与到期停机 |
 | v4.0 | `travel_cli.py recheck <trip> --window T-7\|T-3\|T-1 [--flight-delay <id>=<+min>]` | Open-Meteo 天气 + 过期假设 + 手动航班晚点连锁重算 |
 | v4.0 | `travel_cli.py sync-calendar <trip> [--dry-run \| --apply]` | 逻辑键幂等日历同步（离线回退 `.ics`） |
 | v4.0 | `travel_cli.py merge-ledger <trip> <draft.json> [--dry-run \| --apply]` | 手机端个人实付草稿按 `event_id` 幂等合并至 `private/ledger.json` |
@@ -196,11 +196,13 @@ pockettrip/
 | v5.0 | `travel_cli.py late <trip> --delay-min 45 [--day d1]` | 日常快捷动作「我晚了」（薄封装 `advise-route --scenario late`，只读） |
 | v5.0 | `travel_cli.py flight-delay <trip> <flight> --eta "00:20+1d" [--apply]` | 日常快捷动作「这班机晚了」（薄封装 `flight-status` + `recheck` 晚点连锁，默认预览） |
 | v5.0 | `travel_cli.py home <trip> <trip-pack.json> [--brief] [--apply]` | 日常快捷动作「我回来了」（消费手机「旅途回家包 JSON」，跨锁事务幂等入库，默认预览） |
-| v5.0.1 | `travel_cli.py cache-prune <trip> [--keep-builds 2] [--apply]` | 受控清理 `.render-cache/` 过期缓存（默认预览，保留当前构建清单、最近 N 版与 WebP 缓存，绝不删符号链接） |
+| v5.0.1 | `travel_cli.py cache-prune <trip> [--keep-builds 2] [--prune-basemaps] [--apply]` | 受控清理 `.render-cache/` 过期缓存与无主历史底图（默认预览，保留当前构建清单、最近 N 版与被引底图，绝不删符号链接） |
+| v5.1.0 | `pockettrip init / status / inspect / serve / setup-renderer` | 交互/模板建项（`--interactive`）、低 token 状态与切片、局域网单文件传输（`--download` / `--qr` / `--no-qr`）、Wheel 用户级渲染器配置；`validate --strict-schema`、`draft --html-only`、`final --html-only --embed-posters` |
 
-### 阶段五：v5.0.1 ·「功能冻结 · 可靠性收口、上下文瘦身与 3 项微功能」（✅ 已完成）
+### 阶段五：v5.0.1 → v5.1.0 ·「可靠性收口、双语打包与开源加固」（✅ 已完成）
 - **全部 Astra R3 P0/P1 清零**：硬/软时间约束分离 + 自由文本 `deadline` 仅展示 + 缺 `basis` 失败封闭 + 删站后重验 `hard_end`；多页地图禁止退回全日序号且独立校验热区目标坐标；账本/恢复统一行程归属与 `event_id` 唯一性、损坏态仅允许导出原始备份；实访按实体合并 + 实飞按航段快照绑定；公开输出统一脱敏且拒绝链接直接省略；日历仅认事件级 404/410 且失响应转 `conflict`；`verify` 强制全部必检项显式通过；PNG 目标逐文件安全复制与仅清理上次清单登记文件；显式/派生 `cand_id` 碰撞报错 + 正式行程内容完整度软 WARN。
-- **架构轻量化与提速**：`render_handbook()` 拆分为 `handbook_media/day/atlas/shopping/prep`；`.render-cache/webp/` 跨次编码缓存；`verify_handbook.cjs` 8→4 次加载提速；`travel_cli.py` 延迟加载重模块 + `--brief` 精简输出；规划热文档按需分层瘦身超 60%；日常收口 9 个核心命令。
+- **v5.1.0 开源双语与工程加固**：可安装 `pockettrip` 包入口（`--workspace` / `POCKETTRIP_HOME`）与 `init` / `status` / `inspect` / `serve` 子命令；原生中英双语（`"lang": "en" | "zh"`）与便携 ASCII 布局（`"output_layout": "portable"`）；DIGEST v4 确认收据与严格 SHA-256 CSP + 4 视口（`360/390/412/1440px`）断网验收 + EN 模式中文泄漏门禁 + `@media print` 当前页/全本打印支持 + 内嵌光栅图 EXIF 剥离。
+- **架构轻量化与提速**：`render_handbook()` 拆分为 `handbook_media/day/atlas/shopping/prep`；`.render-cache/webp/` 跨次编码缓存；`verify_handbook.cjs` 8→4 次加载提速；`travel_cli.py` 延迟加载重模块 + `--brief` 精简输出；规划热文档按需分层瘦身超 60%。
 - **3 项轻量微功能**：手机非必去站「跳过此站」、顶栏一键「回酒店 / 去机场」应急卡、`export-extras --formats kml` 10 KB Organic Maps 分目录离线标点包。
 
 ---

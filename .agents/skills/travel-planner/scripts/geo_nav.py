@@ -6,6 +6,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 
 from boundary import sanitize_public_url
+from stop_policy import is_en_lang
 
 _PI = math.pi
 _A = 6378245.0
@@ -274,6 +275,7 @@ def place_nav_links(
     coord_system: str = "wgs84",
     place_url: str = "",
     nav_provider: str = "",
+    lang: str = "zh",
 ) -> dict[str, str]:
     """Return primary & secondary key-free navigation URLs adapted for China vs Overseas."""
     valid_place = sanitize_public_url(place_url, allow_nav_query=True)
@@ -325,26 +327,30 @@ def place_nav_links(
     # Routing rule:
     # - Overseas (incl. HK/MO/TW): Google Maps (primary) / Apple Maps (secondary, or primary if nav_provider="apple")
     # - Mainland China: Amap (primary) / Apple Maps (secondary, or primary if nav_provider="apple")
+    en = is_en_lang(lang)
+    lbl_google = "Google Maps" if en else "Google 地图"
+    lbl_apple = "Apple Maps" if en else "Apple 地图"
+    lbl_amap = "Amap" if en else "高德地图"
     if req_provider == "apple":
         resolved_provider = "apple"
         primary_url = apple_url
-        primary_label = "Apple 地图"
+        primary_label = lbl_apple
         secondary_url = amap_from_me if china else google_from_me
-        secondary_label = "高德地图" if china else "Google 地图"
+        secondary_label = lbl_amap if china else lbl_google
         from_me_url = apple_from_me
     elif china:
         resolved_provider = "amap"
         primary_url = amap_url
-        primary_label = "高德地图"
+        primary_label = lbl_amap
         secondary_url = apple_from_me
-        secondary_label = "Apple 地图"
+        secondary_label = lbl_apple
         from_me_url = amap_from_me
     else:
         resolved_provider = "google"
         primary_url = google_url
-        primary_label = "Google 地图"
+        primary_label = lbl_google
         secondary_url = apple_from_me
-        secondary_label = "Apple 地图"
+        secondary_label = lbl_apple
         from_me_url = google_from_me
 
     # If user explicitly supplied a map link, honor it as primary.
@@ -409,6 +415,7 @@ def directions_url(
     city: str = "",
     region: str = "",
     nav_provider: str = "",
+    lang: str = "zh",
 ) -> dict[str, str]:
     """Generate a key-free turn-by-turn directions URL (Amap for mainland China, Google elsewhere)."""
     has_o = (
@@ -439,7 +446,7 @@ def directions_url(
         else:
             params_apple["daddr"] = dest_text
         url = "https://maps.apple.com/?" + urlencode(params_apple)
-        return {"url": url if len(url) <= 2048 else "", "label": "Apple 导航", "provider": "apple"}
+        return {"url": url if len(url) <= 2048 else "", "label": "Apple Maps" if is_en_lang(lang) else "Apple 导航", "provider": "apple"}
 
     china = is_mainland_china(
         lat=dest_lat if dest_lat is not None else origin_lat,
@@ -462,7 +469,7 @@ def directions_url(
         else:
             params["to"] = f",,{dest_text}"
         url = "https://uri.amap.com/navigation?" + urlencode(params)
-        return {"url": url[:2048], "label": "高德路线导航", "provider": "amap"}
+        return {"url": url if len(url) <= 2048 else "", "label": "Amap Directions" if is_en_lang(lang) else "高德路线导航", "provider": "amap"}
 
     params = {"api": "1"}
     if has_o:
@@ -478,31 +485,33 @@ def directions_url(
     if mode in _GOOGLE_TRAVELMODE:
         params["travelmode"] = _GOOGLE_TRAVELMODE[mode]
     url = "https://www.google.com/maps/dir/?" + urlencode(params)
-    return {"url": url if len(url) <= 2048 else "", "label": "Google 导航", "provider": "google"}
+    return {"url": url if len(url) <= 2048 else "", "label": "Google Maps" if is_en_lang(lang) else "Google 导航", "provider": "google"}
 
 
-def _infer_nav_mode(stop: dict) -> tuple[str, str]:
+def _infer_nav_mode(stop: dict, *, lang: str = "zh") -> tuple[str, str]:
+    en = is_en_lang(lang)
     leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
     raw = str(leg.get("mode") or stop.get("mode") or "").strip().lower()
     if any(k in raw for k in ("步", "walk")):
-        return "walk", "步行"
+        return "walk", ("Walk" if en else "步行")
     if any(k in raw for k in ("车", "taxi", "car", "驾", "打车")):
-        return "car", "驾车"
+        return "car", ("Drive" if en else "驾车")
     if any(k in raw for k in ("骑", "bike")):
-        return "bike", "骑行"
+        return "bike", ("Bike" if en else "骑行")
     if any(k in raw for k in ("飞", "航", "flight")):
-        return "flight", "航班"
-    return "transit", "公共交通"
+        return "flight", ("Flight" if en else "航班")
+    return "transit", ("Transit" if en else "公共交通")
 
 
-def _short_stop_title(name: str, limit: int = 12) -> str:
+def _short_stop_title(name: str, limit: int = 12, *, lang: str = "zh") -> str:
     import re
     s = re.sub(r"[⚠️🚨🔥🎮🛍️✈️🏨]|（[^）]*）|\([^)]*\)|【[^】]*】", "", str(name or "")).strip()
     for sep in (" → ", "→", " & ", " / ", " · "):
         if sep in s and len(s.split(sep)[0].strip()) >= 3:
             s = s.split(sep)[0].strip()
             break
-    return (s[: limit - 1] + "…") if len(s) > limit else (s or "下一站")
+    fallback = "Next Stop" if is_en_lang(lang) else "下一站"
+    return (s[: limit - 1] + "…") if len(s) > limit else (s or fallback)
 
 
 def stop_to_next_nav(
@@ -512,6 +521,7 @@ def stop_to_next_nav(
     city: str = "",
     region: str = "",
     nav_provider: str = "",
+    lang: str = "zh",
 ) -> dict[str, str] | None:
     """Resolve one-tap point-to-point directions from stops[idx] to its next stop."""
     if idx < 0 or idx >= len(stops):
@@ -536,7 +546,7 @@ def stop_to_next_nav(
         return None
 
     nxt = stops[target_idx]
-    mode_key, mode_label = _infer_nav_mode(cur)
+    mode_key, mode_label = _infer_nav_mode(cur, lang=lang)
     if mode_key == "flight":
         return None
     nav = directions_url(
@@ -550,6 +560,7 @@ def stop_to_next_nav(
         city=city,
         region=region,
         nav_provider=nav_provider or str(nxt.get("nav_provider") or cur.get("nav_provider") or ""),
+        lang=lang,
     )
     if not nav.get("url"):
         return None
@@ -559,15 +570,23 @@ def stop_to_next_nav(
         olat, olon = normalize_to_wgs84(float(cur["lat"]), float(cur["lon"]))
         dlat, dlon = normalize_to_wgs84(float(nxt["lat"]), float(nxt["lon"]))
         apple_url = f"https://maps.apple.com/?saddr={olat:.6f},{olon:.6f}&daddr={dlat:.6f},{dlon:.6f}&dirflg={apple_dirflg}"
+    en = is_en_lang(lang)
+    if en:
+        lbl = (
+            "Amap to Next Stop" if nav["provider"] == "amap"
+            else ("Apple Maps to Next Stop" if nav["provider"] == "apple" else "Google Maps to Next Stop")
+        )
+    else:
+        lbl = (
+            "高德导航到下一站" if nav["provider"] == "amap"
+            else ("Apple 导航到下一站" if nav["provider"] == "apple" else "Google 导航到下一站")
+        )
     return {
         "url": nav["url"],
         "apple_url": apple_url,
         "provider": nav["provider"],
-        "label": (
-            "高德导航到下一站" if nav["provider"] == "amap"
-            else ("Apple 导航到下一站" if nav["provider"] == "apple" else "Google 导航到下一站")
-        ),
+        "label": lbl,
         "mode_label": mode_label,
         "next_num": str(target_idx + 1).zfill(2),
-        "next_name": _short_stop_title(str(nxt.get("name") or "")),
+        "next_name": _short_stop_title(str(nxt.get("name") or ""), lang=lang),
     }

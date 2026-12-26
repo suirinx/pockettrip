@@ -25,7 +25,7 @@ from atlas import MODE_COLORS, MODES_EN, atlas_svg
 from atlas_data import MODES, atlas_pages_for, layout_groups, route_edges
 from boundary import sanitize_public_text
 from schema_model import parse_day_date
-from stop_policy import is_en_lang, is_optional_stop
+from stop_policy import is_en_lang
 
 
 def _e(v: Any) -> str:

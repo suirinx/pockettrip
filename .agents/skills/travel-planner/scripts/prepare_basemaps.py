@@ -6,7 +6,6 @@ Gracefully skips with clear notice when offline (--allow-offline-fallback).
 """
 from __future__ import annotations
 
-import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import gzip
@@ -14,7 +13,7 @@ import hashlib
 import http.client
 from io import BytesIO
 import json
-from math import asinh, atan, ceil, cos, degrees, floor, isfinite, log2, pi, radians, sinh, tan
+from math import asinh, atan, cos, degrees, floor, log2, pi, radians, sinh, tan
 from pathlib import Path
 from threading import Lock
 import time
@@ -503,7 +502,7 @@ def prepare_trip_basemaps(
             if not dest.is_file():
                 try:
                     image, count, zoom = draw_page(source, bounds)
-                except Exception as exc:
+                except Exception:
                     if allow_offline_fallback:
                         continue
                     raise

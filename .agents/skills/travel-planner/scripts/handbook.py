@@ -28,6 +28,7 @@ from handbook_media import (
     _ic,
     _leaflet_inline_assets,
     _load_handbook_js,
+    _minify_inline_css,
     _render_structured_prose,
     _sanitize_text_urls,
     _split_structured_lines,
@@ -52,6 +53,7 @@ from handbook_styles import render_handbook_css
 from ledger import ledger_client_meta, normalize_tax_fx_rules
 from maps import route_map
 from schema_model import collect_pending_assumptions, format_day_date
+from stop_policy import is_en_lang
 from transit_calc import pass_breakeven
 from trip_identity import resolve_trip_identity
 
@@ -164,7 +166,7 @@ def _render_overview_page(
         if meal_cnt:
             meta_bits.append(f"{meal_cnt} 餐")
         if d.get("overnight"):
-            ov_lbl = _format_stay_label(d["overnight"], prefix_stay=True)
+            ov_lbl = _format_stay_label(d["overnight"], prefix_stay=True, lang=str(trip.get("lang") or "zh"))
             if ov_lbl:
                 meta_bits.append(ov_lbl)
         overview_rows.append(f"""
@@ -220,7 +222,7 @@ def _render_overview_page(
           <div class="map-inner">{route_map([dict(d, _overview_day=i) for i, d in enumerate(days, 1)], pal, width=1020, height=560, compact=False, basemap_art=trip.get("overview_basemap"), art_fn=art_fn, media_register=media.register, lang=str(trip.get("lang") or "zh"))}</div>
         </div>
       </section>
-      {f'<section class="sec-block"><h2 class="sec-h">主线策略与节奏</h2><div class="surface-pad">' + (_render_structured_prose(trip["recommendation"], day_colors) if trip.get("recommendation") else '') + (f'<div class="hair-div"></div>' + _render_structured_prose(trip["pace_note"], day_colors, compact=True) if trip.get("pace_note") else '') + '</div></section>' if (trip.get("recommendation") or trip.get("pace_note")) else ''}
+      {'<section class="sec-block"><h2 class="sec-h">主线策略与节奏</h2><div class="surface-pad">' + (_render_structured_prose(trip["recommendation"], day_colors) if trip.get("recommendation") else '') + ('<div class="hair-div"></div>' + _render_structured_prose(trip["pace_note"], day_colors, compact=True) if trip.get("pace_note") else '') + '</div></section>' if (trip.get("recommendation") or trip.get("pace_note")) else ''}
       {hotels_html}
       {options_html}
     </section>
@@ -234,6 +236,7 @@ def _build_search_index(
     bookings_list: list[dict[str, Any]],
 ) -> list[dict[str, str]]:
     """Build minimal whitelisted offline search index (ZERO raw trip dump, ZERO URL/query leakage)."""
+    en = is_en_lang(trip)
     search_index: list[dict[str, str]] = []
     for d_i, d in enumerate(days, 1):
         pid_d = f"day-{d_i}"
@@ -248,23 +251,32 @@ def _build_search_index(
                     continue
                 sub = _sanitize_text_urls(" · ".join(filter(None, (str(m.get("time") or ""), str(pk.get("specialty") or ""), str(pk.get("price") or "")))))
                 hay = _sanitize_text_urls(" ".join(str(v or "") for v in (pk.get("name"), pk.get("local"), pk.get("specialty"), pk.get("note"), m.get("area"), m.get("meal")))).lower()
-                search_index.append({"kind": "meal", "tag": f"D{d_i} {m.get('meal') or '美食'}", "title": _sanitize_text_urls(pk.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}"})
+                meal_tag = str(m.get("meal") or ("Food" if en else "美食"))
+                search_index.append({"kind": "meal", "tag": f"D{d_i} {meal_tag}", "title": _sanitize_text_urls(pk.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}"})
         for a in [x for x in (d.get("alternatives") or []) if isinstance(x, dict)]:
             hay = _sanitize_text_urls(" ".join(str(a.get(k) or "") for k in ("when", "replace", "route", "plan"))).lower()
-            search_index.append({"kind": "alt", "tag": f"D{d_i} 备选", "title": _sanitize_text_urls(a.get("when") or "备选方案"), "sub": _sanitize_text_urls(a.get("route") or a.get("plan") or ""), "hay": hay, "page": pid_d, "target": f"d{d_i}-alts"})
+            search_index.append({
+                "kind": "alt",
+                "tag": f"D{d_i} {'Plan B' if en else '备选'}",
+                "title": _sanitize_text_urls(a.get("when") or ("Plan B" if en else "备选方案")),
+                "sub": _sanitize_text_urls(a.get("route") or a.get("plan") or ""),
+                "hay": hay,
+                "page": pid_d,
+                "target": f"d{d_i}-alts",
+            })
     for grp in shopping_catalog:
         for rec in grp["items"]:
             sub = " · ".join(filter(None, (rec["price"], rec["buy_at"], rec["local"])))
             hay = " ".join(filter(None, (rec["name"], rec["local"], rec["category"], rec["tag"], rec["store"], rec["buy_at"], rec["clerk_note"], rec["note"], grp["area"]))).lower()
-            search_index.append({"kind": "shop", "tag": rec["category"] or "带回国", "title": rec["name"], "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
+            search_index.append({"kind": "shop", "tag": rec["category"] or ("Shopping" if en else "带回国"), "title": rec["name"], "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
     for st in [x for x in (trip.get("stays") or []) if isinstance(x, dict)]:
         sub = _sanitize_text_urls(" · ".join(filter(None, (str(st.get("location") or ""), str(st.get("status") or "")))))
         hay = _sanitize_text_urls(" ".join(str(st.get(k) or "") for k in ("name", "location", "access", "note"))).lower()
-        search_index.append({"kind": "prep", "tag": "住宿", "title": _sanitize_text_urls(st.get("name") or ""), "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
+        search_index.append({"kind": "prep", "tag": "Stay" if en else "住宿", "title": _sanitize_text_urls(st.get("name") or ""), "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
     for b in bookings_list:
         sub = _sanitize_text_urls(" · ".join(filter(None, (str(b.get("when") or ""), str(b.get("status") or "")))))
         hay = _sanitize_text_urls(" ".join(str(b.get(k) or "") for k in ("name", "when", "status", "action"))).lower()
-        search_index.append({"kind": "prep", "tag": "预约", "title": _sanitize_text_urls(b.get("name") or ""), "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
+        search_index.append({"kind": "prep", "tag": "Booking" if en else "预约", "title": _sanitize_text_urls(b.get("name") or ""), "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
     if isinstance(trip.get("destination_brief"), dict):
         db = trip["destination_brief"]
         db_parts = [
@@ -275,14 +287,23 @@ def _build_search_index(
         ]
         if any(p.strip() for p in db_parts) or db.get("emergency_numbers") or db.get("embassy_contact"):
             sub = " · ".join(filter(None, (db_parts[0], db_parts[1])))
-            hay = ("签证 急救 报警 使领馆 插座 电压 现金 刷卡 sim esim " + " ".join(db_parts)).lower()
-            search_index.append({"kind": "prep", "tag": "速查", "title": "目的地行前速查（签证/急救/插座/SIM）", "sub": sub, "hay": hay, "page": "prep", "target": "prep-brief"})
+            hay_prefix = "visa emergency police embassy power plug voltage cash card sim esim " if en else "签证 急救 报警 使领馆 插座 电压 现金 刷卡 sim esim "
+            hay = (hay_prefix + " ".join(db_parts)).lower()
+            search_index.append({
+                "kind": "prep",
+                "tag": "Brief" if en else "速查",
+                "title": "Destination Quick Brief (Visa / Emergency / Power / SIM)" if en else "目的地行前速查（签证/急救/插座/SIM）",
+                "sub": sub,
+                "hay": hay,
+                "page": "prep",
+                "target": "prep-brief",
+            })
     for f in [x for x in (trip.get("flights") or []) if isinstance(x, dict)]:
-        ftitle = " · ".join(filter(None, (str(f.get("flight_no") or ""), str(f.get("carrier") or "")))) or "航班动态"
+        ftitle = " · ".join(filter(None, (str(f.get("flight_no") or ""), str(f.get("carrier") or "")))) or ("Flight Status" if en else "航班动态")
         froute = f"{f.get('dep_iata')} → {f.get('arr_iata')}" if (f.get("dep_iata") and f.get("arr_iata")) else ""
         sub = " · ".join(filter(None, (froute, str(f.get("dep_local") or ""))))
         hay = _sanitize_text_urls(" ".join(str(f.get(k) or "") for k in ("flight_no", "carrier", "dep_iata", "arr_iata", "dep_terminal", "arr_terminal", "baggage_summary"))).lower()
-        search_index.append({"kind": "prep", "tag": "航班", "title": ftitle, "sub": sub, "hay": hay, "page": "prep", "target": "prep-flights"})
+        search_index.append({"kind": "prep", "tag": "Flight" if en else "航班", "title": ftitle, "sub": sub, "hay": hay, "page": "prep", "target": "prep-flights"})
     return search_index
 
 
@@ -300,6 +321,7 @@ def render_handbook(
     as_of: date | None = None,
     trip_dir: Path | None = None,
     allow_cache: bool | None = None,
+    embed_posters: str = "both",
 ) -> str:
     pal = ctx.get("palette") or trip.get("_palette") or {}
     day_colors = pal.get("day_colors") or ["#C23B2B", "#235784", "#1F6E50", "#6B4E8A", "#B45309", "#3B6478"]
@@ -328,17 +350,67 @@ def render_handbook(
             except Exception:
                 pass
 
-    # Offline OpenFreeMap overview basemap for embedded Leaflet map tab (shared with SVG overview map)
+    # Offline OpenFreeMap overview basemap + per-day higher-zoom street overlays (P3-1, deduplicated via media store)
     offline_overlay = None
-    ov_bm = trip.get("overview_basemap")
-    if isinstance(ov_bm, dict) and ov_bm.get("art") and isinstance(ov_bm.get("bounds"), list) and len(ov_bm["bounds"]) == 4:
+    def _valid_basemap_obj(cand: Any) -> tuple[str, list[float]] | None:
+        import math
+
+        if not isinstance(cand, dict) or not cand.get("art"):
+            return None
+        b = cand.get("bounds")
+        if not isinstance(b, list) or len(b) != 4:
+            return None
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in b):
+            return None
+        w, s, e, n = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+        if not (w < e and s < n):
+            return None
+        return str(cand["art"]), [w, s, e, n]
+
+    ov_parsed = _valid_basemap_obj(trip.get("overview_basemap"))
+    if ov_parsed is not None:
         try:
-            ov_uri = art_fn({"art": ov_bm["art"]})
+            ov_uri = art_fn({"art": ov_parsed[0]})
             ov_mid = media.register(ov_uri)
             if ov_mid:
-                offline_overlay = {"media_id": ov_mid, "bounds": ov_bm["bounds"]}
+                offline_overlay = {"media_id": ov_mid, "bounds": ov_parsed[1]}
         except Exception:
             offline_overlay = None
+
+    from atlas_basemap_key import footprint_key
+
+    day_overlays: dict[str, dict[str, Any]] = {}
+    for d_i, d_obj in enumerate(days, 1):
+        if not isinstance(d_obj, dict):
+            continue
+        bm_parsed = _valid_basemap_obj(d_obj.get("basemap")) or _valid_basemap_obj(d_obj.get("basemap_art"))
+        if bm_parsed is None and isinstance(d_obj.get("atlas_basemaps"), dict) and d_obj["atlas_basemaps"]:
+            # Prefer exact footprint_key match for the day's stops before falling back
+            day_pts = [
+                {"lon": s.get("lon"), "lat": s.get("lat")}
+                for s in (d_obj.get("stops") or [])
+                if isinstance(s, dict) and s.get("lon") is not None and s.get("lat") is not None
+            ]
+            fp_k = footprint_key(day_pts) if day_pts else ""
+            if fp_k and fp_k in d_obj["atlas_basemaps"]:
+                bm_parsed = _valid_basemap_obj(d_obj["atlas_basemaps"][fp_k])
+            if bm_parsed is None and len(d_obj["atlas_basemaps"]) == 1:
+                bm_parsed = _valid_basemap_obj(next(iter(d_obj["atlas_basemaps"].values())))
+        if bm_parsed is None and isinstance(d_obj.get("atlas_pages"), list):
+            for pg in d_obj["atlas_pages"]:
+                if not isinstance(pg, dict):
+                    continue
+                bm_parsed = _valid_basemap_obj(pg.get("basemap_art")) or _valid_basemap_obj(pg.get("basemap"))
+                if bm_parsed is not None:
+                    break
+        if bm_parsed is not None:
+            try:
+                d_uri = art_fn({"art": bm_parsed[0]})
+                d_mid = media.register(d_uri)
+                if d_mid:
+                    day_overlays[str(d_i)] = {"media_id": d_mid, "bounds": bm_parsed[1]}
+            except Exception:
+                pass
 
     # 1. Shopping catalog & featured take-home items
     shop_bundle = collect_shopping_catalog(trip, day_colors, art_fn, media)
@@ -377,6 +449,7 @@ def render_handbook(
         xhs_map_rel_map=xhs_map_rel_map,
         trip_dir=eff_trip_dir,
         allow_cache=eff_allow_cache,
+        embed_posters=embed_posters,
     )
 
     # 4. Embedded Interactive Leaflet Map Section (#map-view)
@@ -434,7 +507,7 @@ def render_handbook(
     # 7. Payloads (#trip-data + #app-data)
     search_index = _build_search_index(trip, days, shop_bundle["shopping_catalog"], bookings_list)
     trip_json = json.dumps({"search_index": search_index}, ensure_ascii=False).replace("</", "<\\/")
-    clerk_local, clerk_zh = _clerk_phrase_for(region)
+    clerk_local, clerk_zh = _clerk_phrase_for(region, lang=str(trip.get("lang") or "zh"))
     ident = resolve_trip_identity(trip)
     pub_trip_id = ident.public_trip_id
     pub_legacy_ids = list(ident.public_legacy_ids)
@@ -464,7 +537,7 @@ def render_handbook(
         "lang": app_lang,
         "media": media.table,
         "posters": posters_payload,
-        "imap": {"days": imap_days_payload, "offline_overlay": offline_overlay},
+        "imap": {"days": imap_days_payload, "offline_overlay": offline_overlay, "day_overlays": day_overlays},
         "products": shop_bundle["prod_meta_map"],
         "clerk_phrase": {"local": clerk_local, "zh": clerk_zh},
         "trip_id": pub_trip_id,
@@ -505,7 +578,7 @@ def render_handbook(
     leaflet_css_tag, leaflet_js_tag = _leaflet_inline_assets()
     p_primary = pal.get("primary", "#1E3246")
     p_accent = pal.get("accent", "#B83B2A")
-    handbook_css = render_handbook_css(p_primary, p_accent, _font_inline_css())
+    handbook_css = _minify_inline_css(render_handbook_css(p_primary, p_accent, _font_inline_css()))
     hb_js_body = f"\n{_load_handbook_js()}\n"
 
     def _csp_sha256(script_inner: str) -> str:

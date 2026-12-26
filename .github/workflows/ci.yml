@@ -51,6 +51,17 @@ jobs:
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Lint Python with Ruff
+        run: uv run --frozen ruff check pockettrip .agents/skills/travel-planner/scripts .agents/skills/travel-planner/tests
+
+      - name: Syntax-check all JS & CJS scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in .agents/skills/travel-planner/assets/handbook_js/*.js .agents/skills/travel-planner/scripts/*.cjs; do
+            node --check "$f"
+          done
+
       - name: Verify CLI & headless browser smoke check
         run: uv run --frozen pockettrip doctor --smoke
 
@@ -60,13 +71,16 @@ jobs:
       - name: Run Python unit & integration tests
         run: uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py" -v
 
-      - name: End-to-end demo build & 4-viewport offline verify (EN + Minimal)
+      - name: End-to-end demo build & 4-viewport offline verify (EN + ZH + Minimal + Zero-Node + Wheel)
         if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           set -euo pipefail
-          for demo in trips/demo-tokyo-yokohama-4d-en/trip.json trips/demo-minimal-1d/trip.json; do
-            uv run --frozen pockettrip validate "$demo"
+          for demo in \
+            trips/demo-tokyo-yokohama-4d-en/trip.json \
+            trips/demo-tokyo-yokohama-4d/trip.json \
+            trips/demo-minimal-1d/trip.json; do
+            uv run --frozen pockettrip validate "$demo" --strict-schema
             uv run --frozen pockettrip draft "$demo" --no-basemaps
             uv run --frozen pockettrip final "$demo" --confirmed --decision "CI E2E check"
             uv run --frozen pockettrip verify "$demo"
@@ -74,3 +88,15 @@ jobs:
           done
           uv run --frozen pockettrip final trips/demo-minimal-1d/trip.json --confirmed --html-only --layout portable
           uv run --frozen pockettrip verify trips/demo-minimal-1d/trip.json
+
+          # Zero-Node pure-Python workflow + isolated Wheel smoke test
+          uv build --wheel --out-dir dist-ci
+          python -m venv .venv-wheel-smoke
+          .venv-wheel-smoke/bin/pip install --quiet dist-ci/*.whl
+          TMP_WS="$(mktemp -d)"
+          .venv-wheel-smoke/bin/pockettrip --workspace "$TMP_WS" init 2027-08-smoke --template standard --lang en --layout portable --apply
+          .venv-wheel-smoke/bin/pockettrip --workspace "$TMP_WS" validate trips/2027-08-smoke/trip.json
+          .venv-wheel-smoke/bin/pockettrip --workspace "$TMP_WS" draft trips/2027-08-smoke/trip.json --no-basemaps --html-only
+          .venv-wheel-smoke/bin/pockettrip --workspace "$TMP_WS" final trips/2027-08-smoke/trip.json --confirmed --html-only --decision "Wheel smoke"
+          test -f "$TMP_WS/trips/2027-08-smoke/final/handbook.html"
+          rm -rf dist-ci .venv-wheel-smoke "$TMP_WS"

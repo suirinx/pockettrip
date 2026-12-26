@@ -531,6 +531,43 @@ def parse_home_pack(
     if any(unmatched.values()):
         warnings.append("部分实体无法在当前行程中按稳定 ID 匹配，已自动跳过归档。")
 
+    # Optional field notes (P3-3: sanitized 1-line stop memos from mobile handbook)
+    raw_notes = doc.get("field_notes")
+    matched_field_notes: list[dict[str, str]] = []
+    unmatched_field_notes: list[dict[str, str]] = []
+    if raw_notes is not None:
+        if not isinstance(raw_notes, list):
+            raise HomePackValidationError("回家包 field_notes 必须是数组。")
+        from boundary import sanitize_public_text
+
+        for i, row in enumerate(raw_notes, 1):
+            if not isinstance(row, dict):
+                raise HomePackValidationError(f"field_notes[#{i}] 必须是对象。")
+            did = str(row.get("day_id") or "").strip()
+            sid = str(row.get("stop_id") or "").strip()
+            raw_txt = str(row.get("note") or "").strip()
+            if not did or not sid or not raw_txt:
+                raise HomePackValidationError(f"field_notes[#{i}] 需要非空 day_id、stop_id 与 note。")
+            # Sanitize BEFORE slicing so tokens straddling char 160 are never truncated past regex boundaries
+            note_txt = sanitize_public_text(raw_txt, allow_nav_query=False).strip()[:160]
+            if not note_txt:
+                continue
+            stop_meta = idx["stops"].get((did, sid))
+            if stop_meta is None:
+                unmatched_field_notes.append({"day_id": did, "stop_id": sid, "reason": "当前行程中无此站点"})
+                continue
+            if revision_mismatch and not stop_meta["explicit"]:
+                if not _row_matches_entity_name(row, stop_meta["names"], ("name", "stop_name", "local")):
+                    unmatched_field_notes.append({
+                        "day_id": did,
+                        "stop_id": sid,
+                        "reason": "data_revision 已变化且该站点仅存在派生位置 ID，名称未核对一致，拒绝按位置误匹配",
+                    })
+                    continue
+            matched_field_notes.append({"day_id": did, "stop_id": sid, "note": note_txt})
+    if unmatched_field_notes and "部分实体无法在当前行程中按稳定 ID 匹配，已自动跳过归档。" not in warnings:
+        warnings.append("部分现场备忘无法在当前行程中按稳定 ID 匹配，已自动跳过归档。")
+
     return {
         "schema": HOME_PACK_SCHEMA,
         "pack_sha256": pack_sha,
@@ -553,6 +590,8 @@ def parse_home_pack(
         "matched_purchases": matched_purchases,
         "matched_flown_flight_ids": matched_flown,
         "matched_flown_snapshots": matched_flown_snapshots,
+        "matched_field_notes": matched_field_notes,
+        "unmatched_field_notes": unmatched_field_notes,
         "unmatched_entities": unmatched,
         "warnings": warnings,
     }
@@ -767,11 +806,16 @@ def _build_home_preview(
     # Preflight library archive (strictly read-only dry_run; catches any corrupt archive JSON upfront).
     # P0-03: decouple paid / flown / visited — ledger-only or flight-only packs NEVER confirm city visits!
     has_visit_evidence = bool(parsed["matched_checkins"])
+    field_note_lines = [
+        f"[{n['day_id']}/{n['stop_id']}] {n['note']}"
+        for n in parsed["matched_field_notes"]
+    ] or None
     archive_prev = recap_mod.archive_trip_to_library(
         trip,
         trip_dir=tdir,
         ledger_summary=projected_ledger_summary,
         checkins_data=parsed["matched_checkins_payload"],
+        takeaways=field_note_lines,
         flown_flight_ids=parsed["matched_flown_flight_ids"],
         flown_flight_snapshots=parsed["matched_flown_snapshots"],
         meal_choices=parsed["matched_meal_choices"],
@@ -823,6 +867,8 @@ def _build_home_preview(
         "meal_choices_count": len(parsed["matched_meal_choices"]),
         "purchases_count": len(parsed["matched_purchases"]),
         "flown_flight_ids": list(parsed["matched_flown_flight_ids"]),
+        "field_notes_count": len(parsed["matched_field_notes"]),
+        "unmatched_field_notes": list(parsed["unmatched_field_notes"]),
         "unmatched_entities": parsed["unmatched_entities"],
         "archive": {
             "flights_archive": archive_prev["flights_archive"],
@@ -956,11 +1002,16 @@ def _execute_home_commit(
     # Step 3: Archive sanitized library files + recap.md (reusing library/.archive.lock)
     # P0-03: decouple paid / flown / visited — only checkins confirm city visits!
     has_visit_evidence = bool(parsed["matched_checkins"])
+    field_note_lines = [
+        f"[{n['day_id']}/{n['stop_id']}] {n['note']}"
+        for n in parsed["matched_field_notes"]
+    ] or None
     arch_res = recap_mod.archive_trip_to_library(
         trip,
         trip_dir=tdir,
         ledger_summary=post_ledger_summary,
         checkins_data=parsed["matched_checkins_payload"],
+        takeaways=field_note_lines,
         flown_flight_ids=parsed["matched_flown_flight_ids"],
         flown_flight_snapshots=parsed["matched_flown_snapshots"],
         meal_choices=parsed["matched_meal_choices"],
@@ -1011,6 +1062,8 @@ def _execute_home_commit(
         "meal_choices_count": prev["meal_choices_count"],
         "purchases_count": prev["purchases_count"],
         "flown_flight_ids": list(parsed["matched_flown_flight_ids"]),
+        "field_notes_count": prev["field_notes_count"],
+        "unmatched_field_notes": list(parsed["unmatched_field_notes"]),
         "unmatched_entities": parsed["unmatched_entities"],
         "archive": {
             "flights_archive": arch_res["flights_archive"],

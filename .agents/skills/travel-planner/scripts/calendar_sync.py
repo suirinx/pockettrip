@@ -2015,7 +2015,7 @@ def apply_calendar_sync(
         else (plan.get("account") or "")
     ).strip()
     if not requested_account and provider is not None and hasattr(provider, "account"):
-        requested_account = str(getattr(provider, "account") or "").strip()
+        requested_account = str(provider.account or "").strip()
     binding = resolve_sync_binding(
         trip_dir,
         account=requested_account,
@@ -2039,7 +2039,7 @@ def apply_calendar_sync(
     if provider is None:
         provider = GCalendarCLIProvider(account=binding["account"])
     elif binding["bound_account"] and hasattr(provider, "account"):
-        prov_acct = str(getattr(provider, "account") or "").strip()
+        prov_acct = str(provider.account or "").strip()
         if prov_acct != binding["bound_account"]:
             err_msg = f"状态已绑定账号 {binding['bound_account']!r}，但 provider 账号为 {prov_acct!r}，拒绝写入。"
             return {

@@ -11,7 +11,7 @@ Supports:
 from __future__ import annotations
 
 from html import escape
-from math import atan2, cos, hypot, radians, sin
+from math import cos, hypot, radians
 import re
 from typing import Any
 from unicodedata import east_asian_width
@@ -262,7 +262,6 @@ def atlas_svg(trip: dict[str, Any], day: dict[str, Any], page: dict[str, Any], c
     hit = ctx.get("hit")
     art_fn = ctx.get("art") or (lambda _: "")
     primary = pal.get("primary", "#1E3246")
-    ink = pal.get("ink", "#17191C")
     muted = pal.get("muted", "#70747B")
 
     # Project points (normal stops on geographic map; inset stops cleanly arrayed in corner tray)

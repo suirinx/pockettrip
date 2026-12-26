@@ -8,7 +8,6 @@ Modern Boarding-Pass / Pocket-Schedule aesthetic:
 from __future__ import annotations
 
 from html import escape
-from pathlib import Path
 from typing import Any
 
 from schema_model import format_day_date

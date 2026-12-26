@@ -178,6 +178,7 @@ def _output_layout(trip: dict[str, Any] | None = None, cli_layout: str | None = 
             "mode": "portable",
             "draft_dir": "draft",
             "proposal_pdf": "proposal.pdf",
+            "proposal_html": "proposal.html",
             "overview_png": "overview-map.png",
             "interactive_map_html": "interactive-map.html",
             "final_dir": "final",
@@ -194,6 +195,7 @@ def _output_layout(trip: dict[str, Any] | None = None, cli_layout: str | None = 
         "mode": "zh",
         "draft_dir": "初稿",
         "proposal_pdf": "方案.pdf",
+        "proposal_html": "方案预览.html",
         "overview_png": "总路线图.png",
         "interactive_map_html": "路线互动图.html",
         "final_dir": "定稿",
@@ -248,6 +250,7 @@ def rasterize(
     scratch: Path,
     *,
     allowed_root: Path | None = None,
+    locale: str = "zh-CN",
 ) -> None:
     node = shutil.which("node")
     if not node:
@@ -263,6 +266,7 @@ def rasterize(
             "width": width,
             "height": height,
             "kind": kind,
+            "locale": locale,
         }
         if allowed_root is not None:
             task["allowedRoot"] = str(allowed_root)
@@ -313,8 +317,78 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "node": node,
         "playwright_browser": pw_info,
     }
+    if not renderer_ok:
+        report["renderer_setup_hint"] = (
+            "Run `uv run --frozen pockettrip setup-renderer --apply` (installs playwright-core into user-level cache), "
+            "or run pure-Python `draft --html-only` + `final --confirmed --html-only` without Node/Chromium."
+        )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ok"] else 1
+
+
+def _trusted_user_renderer_dir() -> Path:
+    if sys.platform == "win32":
+        raw_base = (os.environ.get("LOCALAPPDATA") or "").strip()
+        base = raw_base if (raw_base and os.path.isabs(raw_base)) else str(Path.home() / "AppData" / "Local")
+        return Path(base) / "pockettrip" / "renderer"
+    xdg = (os.environ.get("XDG_CACHE_HOME") or "").strip()
+    base_dir = Path(xdg) if (xdg and os.path.isabs(xdg)) else (Path.home() / ".cache")
+    return base_dir / "pockettrip" / "renderer"
+
+
+def _npm_install_cmd(node_exe: str | None, npm_exe: str | None, target_dir: Path) -> tuple[list[str], str]:
+    """Build npm install argv safely; avoid cmd.exe .CMD caret-stripping on Windows when npm-cli.js is adjacent."""
+    base_args = ["install", "--prefix", str(target_dir), "--no-audit", "--no-fund"]
+    if sys.platform == "win32" and node_exe:
+        node_dir = Path(node_exe).resolve().parent
+        for cand in (
+            node_dir / "node_modules" / "npm" / "bin" / "npm-cli.js",
+            Path(npm_exe).resolve().parent / "node_modules" / "npm" / "bin" / "npm-cli.js" if npm_exe else None,
+        ):
+            if cand is not None and cand.is_file():
+                pkg = "playwright-core@^1.52.0"
+                return [node_exe, str(cand), *base_args, pkg], pkg
+        # Fallback to npm.cmd via cmd.exe: avoid '^' which cmd.exe strips as an escape char
+        pkg = "playwright-core@1.52.0"
+        return [npm_exe or "npm", *base_args, pkg], pkg
+    pkg = "playwright-core@^1.52.0"
+    return [npm_exe or "npm", *base_args, pkg], pkg
+
+
+def cmd_setup_renderer(args: argparse.Namespace) -> int:
+    """Install playwright-core into a trusted user-level cache dir (dry-run by default; --apply executes npm)."""
+    apply = _exclusive_mode(args)
+    target_dir = _trusted_user_renderer_dir()
+    npm_exe = shutil.which("npm")
+    node_exe = shutil.which("node")
+    cmd, pkg_spec = _npm_install_cmd(node_exe, npm_exe, target_dir)
+    out: dict[str, Any] = {
+        "stage": "setup-renderer",
+        "mode": "apply" if apply else "dry-run",
+        "target_dir": str(target_dir),
+        "node": node_exe,
+        "npm": npm_exe,
+        "package": pkg_spec,
+        "command": " ".join(cmd),
+        "already_installed": (target_dir / "node_modules" / "playwright-core" / "package.json").is_file(),
+    }
+    if not apply:
+        out["hint"] = "预览模式未执行安装；确认后追加 --apply 将 playwright-core 安装到用户级受信任缓存目录（不改动系统目录或工作区）。"
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 0
+    if not npm_exe or not node_exe:
+        out["ok"] = False
+        out["error"] = "未检测到 Node.js / npm，请先安装 Node.js 20+（或直接使用纯 Python 模式 draft --html-only + final --confirmed --html-only）。"
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return 1
+    target_dir.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out["ok"] = proc.returncode == 0
+    out["returncode"] = proc.returncode
+    if proc.returncode != 0:
+        out["stderr"] = (proc.stderr or proc.stdout).strip()[:800]
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    return 0 if proc.returncode == 0 else 1
 
 
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -322,7 +396,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
     from validator import validate_trip
 
     trip, _, resolved = load_trip_with_context(args.trip, allow_cache=args.allow_cache)
-    rep = validate_trip(trip, trip_dir=resolved.parent)
+    rep = validate_trip(
+        trip,
+        trip_dir=resolved.parent,
+        strict_schema=bool(getattr(args, "strict_schema", False)),
+    )
     if args.json:
         print(json.dumps(rep.to_dict(), ensure_ascii=False, indent=2))
     else:
@@ -374,10 +452,9 @@ def cmd_draft(args: argparse.Namespace) -> int:
 
     trip_dir = resolved.parent
     layout = _output_layout(trip, getattr(args, "layout", None))
+    html_only = bool(getattr(args, "html_only", False))
     out_dir = assert_safe_output_subdir(args.out or (trip_dir / layout["draft_dir"]), trip_dir, allow_cache=args.allow_cache, create=True)
 
-    pdf_path = assert_exact_file_target(out_dir / layout["proposal_pdf"], out_dir, layout["proposal_pdf"], allow_cache=args.allow_cache)
-    png_path = assert_exact_file_target(out_dir / layout["overview_png"], out_dir, layout["overview_png"], allow_cache=args.allow_cache)
     map_path = assert_exact_file_target(out_dir / layout["interactive_map_html"], out_dir, layout["interactive_map_html"], allow_cache=args.allow_cache)
 
     # Optional volatile quotes snapshot (separate flight + hostel/budget-stay comparisons; never part of plan_digest)
@@ -385,13 +462,51 @@ def cmd_draft(args: argparse.Namespace) -> int:
     has_quotes = bool(quotes_data.get("flights") or quotes_data.get("hotels"))
 
     pub_trip = _sanitize_public_trip_view(trip)
+    from stop_policy import is_en_lang
+
+    render_locale = "en-US" if is_en_lang(pub_trip) else "zh-CN"
+    proposal_markup = render_proposal(pub_trip, ctx, quotes=quotes_data if has_quotes else None)
+    if html_only:
+        prop_html_path = assert_exact_file_target(out_dir / layout["proposal_html"], out_dir, layout["proposal_html"], allow_cache=args.allow_cache)
+        atomic_write_text(prop_html_path, proposal_markup)
+        atomic_write_text(map_path, render_interactive_map(pub_trip, ctx))
+        if not args.no_markdown:
+            md_path = assert_exact_file_target(trip_dir / "itinerary.md", trip_dir, "itinerary.md", allow_cache=args.allow_cache)
+            atomic_write_text(md_path, render_itinerary_markdown(trip))
+        receipt = record_draft_receipt(
+            trip_dir,
+            trip,
+            {"proposal_html": prop_html_path, "interactive_map_html": map_path},
+            draft_mode="html-only",
+        )
+        print(json.dumps({
+            "stage": "draft",
+            "draft_mode": "html-only",
+            "layout": layout["mode"],
+            "plan_digest": plan_digest(trip),
+            "out_dir": str(out_dir),
+            "files": {
+                "proposal_html": str(prop_html_path),
+                "interactive_map_html": str(map_path),
+                "receipt": str(receipt),
+            },
+            "warnings": len(rep.warnings),
+            "quotes": {
+                "flights": len(quotes_data.get("flights") or []),
+                "hotels": len(quotes_data.get("hotels") or []),
+            },
+        }, ensure_ascii=False, indent=2))
+        return 0
+
+    pdf_path = assert_exact_file_target(out_dir / layout["proposal_pdf"], out_dir, layout["proposal_pdf"], allow_cache=args.allow_cache)
+    png_path = assert_exact_file_target(out_dir / layout["overview_png"], out_dir, layout["overview_png"], allow_cache=args.allow_cache)
     with tempfile.TemporaryDirectory(prefix=".travel-draft-", dir=trip_dir) as tmp:
         scratch = Path(tmp)
         jobs = [
-            (render_proposal(pub_trip, ctx, quotes=quotes_data if has_quotes else None), pdf_path, 960, 1360, "pdf"),
+            (proposal_markup, pdf_path, 960, 1360, "pdf"),
             (render_overview_poster(pub_trip, ctx), png_path, 1520, 1180, "map"),
         ]
-        rasterize(jobs, scratch, allowed_root=trip_dir)
+        rasterize(jobs, scratch, allowed_root=trip_dir, locale=render_locale)
 
     atomic_write_text(map_path, render_interactive_map(pub_trip, ctx))
 
@@ -404,6 +519,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
         trip_dir,
         trip,
         {"proposal_pdf": pdf_path, "overview_png": png_path, "interactive_map_html": map_path},
+        draft_mode="full",
     )
     print(json.dumps({
         "stage": "draft",
@@ -855,27 +971,9 @@ def _record_cache_build_history(
     plan_digest_val: str,
     allow_cache: bool,
 ) -> None:
-    hist_path = assert_exact_file_target(cache_dir / "build-history.json", cache_dir, "build-history.json", allow_cache=allow_cache)
-    builds: list[dict[str, Any]] = []
-    if hist_path.is_file():
-        try:
-            old = json.loads(hist_path.read_text(encoding="utf-8-sig"))
-            if isinstance(old, dict) and isinstance(old.get("builds"), list):
-                builds = [b for b in old["builds"] if isinstance(b, dict)]
-        except Exception:
-            builds = []
-    uniq_files = sorted({str(n) for n in active_names if n})
-    entry = {
-        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "plan_digest": plan_digest_val,
-        "files": uniq_files,
-    }
-    if builds and builds[-1].get("files") == uniq_files:
-        builds[-1] = entry
-    else:
-        builds.append(entry)
-    builds = builds[-10:]
-    atomic_write_text(hist_path, json.dumps({"schema": "render-cache-history/v1", "builds": builds}, ensure_ascii=False, indent=2))
+    from cli_cache import record_cache_build_history
+
+    record_cache_build_history(cache_dir, active_names, plan_digest_val=plan_digest_val, allow_cache=allow_cache)
 
 
 def prune_render_cache(
@@ -885,139 +983,21 @@ def prune_render_cache(
     dry_run: bool = True,
     allow_cache: bool = False,
 ) -> dict[str, Any]:
-    """Controlled .render-cache retention: keeps active manifest + last `keep_builds` builds; never deletes active files or symlinks."""
-    from gate import build_manifest_path, file_sha256
+    from cli_cache import prune_render_cache as _impl
 
-    if not isinstance(keep_builds, int) or keep_builds < 1:
-        raise ValueError("keep_builds 必须是 >= 1 的整数。")
-    tdir = Path(trip_dir)
-    cache_dir = tdir / ".render-cache"
-    if not cache_dir.exists() and not _is_symlink_or_junction(cache_dir):
-        return {
-            "ok": True,
-            "mode": "dry-run" if dry_run else "apply",
-            "cache_exists": False,
-            "keep_builds": keep_builds,
-            "kept_count": 0,
-            "candidate_count": 0,
-            "deleted_count": 0,
-            "reclaimed_bytes": 0,
-            "candidates": [],
-            "deleted": [],
-            "skipped_symlinks": [],
-        }
+    return _impl(trip_dir, keep_builds=keep_builds, dry_run=dry_run, allow_cache=allow_cache)
 
-    safe_cache = assert_safe_output_subdir(cache_dir, tdir, allow_cache=allow_cache, create=False)
 
-    # 1) Protect any file matching active Final Build Manifest SHA-256
-    active_shas: set[str] = set()
-    manifest_p = build_manifest_path(tdir, "full")
-    if manifest_p.is_file():
-        try:
-            mdata = json.loads(manifest_p.read_text(encoding="utf-8-sig"))
-            for entry in (mdata.get("files") or {}).values():
-                if isinstance(entry, dict) and entry.get("sha256"):
-                    active_shas.add(str(entry["sha256"]).lower())
-        except Exception:
-            pass
+def prune_orphan_basemaps(
+    trip_dir: Path,
+    *,
+    dry_run: bool = True,
+    allow_cache: bool = False,
+    trip_path: Path | None = None,
+) -> dict[str, Any]:
+    from cli_cache import prune_orphan_basemaps as _impl
 
-    # 2) Protect filenames from the last `keep_builds` recorded builds in build-history.json
-    history_kept_names: set[str] = set()
-    history_build_count = 0
-    hist_path = safe_cache / "build-history.json"
-    if hist_path.is_file() and not _is_symlink_or_junction(hist_path):
-        try:
-            hdata = json.loads(hist_path.read_text(encoding="utf-8-sig"))
-            builds = [b for b in (hdata.get("builds") or []) if isinstance(b, dict)]
-            recent = builds[-keep_builds:]
-            history_build_count = len(recent)
-            for b in recent:
-                for fn in b.get("files") or []:
-                    if isinstance(fn, str) and fn:
-                        history_kept_names.add(fn)
-        except Exception:
-            pass
-
-    # 3) Inspect top-level .render-cache entries (never touch symlinks, webp/ cache dir, or non-cache files)
-    skipped_symlinks: list[str] = []
-    protected_names: set[str] = set()
-    active_matched_names: set[str] = set()
-    legacy_pngs: list[tuple[float, Path, int]] = []
-
-    for child in sorted(safe_cache.iterdir(), key=lambda p: p.name):
-        if _is_symlink_or_junction(child):
-            skipped_symlinks.append(child.name)
-            continue
-        if child.is_dir():
-            continue
-        if not child.is_file():
-            continue
-        if not _RENDER_CACHE_PNG_RE.match(child.name):
-            protected_names.add(child.name)
-            continue
-        st = child.stat()
-        if child.name in history_kept_names:
-            protected_names.add(child.name)
-            continue
-        if active_shas and file_sha256(child).lower() in active_shas:
-            protected_names.add(child.name)
-            active_matched_names.add(child.name)
-            continue
-        legacy_pngs.append((st.st_mtime, child, st.st_size))
-
-    # 4) For pre-history legacy PNGs, group by mtime build clusters (120s window) and keep newest remaining slots
-    covered_builds = max(history_build_count, 1 if active_matched_names else 0)
-    extra_clusters_to_keep = max(0, keep_builds - covered_builds)
-    legacy_pngs.sort(key=lambda item: item[0], reverse=True)
-    clusters: list[list[tuple[float, Path, int]]] = []
-    for item in legacy_pngs:
-        if not clusters or (clusters[-1][-1][0] - item[0]) > 120.0:
-            clusters.append([item])
-        else:
-            clusters[-1].append(item)
-    for cl in clusters[:extra_clusters_to_keep]:
-        for _, p, _ in cl:
-            protected_names.add(p.name)
-
-    candidates: list[tuple[Path, int]] = []
-    for cl in clusters[extra_clusters_to_keep:]:
-        for _, p, sz in cl:
-            if p.name not in protected_names:
-                candidates.append((p, sz))
-
-    candidate_names = [p.name for p, _ in candidates]
-    reclaimable_bytes = sum(sz for _, sz in candidates)
-    deleted_names: list[str] = []
-    reclaimed_bytes = 0
-
-    if not dry_run and candidates:
-        with file_write_lock(tdir / ".trip.lock"):
-            for p, sz in candidates:
-                if _is_symlink_or_junction(p):
-                    skipped_symlinks.append(p.name)
-                    continue
-                if not p.exists():
-                    continue
-                safe_old = assert_safe_cleanup_target(p, safe_cache, allow_cache=allow_cache, suffix=".png")
-                safe_old.unlink(missing_ok=True)
-                deleted_names.append(p.name)
-                reclaimed_bytes += sz
-
-    return {
-        "ok": True,
-        "mode": "dry-run" if dry_run else "apply",
-        "cache_exists": True,
-        "keep_builds": keep_builds,
-        "kept_count": len(protected_names),
-        "active_manifest_kept": sorted(active_matched_names),
-        "candidate_count": len(candidate_names),
-        "reclaimable_bytes": reclaimable_bytes,
-        "deleted_count": len(deleted_names),
-        "reclaimed_bytes": reclaimed_bytes,
-        "candidates": candidate_names,
-        "deleted": deleted_names,
-        "skipped_symlinks": sorted(set(skipped_symlinks)),
-    }
+    return _impl(trip_dir, dry_run=dry_run, allow_cache=allow_cache, trip_path=trip_path)
 
 
 def cmd_cache_prune(args: argparse.Namespace) -> int:
@@ -1032,14 +1012,18 @@ def cmd_cache_prune(args: argparse.Namespace) -> int:
     )
     out: dict[str, Any] = {"stage": "cache-prune", "trip": trip_dir.name}
     out.update(res)
+    if getattr(args, "prune_basemaps", False):
+        out["basemaps"] = prune_orphan_basemaps(trip_dir, dry_run=not apply, allow_cache=args.allow_cache, trip_path=resolved)
     if not apply:
-        out["hint"] = "预览模式未删除任何缓存文件；确认后追加 --apply 清理过期 .render-cache PNG（永久保留当前构建清单与符号链接）。"
+        out["hint"] = "预览模式未删除任何缓存文件；确认后追加 --apply 清理过期 .render-cache PNG（加 --prune-basemaps 同步回收无主底图）。"
     _print_json(out, brief=bool(getattr(args, "brief", False)))
     return 0
 
 
 def cmd_final(args: argparse.Namespace) -> int:
     from gate import (
+        DEFAULT_REQUIRED_ROLES,
+        HTML_ONLY_DRAFT_ROLES,
         build_manifest_path,
         day_render_digest,
         freeze_source_digest,
@@ -1080,7 +1064,19 @@ def cmd_final(args: argparse.Namespace) -> int:
         return 2
 
     trip_dir = resolved.parent
+    matched_roles = DEFAULT_REQUIRED_ROLES
     ok, reason, draft_receipt = verify_draft_receipt(trip_dir, trip, selected_option=args.option or "")
+    if not ok and html_only:
+        ok_ho, reason_ho, rec_ho = verify_draft_receipt(
+            trip_dir,
+            trip,
+            required_roles=HTML_ONLY_DRAFT_ROLES,
+            selected_option=args.option or "",
+            allow_v2_upgrade=False,
+        )
+        if ok_ho:
+            ok, reason, draft_receipt = ok_ho, reason_ho, rec_ho
+            matched_roles = HTML_ONLY_DRAFT_ROLES
     if not ok:
         print(f"门禁阻断：{reason}", file=sys.stderr)
         return 4
@@ -1113,6 +1109,7 @@ def cmd_final(args: argparse.Namespace) -> int:
         trip,
         decision_note=args.decision or "",
         selected_option=args.option or "",
+        required_roles=matched_roles,
     )
     # Never let a leftover draft revision badge leak into Final outputs
     rev_str = str(trip.get("revision") or "")
@@ -1295,7 +1292,10 @@ def cmd_final(args: argparse.Namespace) -> int:
 
         if jobs:
             with tempfile.TemporaryDirectory(prefix=".travel-final-", dir=trip_dir) as tmp:
-                rasterize(jobs, Path(tmp), allowed_root=trip_dir)
+                from stop_policy import is_en_lang
+
+                render_locale = "en-US" if is_en_lang(pub_trip) else "zh-CN"
+                rasterize(jobs, Path(tmp), allowed_root=trip_dir, locale=render_locale)
             for src, dst in cache_copies:
                 if src.is_file():
                     safe_copy_file(src, dst, parent_dir=cache_dir, allow_cache=args.allow_cache)
@@ -1329,6 +1329,7 @@ def cmd_final(args: argparse.Namespace) -> int:
 
     # Plan A Lean Final: 1 single All-in-One offline interactive HTML (+ optional daily 1280px PNG posters in full mode)
     handbook_path = assert_exact_file_target(out_dir / layout["handbook_html"], out_dir, layout["handbook_html"], allow_cache=args.allow_cache)
+    embed_posters = str(getattr(args, "embed_posters", "both") or "both").strip().lower()
     atomic_write_text(
         handbook_path,
         render_handbook(
@@ -1340,6 +1341,7 @@ def cmd_final(args: argparse.Namespace) -> int:
             xhs_map_rel_map=xhs_map_rel_map,
             shopping_png=shopping_png_path,
             shopping_rel=shopping_rel,
+            embed_posters=embed_posters,
         ),
     )
 
@@ -1403,6 +1405,7 @@ def cmd_final(args: argparse.Namespace) -> int:
     rparams = render_params_from(trip, source_trip={"art_tier": src_art, "revision": src_rev})
     rparams["render_mode"] = "html-only" if html_only else "full"
     rparams["layout"] = layout["mode"]
+    rparams["embed_posters"] = embed_posters
     carried_owned: dict[str, dict[str, Any]] | None = None
     if html_only:
         cur_html_rel = os.path.relpath(real_path(handbook_path), real_path(trip_dir)).replace("\\", "/")
@@ -3074,16 +3077,47 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     apply = _exclusive_mode(args)
     slug = str(args.slug or "").strip()
-    if not slug or not _SAFE_SLUG_RE.match(slug) or ".." in slug or slug.lower() in _RESERVED_SLUGS:
-        print(f"错误：非法行程目录名 {slug!r}（仅允许字母/数字/._-，且不能为保留名称）。", file=sys.stderr)
+    if not slug or not _SAFE_SLUG_RE.match(slug) or ".." in slug or slug.lower() in _RESERVED_SLUGS or len(Path(slug).parts) != 1:
+        print(f"错误：非法行程目录名 {slug!r}（仅允许字母/数字/._-，且不能为保留名称或路径分隔）。", file=sys.stderr)
         return 2
+    if getattr(args, "interactive", False) and sys.stdin.isatty():
+        def _ask(prompt_txt: str, default: str) -> str:
+            try:
+                sys.stderr.write(f"{prompt_txt} [{default}]: ")
+                sys.stderr.flush()
+                line = sys.stdin.readline()
+                if not line:
+                    return default
+                return line.strip() or default
+            except EOFError:
+                return default
+
+        try:
+            if not args.destination:
+                args.destination = _ask("Destination / 目的地", slug.split("-")[-1].title())
+            args.lang = _ask("UI language (zh/en)", args.lang).lower()
+            if args.lang not in ("zh", "en"):
+                args.lang = "zh"
+            args.template = _ask("Template (minimal/standard)", args.template).lower()
+            if args.template not in ("minimal", "standard"):
+                args.template = "minimal"
+            default_days = str(args.days or (1 if args.template == "minimal" else 3))
+            d_raw = _ask("Trip days (1-30)", default_days)
+            if d_raw.isdigit() and 1 <= int(d_raw) <= 30:
+                args.days = int(d_raw)
+            else:
+                print(f"提示：无效天数 {d_raw!r}，将使用默认值 {default_days}。", file=sys.stderr)
+            if not args.layout:
+                args.layout = _ask("Output layout (zh/portable)", "portable" if args.lang == "en" else "zh").lower()
+                if args.layout not in ("zh", "portable"):
+                    args.layout = "portable" if args.lang == "en" else "zh"
+        except KeyboardInterrupt:
+            print("\n已取消交互式初始化。", file=sys.stderr)
+            return 130
+
     days_count = int((1 if args.template == "minimal" else 3) if args.days is None else args.days)
     if days_count < 1 or days_count > 30:
         print("错误：--days 必须在 1–30 之间。", file=sys.stderr)
-        return 2
-
-    if len(Path(slug).parts) != 1:
-        print(f"错误：非法行程目录名 {slug!r}（仅允许单级目录名）。", file=sys.stderr)
         return 2
     sub_root_name = ".travel-cache" if args.allow_cache else "trips"
     allowed_root = CACHE_ROOT if args.allow_cache else TRIPS_ROOT
@@ -3158,6 +3192,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     """Read-only workflow state machine inspector: validate -> draft -> final -> verify -> next_action."""
     from gate import (
+        HTML_ONLY_DRAFT_ROLES,
         build_manifest_path,
         check_source_against_manifest,
         check_v2_upgrade,
@@ -3178,6 +3213,15 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     # Strictly read-only draft check (allow_v2_upgrade=False guarantees zero disk writes!)
     draft_ok, draft_reason, draft_rec = verify_draft_receipt(trip_dir, trip, allow_v2_upgrade=False)
+    if not draft_ok:
+        ok_ho, _, rec_ho = verify_draft_receipt(
+            trip_dir,
+            trip,
+            required_roles=HTML_ONLY_DRAFT_ROLES,
+            allow_v2_upgrade=False,
+        )
+        if ok_ho:
+            draft_ok, draft_reason, draft_rec = ok_ho, "OK (html-only draft)", rec_ho
     v3_up_ok = False
     v2_up_ok = False
     if not draft_ok:
@@ -3240,6 +3284,8 @@ def cmd_status(args: argparse.Namespace) -> int:
             verify_meta["reason"] = v_reason
 
     rel_trip = _rel_to_base(resolved, PROJECT_ROOT)
+    draft_is_html_only = bool(isinstance(draft_rec, dict) and draft_rec.get("draft_mode") == "html-only")
+    final_flag_suffix = " --html-only" if draft_is_html_only else ""
     if not rep.ok:
         next_action = "fix_validation_errors"
         next_command = f"validate {rel_trip}"
@@ -3248,10 +3294,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         next_command = f"draft {rel_trip}"
     elif not (draft_ok and confirmed):
         next_action = "run_final" if (v3_up_ok or v2_up_ok) else "confirm_and_run_final"
-        next_command = f"final {rel_trip} --confirmed"
+        next_command = f"final {rel_trip} --confirmed{final_flag_suffix}"
     elif not final_current:
         next_action = "run_final"
-        next_command = f"final {rel_trip} --confirmed"
+        next_command = f"final {rel_trip} --confirmed{final_flag_suffix}"
     elif not verify_current:
         next_action = "run_verify"
         next_command = f"verify {rel_trip}"
@@ -3465,267 +3511,22 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def _detect_lan_ip() -> str:
-    import socket
+    from cli_serve import detect_lan_ip
 
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 80))
-            return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
+    return detect_lan_ip()
 
 
 def _detect_lan_ipv6() -> str:
-    import ipaddress
-    import socket
+    from cli_serve import detect_lan_ipv6
 
-    try:
-        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
-            s.connect(("2001:4860:4860::8888", 80))
-            cand = str(s.getsockname()[0]).split("%", 1)[0]
-            ip = ipaddress.IPv6Address(cand)
-            if not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified:
-                return cand
-    except Exception:
-        pass
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET6):
-            cand = str(info[4][0]).split("%", 1)[0]
-            ip = ipaddress.IPv6Address(cand)
-            if not ip.is_loopback and not ip.is_link_local and not ip.is_unspecified:
-                return cand
-    except Exception:
-        pass
-    return ""
+    return detect_lan_ipv6()
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
     """Strictly read-only single-file HTTP server for opening/saving ONLY the manifest-verified finalized HTML."""
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import threading
-    from urllib.parse import unquote
-    from gate import (
-        build_manifest_path,
-        check_source_against_manifest,
-        describe_source_errors,
-        verify_build_manifest_match,
-    )
+    from cli_serve import run_serve
 
-    resolved = assert_trip_file(args.trip, allow_cache=args.allow_cache)
-    trip_dir = resolved.parent
-    manifest_path = build_manifest_path(trip_dir, "full")
-    assert_no_link_ancestors(manifest_path, stop_at=trip_dir)
-    if not manifest_path.is_file() or _is_symlink_or_junction(manifest_path):
-        print("拦截：找不到定稿构建清单（.review/build-manifest-full.json），请先执行 final 定稿。", file=sys.stderr)
-        return 5
-
-    try:
-        mdata = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
-    except Exception:
-        print("拦截：构建清单 JSON 损坏，请重新执行 final 定稿。", file=sys.stderr)
-        return 5
-    h_entry = (mdata.get("files") or {}).get("handbook_html") if isinstance(mdata, dict) else None
-    manifest_rel = str(h_entry.get("path") or "").strip().replace("\\", "/") if isinstance(h_entry, dict) else ""
-    if not manifest_rel or not manifest_rel.lower().endswith(".html"):
-        print("拦截：构建清单缺少合法的 handbook_html（.html）记录，请重新执行 final 定稿。", file=sys.stderr)
-        return 5
-    manifest_html_path = assert_trip_dir_output(trip_dir / manifest_rel, trip_dir, allow_cache=args.allow_cache)
-    if manifest_html_path.name not in ("行程总规划.html", "handbook.html"):
-        print(f"拦截：构建清单 handbook_html 文件名不被允许（{manifest_html_path.name}）。", file=sys.stderr)
-        return 5
-
-    if args.html is not None:
-        explicit_path = assert_trip_dir_output(args.html, trip_dir, allow_cache=args.allow_cache)
-        if explicit_path.suffix.lower() != ".html" or os.path.normcase(str(real_path(explicit_path))) != os.path.normcase(str(real_path(manifest_html_path))):
-            print("拦截：serve 仅允许托管当前构建清单登记的定稿 HTML（拒绝任意 --html 文件路径）。", file=sys.stderr)
-            return 2
-        handbook_path = explicit_path
-    else:
-        handbook_path = manifest_html_path
-
-    if not handbook_path.is_file() or _is_symlink_or_junction(handbook_path):
-        print(f"错误：找不到有效定稿手册 {handbook_path.name}，请先执行 final 定稿。", file=sys.stderr)
-        return 1
-
-    m_ok, m_reason, m_det = verify_build_manifest_match(manifest_path, handbook_path, source_path=resolved)
-    if not m_ok:
-        print(f"拦截：{m_reason}", file=sys.stderr)
-        return 5
-    src_errs = check_source_against_manifest(resolved, manifest_path)
-    if src_errs:
-        print(f"拦截：{describe_source_errors(src_errs)}", file=sys.stderr)
-        return 5
-
-    payload = handbook_path.read_bytes()
-    expected_sha = str((m_det or {}).get("expected_sha256") or "")
-    if not expected_sha or hashlib.sha256(payload).hexdigest() != expected_sha:
-        print("拦截：定稿手册读取期间哈希不一致，已中止托管。", file=sys.stderr)
-        return 5
-    allowed_paths = {"/", f"/{handbook_path.name}", "/handbook.html"}
-    stop_event = threading.Event()
-    once = bool(getattr(args, "once", False))
-    once_lock = threading.Lock()
-    once_state = {"claimed": False, "completed": False}
-
-    class _SingleFileHandler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *msg_args: Any) -> None:  # noqa: A002
-            return
-
-        def _handle(self, send_body: bool) -> None:
-            raw_path = unquote(self.path.split("?", 1)[0])
-            if raw_path not in allowed_paths:
-                self.send_error(404, "Not Found")
-                return
-            claimed_this_get = False
-            if once:
-                with once_lock:
-                    if not send_body:
-                        if once_state["completed"]:
-                            self.send_error(410, "Gone")
-                            return
-                    else:
-                        if once_state["claimed"] or once_state["completed"]:
-                            self.send_error(410, "Gone (single-use transfer already claimed)")
-                            return
-                        once_state["claimed"] = True
-                        claimed_this_get = True
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(payload)))
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                if send_body:
-                    self.wfile.write(payload)
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                if claimed_this_get:
-                    with once_lock:
-                        if not once_state["completed"]:
-                            once_state["claimed"] = False
-                return
-            if claimed_this_get:
-                with once_lock:
-                    once_state["completed"] = True
-                stop_event.set()
-
-        def do_GET(self) -> None:
-            self._handle(True)
-
-        def do_HEAD(self) -> None:
-            self._handle(False)
-
-    import ipaddress
-    import socket
-
-    raw_host = str(args.host or "127.0.0.1").strip()
-    clean_host = raw_host[1:-1] if (raw_host.startswith("[") and raw_host.endswith("]")) else raw_host
-    port = int(args.port or 0)
-    bind_host = clean_host
-    addr_family = socket.AF_INET
-    is_loopback = False
-    is_wildcard = False
-
-    if clean_host.lower() == "localhost":
-        is_loopback = True
-        addr_family = socket.AF_INET
-    else:
-        try:
-            ip_obj = ipaddress.ip_address(clean_host.split("%", 1)[0])
-        except ValueError:
-            try:
-                infos = socket.getaddrinfo(clean_host, port or 0, type=socket.SOCK_STREAM)
-            except OSError as exc:
-                print(f"错误：无法解析或绑定监听地址 --host {raw_host!r}：{exc}", file=sys.stderr)
-                return 2
-            if not infos:
-                print(f"错误：无法解析监听地址 --host {raw_host!r}。", file=sys.stderr)
-                return 2
-            addr_family = infos[0][0]
-            try:
-                is_loopback = all(
-                    ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]).is_loopback
-                    for info in infos
-                )
-            except ValueError:
-                is_loopback = False
-        else:
-            addr_family = socket.AF_INET6 if isinstance(ip_obj, ipaddress.IPv6Address) else socket.AF_INET
-            is_loopback = bool(ip_obj.is_loopback)
-            is_wildcard = bool(ip_obj.is_unspecified)
-
-    class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
-        address_family = socket.AF_INET6
-
-    server_cls = _IPv6ThreadingHTTPServer if addr_family == socket.AF_INET6 else ThreadingHTTPServer
-    try:
-        server = server_cls((bind_host, port), _SingleFileHandler)
-    except OSError as exc:
-        print(f"错误：无法绑定监听地址 {raw_host}:{port}：{exc}", file=sys.stderr)
-        return 2
-
-    actual_port = server.server_address[1]
-    is_lan = not is_loopback
-    url_placeholder = False
-    if is_wildcard:
-        if addr_family == socket.AF_INET:
-            display_host = _detect_lan_ip()
-        else:
-            detected_v6 = _detect_lan_ipv6()
-            if detected_v6:
-                display_host = detected_v6
-            else:
-                display_host = "<your-ipv6-address>"
-                url_placeholder = True
-    else:
-        display_host = clean_host
-    url_host = f"[{display_host}]" if (":" in display_host or url_placeholder) else display_host
-    url = f"http://{url_host}:{actual_port}/"
-    if url_placeholder:
-        hint = (
-            "LAN mode active (IPv6 wildcard bind): no globally/LAN-routable IPv6 interface address was auto-detected. "
-            "Replace <your-ipv6-address> with this computer's LAN IPv6 address (or re-run with --host 0.0.0.0 --once on IPv4 Wi-Fi). "
-            "Use ONLY on trusted private Wi-Fi. Press Ctrl+C to stop."
-        )
-    elif is_lan:
-        hint = (
-            "LAN mode active: externally reachable bind — use ONLY on trusted private Wi-Fi (prefer --once so server exits immediately after download). "
-            "Open in Safari/Chrome -> Share -> Save to Files / Add to Home Screen. Press Ctrl+C to stop."
-        )
-    else:
-        hint = (
-            "Localhost only: open in browser or pass --host 0.0.0.0 --once on trusted private Wi-Fi to transfer to phone. Press Ctrl+C to stop."
-        )
-    info = {
-        "stage": "serve",
-        "trip": trip_dir.name,
-        "handbook_rel": _rel_to_trip(handbook_path, trip_dir),
-        "bytes": len(payload),
-        "url": url,
-        "url_placeholder": url_placeholder,
-        "host": clean_host,
-        "port": actual_port,
-        "lan_mode": is_lan,
-        "read_only": True,
-        "hint": hint,
-    }
-    print(json.dumps(info, ensure_ascii=False, indent=2), flush=True)
-
-    timeout_s = float(getattr(args, "timeout", 0) or 0)
-    if timeout_s > 0:
-        timer = threading.Timer(timeout_s, server.shutdown)
-        timer.daemon = True
-        timer.start()
-    if once:
-        watcher = threading.Thread(target=lambda: (stop_event.wait(), server.shutdown()), daemon=True)
-        watcher.start()
-    try:
-        server.serve_forever(poll_interval=0.1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-    return 0
+    return run_serve(args, detect_lan_ip_fn=_detect_lan_ip, detect_lan_ipv6_fn=_detect_lan_ipv6)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3735,9 +3536,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="环境自检（uv依赖/Playwright/浏览器/边界根）")
     p_doc.add_argument("--smoke", action="store_true", help="真正启动无头 Chromium 做一次端到端渲染冒烟测试")
 
+    p_sr = sub.add_parser("setup-renderer", help="将 playwright-core 安装到用户级受信任缓存目录（Wheel 独立安装后启用 PDF/PNG/verify，默认预览）")
+    p_sr.add_argument("--dry-run", action="store_true", help="仅预览安装目标路径与命令（默认行为）")
+    p_sr.add_argument("--apply", action="store_true", help="执行 npm install 将 playwright-core 安装至用户级缓存目录")
+
     p_init = sub.add_parser("init", help="创建可立即校验的 trips/<slug>/trip.json 起步骨架（默认预览，加 --apply 落盘）")
     p_init.add_argument("slug", help="新行程目录名（如 2026-10-kyoto，仅允许字母/数字/._-）")
     p_init.add_argument("--template", choices=["minimal", "standard"], default="minimal", help="minimal=1天2站极简骨架 / standard=含备选站与选餐骨架")
+    p_init.add_argument("--interactive", action="store_true", help="交互式问答引导填写目的地、语言、天数与输出布局")
     p_init.add_argument("--lang", choices=["en", "zh"], default="zh", help="行程语言（en / zh）")
     p_init.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（zh=中文目录 / portable=ASCII 英文目录）")
     p_init.add_argument("--region", choices=["overseas", "mainland"], default="overseas", help="导航分流区域（overseas=Google/Apple / mainland=高德/Apple）")
@@ -3771,11 +3577,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_srv.add_argument("--port", type=int, default=0, help="监听端口（默认 0 自动分配可用端口）")
     p_srv.add_argument("--timeout", type=float, default=0, help="可选：自动停止秒数（0 表示持续运行至 Ctrl+C）")
     p_srv.add_argument("--once", action="store_true", help="服务一次完整 GET 下载后自动退出")
+    p_srv.add_argument("--download", action="store_true", help="以 Content-Disposition: attachment 触发手机/浏览器直接下载保存 HTML 文件")
+    srv_qr_grp = p_srv.add_mutually_exclusive_group()
+    srv_qr_grp.add_argument("--qr", action="store_true", help="向 stderr 打印终端二维码（LAN 模式下交互终端默认自动开启）")
+    srv_qr_grp.add_argument("--no-qr", action="store_true", help="禁用终端二维码打印")
     p_srv.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     p_val = sub.add_parser("validate", help="机械校验 trip.json（ERROR阻断 / WARN提示）")
     p_val.add_argument("trip", type=Path)
     p_val.add_argument("--json", action="store_true")
+    p_val.add_argument("--strict-schema", action="store_true", help="额外按 templates/trip.schema.json（Draft 2020-12）执行严格 Schema 校验")
     p_val.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
 
     p_bm = sub.add_parser("prepare-basemaps", help="下载并渲染 OpenFreeMap 静音编辑风街区底图")
@@ -3787,6 +3598,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dr.add_argument("trip", type=Path)
     p_dr.add_argument("--out", type=Path)
     p_dr.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
+    p_dr.add_argument("--html-only", action="store_true", help="纯 Python 零浏览器初稿：输出 proposal.html + interactive-map.html 并写 html-only 确认收据（可直接配合 final --confirmed --html-only）")
     p_dr.add_argument("--no-markdown", action="store_true")
     p_dr.add_argument("--no-basemaps", action="store_true", help="跳过自动拉取 OpenFreeMap 街区底图")
     p_dr.add_argument("--allow-cache", action="store_true", help=argparse.SUPPRESS)
@@ -3799,6 +3611,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fn.add_argument("--art-tier", choices=["fast", "curated", "deluxe"], default=None)
     p_fn.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
     p_fn.add_argument("--html-only", action="store_true", help="纯 Python 快速定稿：仅输出单文件离线 HTML（内置 SVG 路线图，零 Node/Playwright/Chrome 依赖）")
+    p_fn.add_argument("--embed-posters", choices=["both", "map-only", "svg-only"], default="both", help="单文件 HTML 内嵌手绘海报策略：both=默认同时内嵌纯地图+完整长图 / map-only=仅嵌纯地图瘦身约45% / svg-only=仅用轻量化SVG（独立PNG海报仍保留在目录）")
     p_fn.add_argument("--out", type=Path)
     p_fn.add_argument("--no-cache", action="store_true")
     p_fn.add_argument("--with-bookings-pdf", action="store_true", help="按需额外导出独立《提前预约与购买清单.pdf》（默认关闭，HTML 内已自带预约清单与打印样式）")
@@ -3829,6 +3642,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cp = sub.add_parser("cache-prune", help="v5.0.1 受控清理 .render-cache 过期 PNG（默认预览，保留当前清单与最近 N 版）")
     p_cp.add_argument("trip", type=Path)
     p_cp.add_argument("--keep-builds", type=int, default=2, help="保留最近构建版本数（默认 2，含当前构建清单）")
+    p_cp.add_argument("--prune-basemaps", action="store_true", help="同步扫描并清理 assets/basemaps/ 中未被 trip.json 引用的历史孤儿底图")
     p_cp.add_argument("--dry-run", action="store_true", help="仅预览可清理文件，不删除（默认行为）")
     p_cp.add_argument("--apply", action="store_true", help="确认清理过期缓存 PNG（绝不删当前清单或符号链接）")
     p_cp.add_argument("--brief", action="store_true", help="输出紧凑 JSON")
@@ -4102,6 +3916,7 @@ def main() -> None:
     _resolve_workspace_path_args(args)
     handlers = {
         "doctor": cmd_doctor,
+        "setup-renderer": cmd_setup_renderer,
         "init": cmd_init,
         "status": cmd_status,
         "inspect": cmd_inspect,

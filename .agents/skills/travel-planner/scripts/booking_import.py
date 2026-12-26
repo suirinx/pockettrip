@@ -31,10 +31,8 @@ import hashlib
 from html.parser import HTMLParser
 import io
 import json
-import os
 from pathlib import Path, PurePosixPath
 import re
-import tempfile
 import unicodedata
 from typing import Any
 import zipfile
