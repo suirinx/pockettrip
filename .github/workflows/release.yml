@@ -124,9 +124,17 @@ jobs:
           assert any(n.endswith("scripts/travel_cli.py") for n in w_names), "wheel missing bundled travel_cli.py"
           assert any(n.endswith("pockettrip/cli.py") for n in s_names), "sdist missing pockettrip/cli.py"
           assert any(n.endswith("scripts/travel_cli.py") for n in s_names), "sdist missing bundled travel_cli.py"
+          for p in Path("trips").iterdir():
+              if p.is_dir():
+                  assert p.name.startswith("demo-"), f"Non-demo trip directory present: {p.name}"
           for name in (*w_names, *s_names):
-              low = name.lower()
-              assert "tbd-tokyo" not in low and "/.env" not in low and not low.endswith(".env"), f"Private artifact leaked: {name}"
+              parts = [seg.lower() for seg in Path(name).parts]
+              assert not any(seg == ".env" or (seg.startswith(".env.") and seg != ".env.example") for seg in parts), f"Env artifact leaked: {name}"
+              if "trips" in parts:
+                  idx = parts.index("trips")
+                  if idx + 1 < len(parts):
+                      assert parts[idx + 1].startswith("demo-"), f"Non-demo trip artifact leaked: {name}"
+              assert parts[-1] not in ("preferences.md", "wishlist.md"), f"Personal profile leaked: {name}"
           print(f"Verified wheel ({len(w_names)} entries) & sdist ({len(s_names)} entries) parity.")
           PY
           rm -rf dist
