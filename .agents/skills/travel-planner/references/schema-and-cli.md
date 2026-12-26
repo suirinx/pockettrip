@@ -1,4 +1,4 @@
-# Schema 与 CLI 速查契约（v5.1.0）
+# Schema 与 CLI 速查契约（v1.0.0）
 
 根目录直接通过已安装入口运行：`uv run --frozen pockettrip <subcommand> ...`（可选全局前置参数：`-V/--version`、`-w/--workspace <dir>` 或环境变量 `POCKETTRIP_HOME=<dir>` 将个人行程数据与代码仓彻底隔离；Windows 下 `--add-json` 优先传行程目录内 JSON 文件）。
 
@@ -24,7 +24,7 @@
 | `flight-delay <trip> <flt>` | `[--eta "00:20+1d"] [--delay-min N] [--terminal] [--gate] [--offline] [--brief] [--apply]`；跨午夜须写 `+1d` 或完整日期；默认预览 |
 | `home <trip> <pack.json>` | `[--library-dir] [--brief] [--apply]`；消费 `trip-pack/v1`，按实体合并实访、按航段快照绑定实飞；`.trip.lock → .archive.lock` 幂等提交 |
 
-## 3. `trip.json` 核心字段（v5.1.0，Draft 2020-12 Schema，向下兼容 v2/v3/v4）
+## 3. `trip.json` 核心字段（v1.0.0，Draft 2020-12 Schema，向下兼容 v2/v3/v4）
 | 层级 | 关键字段 | 规则 |
 |---|---|---|
 | 顶层身份 | `schema_version`(2/3), `trip_id`, `legacy_trip_ids[]`, `data_revision`, `legacy_key_map`, `lang`(`zh`\|`en`), `output_layout`(`zh`\|`portable`), `nav_provider`(`google`\|`apple`\|`amap`), `home_zone` | `migrate-ids` 固化；跨行程串账一律拒绝；`output_layout:"portable"` 输出 ASCII 路径（`draft/`、`final/handbook.html`、`exports/`）；导航默认**海外优先 Google/Apple Maps、中国大陆优先高德/Apple Maps** |

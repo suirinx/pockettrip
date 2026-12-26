@@ -1,4 +1,4 @@
-# PocketTrip AI Agent Collaboration Rules (v5.1.0)
+# PocketTrip AI Agent Collaboration Rules (v1.0.0)
 
 Applies strictly inside this PocketTrip workspace (or `POCKETTRIP_HOME` when invoked via `pockettrip --workspace`). Full procedure and CLI reference: [`.agents/skills/travel-planner/SKILL.md`](.agents/skills/travel-planner/SKILL.md). Both English and Chinese user prompts are supported (`"lang": "en"` or `"lang": "zh"` in `trip.json`).
 

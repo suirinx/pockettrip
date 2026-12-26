@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🧳 PocketTrip · Beginner's Guide (v5.1.0)
+# 🧳 PocketTrip · Beginner's Guide (v1.0.0)
 
 [English](BEGINNER_GUIDE.md) · [简体中文](旅行工作流小白指南.md) · [Main README](README.md) · [Security & Privacy](SECURITY.md)
 

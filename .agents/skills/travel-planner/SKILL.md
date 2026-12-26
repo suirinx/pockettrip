@@ -7,7 +7,7 @@ description: >-
   always audits for better routes before editing). Supports English ("lang": "en") and Chinese ("lang": "zh").
 ---
 
-# PocketTrip Travel Planner — Offline Travel Workflow (v5.1.0)
+# PocketTrip Travel Planner — Offline Travel Workflow (v1.0.0)
 
 Applies strictly inside this PocketTrip workspace (or `POCKETTRIP_HOME` via `--workspace`). All file writes are guarded by `boundary.py` + `io_primitives.py`. Run commands directly via the installed package entry point:
 

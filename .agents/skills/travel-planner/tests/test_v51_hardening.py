@@ -693,7 +693,7 @@ class TestV51Hardening(unittest.TestCase):
             cwd=str(PROJECT_ROOT),
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("pockettrip 5.1.0", proc.stdout)
+        self.assertIn("pockettrip 1.0.0", proc.stdout)
 
         # Workspace override via --workspace invoked from an UNRELATED clean cwd using workspace-relative paths!
         with tempfile.TemporaryDirectory(prefix="pt-ext-ws-") as ext_ws_str, \
