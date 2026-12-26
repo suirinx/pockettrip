@@ -9,12 +9,9 @@ Single source of truth from trip.json:
 """
 from __future__ import annotations
 
-import base64
-import hashlib
 from html import escape
 import json
 from pathlib import Path
-import re
 from typing import Any
 
 from boundary import sanitize_public_text
@@ -157,14 +154,6 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, m => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));
   }
-  function safeColor(c) {
-    const s = String(c || "").trim();
-    return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : "#1E3246";
-  }
-  function safeImgSrc(src) {
-    const s = String(src || "").trim();
-    return /^(?:data:image\/(?:webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+|https?:\/\/)/i.test(s) ? s : "";
-  }
 
   const hasLeaflet = typeof window.L !== "undefined";
   let map = null, layerGroup = null;
@@ -190,7 +179,7 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
     underPane.style.zIndex = 150;
     underPane.style.pointerEvents = "none";
     let offlineLayer = null;
-    const overlaySrc = data.offline_overlay ? safeImgSrc(data.offline_overlay.src) : "";
+    const overlaySrc = data.offline_overlay && data.offline_overlay.src ? String(data.offline_overlay.src) : "";
     if (overlaySrc && Array.isArray(data.offline_overlay.bounds) && data.offline_overlay.bounds.length === 4) {
       const [w, s, e, n] = data.offline_overlay.bounds;
       offlineLayer = L.imageOverlay(overlaySrc, [[s, w], [n, e]], { opacity: 1.0, pane: "offlineUnderlay" });
@@ -237,7 +226,7 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
     layerGroup = L.layerGroup().addTo(map);
   } else {
     offlineBanner.style.display = "block";
-    const overlaySrc = data.offline_overlay ? safeImgSrc(data.offline_overlay.src) : "";
+    const overlaySrc = data.offline_overlay && data.offline_overlay.src ? String(data.offline_overlay.src) : "";
     if (overlaySrc) {
       document.getElementById("map").innerHTML = `<img src="${esc(overlaySrc)}" style="width:100%;height:100%;object-fit:contain;background:#F4F1EA" alt="离线路线底图">`;
     } else {
@@ -248,7 +237,7 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
   function renderPills() {
     const all = [`<button type="button" class="pill ${activeDay === "all" ? "active" : ""}" data-day="all">全程 (${Number(data.days.length) || 0}天)</button>`];
     for (const d of data.days) {
-      const col = safeColor(d.color);
+      const col = esc(d.color || "#1E3246");
       const di = Number(d.day_index) || 0;
       all.push(`<button type="button" class="pill ${activeDay === di ? "active" : ""}" data-day="${di}"><span class="dot" style="background:${col}"></span>D${di} ${esc(d.city)}</button>`);
     }
@@ -268,7 +257,8 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
     let stopCount = 0;
 
     for (const day of visibleDays) {
-      const dayCol = safeColor(day.color);
+      const dayColRaw = String(day.color || "#1E3246");
+      const dayCol = esc(dayColRaw);
       const di = Number(day.day_index) || 0;
       html.push(`<div class="day-header"><h2>Day ${di} · ${esc(day.city)}</h2><span>${esc(day.date_short)}</span></div>`);
       const stops = day.stops.filter(s => showOptional || !s.optional);
@@ -334,14 +324,14 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
       if (hasLeaflet) {
         if (mainCoords.length >= 2) {
           L.polyline(mainCoords, { color: "#fff", weight: 7, opacity: 0.85 }).addTo(layerGroup);
-          L.polyline(mainCoords, { color: dayCol, weight: 3.4, opacity: 0.92 }).addTo(layerGroup);
+          L.polyline(mainCoords, { color: dayColRaw, weight: 3.4, opacity: 0.92 }).addTo(layerGroup);
         }
         for (const s of stops) {
           if (!s.optional || s.lat == null || s.lon == null) continue;
           const lf = byIdx.get(s.link_from);
-          if (lf && lf.lat != null) L.polyline([[lf.lat, lf.lon], [s.lat, s.lon]], { color: dayCol, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(layerGroup);
+          if (lf && lf.lat != null) L.polyline([[lf.lat, lf.lon], [s.lat, s.lon]], { color: dayColRaw, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(layerGroup);
           const rj = byIdx.get(s.rejoin);
-          if (rj && rj.lat != null) L.polyline([[s.lat, s.lon], [rj.lat, rj.lon]], { color: dayCol, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(layerGroup);
+          if (rj && rj.lat != null) L.polyline([[s.lat, s.lon], [rj.lat, rj.lon]], { color: dayColRaw, weight: 2.4, dashArray: "7 6", opacity: 0.8 }).addTo(layerGroup);
         }
       }
     }
@@ -417,32 +407,11 @@ def render_interactive_map(trip: dict[str, Any], ctx: dict[str, Any] | None = No
 })();
 """
 
-    def _csp_sha256(script_inner: str) -> str:
-        return "sha256-" + base64.b64encode(hashlib.sha256(script_inner.encode("utf-8")).digest()).decode("ascii")
-
-    script_hashes: list[str] = []
-    m_leaf = re.match(r"^<script>(.*)</script>$", leaflet_js_tag, flags=re.S)
-    if m_leaf:
-        script_hashes.append(f"'{_csp_sha256(m_leaf.group(1))}'")
-    script_hashes.append(f"'{_csp_sha256(inline_js)}'")
-    csp_content = (
-        "default-src 'none'; "
-        f"script-src {' '.join(script_hashes)}; "
-        "style-src 'unsafe-inline'; "
-        "img-src 'self' data: blob: https://server.arcgisonline.com; "
-        "font-src data:; "
-        "connect-src 'none'; "
-        "object-src 'none'; "
-        "base-uri 'none'; "
-        "form-action 'none'"
-    )
-
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="{csp_content.replace('&', '&amp;').replace('"', '&quot;')}">
 <title>{_e(trip.get("title", "路线互动图"))} · 互动地图</title>
 {leaflet_css_tag}
 <style>

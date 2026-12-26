@@ -917,34 +917,51 @@ def _compute_confirmed_unpaid(
     fx_base = str(rules.get("base_currency") or "").upper()
     fx_rate = str(rules.get("fx_rate") or "").strip()
 
-    # Track settled net amounts in BOTH original currency (exact netting without FX drift)
-    # and base currency per (linked_entity_id, event_currency).
-    settled_orig_by_cur: dict[str, dict[str, int]] = {}
-    settled_base_by_cur: dict[str, dict[str, int]] = {}
+    # Per-expense original-currency refund netting (by reverses_event_id) so refunded expenses
+    # contribute ZERO base-currency credit regardless of refund FX rate differences.
+    expenses_by_entity: dict[str, list[dict[str, Any]]] = {}
+    refunded_orig_by_exp: dict[str, int] = {}
+    orphan_refund_orig: dict[tuple[str, str], int] = {}
+    orphan_refund_base: dict[tuple[str, str], int] = {}
+
+    def _ev_orig_minor(ev: dict[str, Any], ev_cur: str) -> int:
+        if ev.get("amount_minor") is not None:
+            return abs(int(ev.get("amount_minor") or 0))
+        if ev.get("signed_amount_minor") is not None:
+            return abs(int(ev.get("signed_amount_minor") or 0))
+        if ev_cur == base:
+            if ev.get("base_amount_minor") is not None:
+                return abs(int(ev.get("base_amount_minor") or 0))
+            return abs(int(ev.get("signed_base_minor") or 0))
+        return 0
+
+    def _ev_base_minor(ev: dict[str, Any]) -> int:
+        if ev.get("base_amount_minor") is not None:
+            return abs(int(ev.get("base_amount_minor") or 0))
+        return abs(int(ev.get("signed_base_minor") or 0))
+
     if isinstance(ledger_summary, dict):
         evs = [e for e in (ledger_summary.get("events") or []) if isinstance(e, dict)]
         ev_by_id = {str(e.get("event_id") or "").strip(): e for e in evs if e.get("event_id")}
         for ev in evs:
-            eid = str(ev.get("linked_entity_id") or "").strip()
-            if not eid and ev.get("kind") == "refund":
-                origin = ev_by_id.get(str(ev.get("reverses_event_id") or "").strip())
-                if origin is not None:
-                    eid = str(origin.get("linked_entity_id") or "").strip()
-            if not eid:
-                continue
+            kind = str(ev.get("kind") or "expense").strip().lower()
             ev_cur = str(ev.get("currency") or base).strip().upper()
-            signed_base = int(ev.get("signed_base_minor") or 0)
-            if ev.get("signed_amount_minor") is not None:
-                signed_orig = int(ev.get("signed_amount_minor") or 0)
-            elif ev.get("amount_minor") is not None:
-                raw_amt = int(ev.get("amount_minor") or 0)
-                signed_orig = -raw_amt if ev.get("kind") == "refund" else raw_amt
+            orig_amt = _ev_orig_minor(ev, ev_cur)
+            base_amt = _ev_base_minor(ev)
+            if kind == "refund":
+                rev_id = str(ev.get("reverses_event_id") or "").strip()
+                origin = ev_by_id.get(rev_id) if rev_id else None
+                if origin is not None and str(origin.get("kind") or "expense").strip().lower() != "refund":
+                    refunded_orig_by_exp[rev_id] = refunded_orig_by_exp.get(rev_id, 0) + orig_amt
+                else:
+                    eid = str(ev.get("linked_entity_id") or "").strip()
+                    if eid:
+                        orphan_refund_orig[(eid, ev_cur)] = orphan_refund_orig.get((eid, ev_cur), 0) + orig_amt
+                        orphan_refund_base[(eid, ev_cur)] = orphan_refund_base.get((eid, ev_cur), 0) + base_amt
             else:
-                signed_orig = signed_base if ev_cur == base else 0
-            cur_map = settled_orig_by_cur.setdefault(eid, {})
-            cur_map[ev_cur] = cur_map.get(ev_cur, 0) + signed_orig
-            b_map = settled_base_by_cur.setdefault(eid, {})
-            b_map[ev_cur] = b_map.get(ev_cur, 0) + signed_base
+                eid = str(ev.get("linked_entity_id") or "").strip()
+                if eid:
+                    expenses_by_entity.setdefault(eid, []).append(ev)
 
     known_base_minor = 0
     known_count = 0
@@ -966,8 +983,7 @@ def _compute_confirmed_unpaid(
             if not is_unpaid:
                 continue
             item_id = str(item.get("id") or "").strip()
-            orig_map = settled_orig_by_cur.get(item_id, {}) if item_id else {}
-            base_map = settled_base_by_cur.get(item_id, {}) if item_id else {}
+            linked_expenses = expenses_by_entity.get(item_id, []) if item_id else []
 
             item_cur = str(item.get("currency") or item.get("payable_currency") or item.get("price_currency") or "").strip().upper()
             amt_minor: int | None = None
@@ -994,8 +1010,46 @@ def _compute_confirmed_unpaid(
                 continue
             use_cur = item_cur or base
 
-            # 1) Net payments & refunds in the booking's ORIGINAL currency FIRST (zero FX drift).
-            same_cur_paid = max(0, orig_map.get(use_cur, 0))
+            # 1) Net each expense against its own refunds (reverses_event_id) in ORIGINAL currency FIRST.
+            same_cur_paid = 0
+            other_base_paid = 0
+            for exp in linked_expenses:
+                exp_cur = str(exp.get("currency") or base).strip().upper()
+                exp_orig = _ev_orig_minor(exp, exp_cur)
+                exp_id = str(exp.get("event_id") or "").strip()
+                refunded_orig = refunded_orig_by_exp.get(exp_id, 0) if exp_id else 0
+                rem_orig = max(0, exp_orig - refunded_orig)
+                if rem_orig <= 0:
+                    continue
+                if exp_cur == use_cur:
+                    same_cur_paid += rem_orig
+                elif exp_cur == base:
+                    other_base_paid += rem_orig
+                else:
+                    ev_fx = str(exp.get("fx_to_base") or "").strip()
+                    converted: int | None = None
+                    if ev_fx and exp_cur in MINOR_UNITS:
+                        try:
+                            converted = convert_minor(rem_orig, exp_cur, ev_fx, base)
+                        except Exception:
+                            converted = None
+                    if converted is None:
+                        exp_base = _ev_base_minor(exp)
+                        if exp_orig > 0 and exp_base > 0:
+                            converted = (exp_base * rem_orig + exp_orig // 2) // exp_orig
+                        elif exp_cur == fx_local and base == fx_base and fx_rate:
+                            converted = convert_minor(rem_orig, exp_cur, fx_rate, base)
+                        else:
+                            converted = 0
+                    other_base_paid += max(0, converted)
+
+            if item_id:
+                same_cur_paid = max(0, same_cur_paid - orphan_refund_orig.get((item_id, use_cur), 0))
+                orphan_other_base = sum(
+                    v for (e_k, c_k), v in orphan_refund_base.items() if e_k == item_id and c_k != use_cur
+                )
+                other_base_paid = max(0, other_base_paid - orphan_other_base)
+
             remaining_orig = amt_minor - same_cur_paid
             if remaining_orig <= 0:
                 continue
@@ -1010,18 +1064,7 @@ def _compute_confirmed_unpaid(
                 unknown_count += 1
                 continue
 
-            # 3) Deduct any net-positive payments recorded in OTHER currencies (ignoring FX-drift residuals where orig net <= 0).
-            other_base_paid = 0
-            for ev_c, orig_c_net in orig_map.items():
-                if ev_c == use_cur or orig_c_net <= 0:
-                    continue
-                if ev_c == base:
-                    other_base_paid += orig_c_net
-                elif ev_c == fx_local and base == fx_base and fx_rate:
-                    other_base_paid += convert_minor(orig_c_net, ev_c, fx_rate, base)
-                else:
-                    other_base_paid += max(0, base_map.get(ev_c, 0))
-
+            # 3) Deduct unrefunded payments made in other currencies (converted strictly from unrefunded original balance).
             final_rem_base = rem_base_minor - other_base_paid
             if final_rem_base <= 0:
                 continue

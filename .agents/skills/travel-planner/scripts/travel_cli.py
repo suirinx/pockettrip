@@ -271,12 +271,7 @@ def rasterize(
     manifest.write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
     env = dict(os.environ)
     env.setdefault("POCKETTRIP_HOME", str(PROJECT_ROOT))
-    subprocess.run(
-        [node, str(EXPORT_CJS), str(manifest)],
-        check=True,
-        env=env,
-        timeout=180,
-    )
+    subprocess.run([node, str(EXPORT_CJS), str(manifest)], check=True, env=env)
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -288,15 +283,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         flag = "--smoke" if smoke else "--check"
         doc_env = dict(os.environ)
         doc_env.setdefault("POCKETTRIP_HOME", str(PROJECT_ROOT))
-        proc = subprocess.run(
-            [node, str(EXPORT_CJS), flag],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=doc_env,
-            timeout=60,
-        )
+        proc = subprocess.run([node, str(EXPORT_CJS), flag], capture_output=True, text=True, encoding="utf-8", errors="replace", env=doc_env)
         if proc.returncode == 0:
             try:
                 pw_info = json.loads(proc.stdout.strip())

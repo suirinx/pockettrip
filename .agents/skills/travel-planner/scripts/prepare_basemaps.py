@@ -13,7 +13,6 @@ import gzip
 import hashlib
 import http.client
 from io import BytesIO
-import ipaddress
 import json
 from math import asinh, atan, ceil, cos, degrees, floor, isfinite, log2, pi, radians, sinh, tan
 from pathlib import Path
@@ -21,7 +20,6 @@ from threading import Lock
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from PIL import Image, ImageDraw
@@ -92,24 +90,12 @@ class Source:
         self.transfer += len(raw)
         data = json.loads(raw)
         tiles = data.get("tiles") if isinstance(data, dict) else None
-        template = None
-        for cand in (tiles if isinstance(tiles, list) else []):
-            if not isinstance(cand, str) or not cand.startswith("https://"):
-                continue
-            parsed = urlsplit(cand)
-            host = (parsed.hostname or "").strip().lower()
-            if not host or host == "localhost":
-                continue
-            try:
-                ip_obj = ipaddress.ip_address(host)
-                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_unspecified:
-                    continue
-            except ValueError:
-                pass
-            template = cand
-            break
+        template = next(
+            (cand for cand in (tiles if isinstance(tiles, list) else []) if isinstance(cand, str) and cand.startswith("https://")),
+            None,
+        )
         if not template:
-            raise RuntimeError("地图服务器 TileJSON 缺少有效的公开 HTTPS 瓦片模板。")
+            raise RuntimeError("地图服务器 TileJSON 缺少有效的 HTTPS 瓦片模板。")
         self.template = template
         self.snapshot = hashlib.sha256(self.template.encode()).hexdigest()[:14]
         self.maxzoom = int(data.get("maxzoom", 14))

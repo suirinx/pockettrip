@@ -17,12 +17,14 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,11 +39,13 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
 
       - name: Sync Python dependencies
         run: uv sync --frozen
 
-      - name: Verify release tag commit & version parity
+      - name: Verify release tag commit, main ancestry & version parity
         env:
           REL_TAG: ${{ inputs.tag || github.ref_name }}
         shell: bash
@@ -57,10 +61,18 @@ jobs:
             echo "ERROR: Checked-out HEAD ($HEAD_SHA) does not match tag ${REL_TAG} ($TAG_SHA)." >&2
             exit 1
           fi
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "ERROR: refs/remotes/origin/main not found; cannot verify main branch ancestry." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$TAG_SHA" refs/remotes/origin/main; then
+            echo "ERROR: Tag ${REL_TAG} ($TAG_SHA) is not an ancestor of origin/main." >&2
+            exit 1
+          fi
           uv run --frozen python - "$REL_TAG" <<'PY'
           import json, re, sys, tomllib
           from pathlib import Path
-          tag_ver = sys.argv[1].lstrip("v")
+          rel_tag = sys.argv[1]
           py_ver = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
           pkg_ver = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
           lock_ver = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))["version"]
@@ -73,15 +85,16 @@ jobs:
               "package-lock.json": lock_ver,
               "pockettrip/__init__.py": init_ver,
           }
-          if len(set(vers.values())) != 1 or py_ver != tag_ver:
-              raise SystemExit(f"Version mismatch for tag {sys.argv[1]}: {vers}")
-          print(f"Verified version parity: {tag_ver} == {vers}")
+          if len(set(vers.values())) != 1 or rel_tag != f"v{py_ver}":
+              raise SystemExit(f"Version/tag mismatch for tag {rel_tag!r} (expected 'v{py_ver}'): {vers}")
+          print(f"Verified exact tag & version parity: {rel_tag} == v{py_ver} ({vers})")
           PY
 
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: "npm"
 
       - name: Install Node dependencies
         run: npm ci --no-audit --no-fund
@@ -90,6 +103,33 @@ jobs:
         run: |
           node --test .agents/skills/travel-planner/tests/test_handbook_js.cjs
           uv run --frozen python -X utf8 -m unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py"
+
+      - name: Verify Python wheel & sdist build parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          uv build --out-dir dist
+          uv run --frozen python - <<'PY'
+          import tarfile, zipfile
+          from pathlib import Path
+          wheels = list(Path("dist").glob("*.whl"))
+          sdists = list(Path("dist").glob("*.tar.gz"))
+          assert len(wheels) == 1 and len(sdists) == 1, f"Unexpected dist artifacts: {wheels}, {sdists}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              w_names = set(zf.namelist())
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              s_names = set(tf.getnames())
+          assert any(n.endswith("pockettrip/cli.py") for n in w_names), "wheel missing pockettrip/cli.py"
+          assert any(n.endswith("scripts/travel_cli.py") for n in w_names), "wheel missing bundled travel_cli.py"
+          assert any(n.endswith("pockettrip/cli.py") for n in s_names), "sdist missing pockettrip/cli.py"
+          assert any(n.endswith("scripts/travel_cli.py") for n in s_names), "sdist missing bundled travel_cli.py"
+          for name in (*w_names, *s_names):
+              low = name.lower()
+              assert "tbd-tokyo" not in low and "/.env" not in low and not low.endswith(".env"), f"Private artifact leaked: {name}"
+          print(f"Verified wheel ({len(w_names)} entries) & sdist ({len(s_names)} entries) parity.")
+          PY
+          rm -rf dist
 
       - name: Build & verify release demo artifacts
         shell: bash
@@ -129,6 +169,7 @@ jobs:
             fi
           else
             gh release create "$REL_TAG" dist-release/* \
+              --verify-tag \
               --title "PocketTrip $REL_TAG" \
               --generate-notes
           fi

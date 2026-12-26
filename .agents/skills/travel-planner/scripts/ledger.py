@@ -529,13 +529,13 @@ def _plan(
                     f"#{idx + 1}: [{ev['event_id']}] 累计退款 {already + ev['amount_minor']} 超过原支出 {target.get('amount_minor')}（{ev['currency']} 最小单位）"
                 )
                 continue
-            refunded[ev["reverses_event_id"]] = already + ev["amount_minor"]
             origin_linked = str(target.get("linked_entity_id") or "").strip()
             if ev["linked_entity_id"] and origin_linked and ev["linked_entity_id"] != origin_linked:
                 errors.append(
                     f"#{idx + 1}: [{ev['event_id']}] 退款关联实体 {ev['linked_entity_id']} 与原支出关联实体 {origin_linked} 不一致"
                 )
                 continue
+            refunded[ev["reverses_event_id"]] = already + ev["amount_minor"]
         known[ev["event_id"]] = ev
         to_add.append(ev)
     return {

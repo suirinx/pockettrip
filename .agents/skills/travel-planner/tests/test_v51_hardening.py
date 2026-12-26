@@ -2435,7 +2435,7 @@ class TestWave2AuditFixes(unittest.TestCase):
         self.assertIn("INVALID_CITY", codes2)
         self.assertIn("INVALID_STOP_NAME", codes2)
 
-    def test_handbook_i18n_tag_matched_stack_and_interactive_map_csp(self) -> None:
+    def test_handbook_i18n_tag_matched_stack_and_interactive_map_escaping(self) -> None:
         from handbook_i18n import localize_handbook_html
         from interactive_map import render_interactive_map
 
@@ -2444,9 +2444,9 @@ class TestWave2AuditFixes(unittest.TestCase):
         html_out = localize_handbook_html(html_in, "en")
         self.assertIn("<p>Overview</p>", html_out)
 
-        # Interactive map emits strict SHA-256 CSP and escapes dynamic overlay/color safely
+        # Interactive map escapes dynamic overlay/color safely without unapproved CSP/URL allowlist restrictions
         imap_html = render_interactive_map({
-            "title": "CSP Map",
+            "title": "Escaping Map",
             "revision": "v1",
             "days": [{
                 "day_id": "d1",
@@ -2455,12 +2455,10 @@ class TestWave2AuditFixes(unittest.TestCase):
                 "stops": [{"stop_id": "s1", "name": "Spot 1", "lat": 35.68, "lon": 139.76}],
             }],
         })
-        self.assertIn('http-equiv="Content-Security-Policy"', imap_html)
-        self.assertIn("sha256-", imap_html)
-        self.assertIn("connect-src 'none'", imap_html)
-        self.assertIn("function safeImgSrc(", imap_html)
-        self.assertIn("function safeColor(", imap_html)
+        self.assertIn('<img src="${esc(overlaySrc)}"', imap_html)
         self.assertNotIn('`<img src="${data.offline_overlay.src}"', imap_html)
+        self.assertNotIn('http-equiv="Content-Security-Policy"', imap_html)
+        self.assertNotIn("function safeImgSrc(", imap_html)
 
     def test_prepare_basemaps_lock_not_held_during_read_and_retries_incomplete_read(self) -> None:
         import http.client
@@ -2476,11 +2474,17 @@ class TestWave2AuditFixes(unittest.TestCase):
             def read(self, n: int = -1) -> bytes:
                 return self._payload[:n] if n >= 0 else self._payload
 
-        # Reject private/loopback TileJSON templates cleanly with RuntimeError (never bare StopIteration)
-        bad_tj = json.dumps({"tiles": ["https://127.0.0.1/{z}/{x}/{y}.pbf"]}).encode("utf-8")
-        with mock.patch.object(pb, "urlopen", return_value=_FakeTileJsonResp(bad_tj)):
+        # Missing/non-HTTPS TileJSON templates raise clean RuntimeError (never bare StopIteration)
+        empty_tj = json.dumps({"tiles": []}).encode("utf-8")
+        with mock.patch.object(pb, "urlopen", return_value=_FakeTileJsonResp(empty_tj)):
             with self.assertRaises(RuntimeError):
-                pb.Source(self.tmp / "tiles")
+                pb.Source(self.tmp / "tiles-empty")
+
+        # Self-hosted local HTTPS tile server is NOT blocked
+        local_tj = json.dumps({"tiles": ["https://localhost:8443/tiles/{z}/{x}/{y}.pbf"], "maxzoom": 14}).encode("utf-8")
+        with mock.patch.object(pb, "urlopen", return_value=_FakeTileJsonResp(local_tj)):
+            local_src = pb.Source(self.tmp / "tiles-local")
+        self.assertEqual(local_src.template, "https://localhost:8443/tiles/{z}/{x}/{y}.pbf")
 
         good_tj = json.dumps({"tiles": ["https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf"], "maxzoom": 14}).encode("utf-8")
         with mock.patch.object(pb, "urlopen", return_value=_FakeTileJsonResp(good_tj)):
@@ -2662,6 +2666,149 @@ class TestWave2AuditFixes(unittest.TestCase):
                 "reverses_event_id": "dep-2",
                 "source": "manual",
             }], base_currency="CNY", expected_trip_id="trp_p1_12")
+
+    def test_p1_12_third_currency_refund_per_expense_original_netting(self) -> None:
+        from decimal import Decimal
+        import openpyxl
+        from extras_export import _compute_confirmed_unpaid, export_xlsx
+        from ledger import apply_merge_ledger, load_ledger, summarize_ledger
+
+        trip = {
+            "trip_id": "trp_p1_12_usd",
+            "title": "P1-12 Third-Currency Refund Netting",
+            "region": "Japan",
+            "tax_fx_rules": {"base_currency": "CNY", "local_currency": "JPY", "fx_rate": "0.05"},
+            "budget": {"currency": "CNY", "items": [{"category": "住宿", "amount": 500}]},
+            "stays": [{
+                "id": "stay-jpy",
+                "name": "Tokyo Hostel",
+                "status": "已确认 · 到店付",
+                "payment_state": "pay_at_property",
+                "amount_minor": 10000,
+                "currency": "JPY",
+            }],
+        }
+
+        # 1. Exact Astra R2 P1-12 repro:
+        #    10,000 JPY @ 0.05 (= 500 CNY) stay;
+        #    pay 50 USD @ 7 (+350 CNY), full refund 50 USD @ 6 (-300 CNY), then pay 1 USD @ 7 (+7 CNY).
+        #    Refunded 50 USD FX spread (+50 CNY) MUST NOT reduce unpaid balance -> exact 493.00 CNY (NOT 443.00!).
+        d1 = self.tmp / "trip-usd-full-ref"
+        d1.mkdir()
+        apply_merge_ledger(d1, [
+            {
+                "event_id": "usd-e1",
+                "ts": "2027-04-01T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 5000,
+                "currency": "USD",
+                "fx_to_base": "7",
+                "category": "住宿",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "usd-r1",
+                "ts": "2027-04-02T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 5000,
+                "currency": "USD",
+                "fx_to_base": "6",
+                "category": "住宿",
+                "reverses_event_id": "usd-e1",
+                "source": "manual",
+            },
+            {
+                "event_id": "usd-e2",
+                "ts": "2027-04-03T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 100,
+                "currency": "USD",
+                "fx_to_base": "7",
+                "category": "住宿",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+        ], base_currency="CNY", expected_trip_id="trp_p1_12_usd")
+        sum1 = summarize_ledger(load_ledger(d1), trip=trip)
+        unpaid1 = _compute_confirmed_unpaid(trip, "CNY", sum1)
+        self.assertEqual(unpaid1["known_base_minor"], 49300)
+        self.assertEqual(unpaid1["known_count"], 1)
+        wb1 = openpyxl.load_workbook(export_xlsx(trip, self.tmp / "p1_12_usd.xlsx", ledger_summary=sum1))
+        rows1 = {r[0].value: r for r in wb1["预算明细"].iter_rows() if r[0].value}
+        self.assertEqual(Decimal(str(rows1["已确认到店待付"][1].value)), Decimal("493.00"))
+
+        # 2. Partial third-currency refund with FX drift:
+        #    pay 50 USD @ 7 (+350 CNY), refund 30 USD @ 6 (-180 CNY) -> unrefunded 20 USD @ 7 = 140 CNY -> unpaid 360.00 CNY
+        d2 = self.tmp / "trip-usd-partial-ref"
+        d2.mkdir()
+        apply_merge_ledger(d2, [
+            {
+                "event_id": "usd-p1",
+                "ts": "2027-04-01T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 5000,
+                "currency": "USD",
+                "fx_to_base": "7",
+                "category": "住宿",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "usd-pr1",
+                "ts": "2027-04-02T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 3000,
+                "currency": "USD",
+                "fx_to_base": "6",
+                "category": "住宿",
+                "reverses_event_id": "usd-p1",
+                "source": "manual",
+            },
+        ], base_currency="CNY", expected_trip_id="trp_p1_12_usd")
+        unpaid2 = _compute_confirmed_unpaid(trip, "CNY", summarize_ledger(load_ledger(d2), trip=trip))
+        self.assertEqual(unpaid2["known_base_minor"], 36000)
+
+        # 3. Multiple split refunds reversing same third-currency expense -> 0 USD unrefunded -> full 500.00 CNY unpaid
+        d3 = self.tmp / "trip-usd-split-ref"
+        d3.mkdir()
+        apply_merge_ledger(d3, [
+            {
+                "event_id": "usd-s1",
+                "ts": "2027-04-01T10:00:00+08:00",
+                "kind": "expense",
+                "amount_minor": 5000,
+                "currency": "USD",
+                "fx_to_base": "7",
+                "category": "住宿",
+                "linked_entity_id": "stay-jpy",
+                "source": "manual",
+            },
+            {
+                "event_id": "usd-sr1",
+                "ts": "2027-04-02T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 2000,
+                "currency": "USD",
+                "fx_to_base": "6",
+                "category": "住宿",
+                "reverses_event_id": "usd-s1",
+                "source": "manual",
+            },
+            {
+                "event_id": "usd-sr2",
+                "ts": "2027-04-03T10:00:00+08:00",
+                "kind": "refund",
+                "amount_minor": 3000,
+                "currency": "USD",
+                "fx_to_base": "5",
+                "category": "住宿",
+                "reverses_event_id": "usd-s1",
+                "source": "manual",
+            },
+        ], base_currency="CNY", expected_trip_id="trp_p1_12_usd")
+        unpaid3 = _compute_confirmed_unpaid(trip, "CNY", summarize_ledger(load_ledger(d3), trip=trip))
+        self.assertEqual(unpaid3["known_base_minor"], 50000)
 
     def test_p1_13_iana_zoneinfo_first_etc_gmt_plus_5_and_hybrid_garbage_rejected(self) -> None:
         from datetime import datetime, timedelta, timezone
