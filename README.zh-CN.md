@@ -7,7 +7,7 @@
 *不用搭服务器，不怕国外没信号，告别出发前翻不完的攻略收藏夹和聊天记录。让 AI 帮你核对好营业时间、挑好顺路美食、备齐离线地图与伴手礼图鉴，生成一份揣在手机里的精致旅行手册——把精力留给风景本身。*
 
 [![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
-[![版本](https://img.shields.io/badge/release-v1.2.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
+[![版本](https://img.shields.io/badge/release-v1.2.1-137554.svg)](https://github.com/suirinx/pockettrip/releases)
 [![协议: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![纯离线](https://img.shields.io/badge/离线体验-100%25%20单文件%20HTML-137554.svg)](#核心亮点)

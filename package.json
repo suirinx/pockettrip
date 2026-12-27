@@ -1,6 +1,6 @@
 {
   "name": "pockettrip-renderer",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Local Playwright-core bridge using system Chrome/Edge for deterministic PDF and PNG rendering",
   "dependencies": {

@@ -25,6 +25,7 @@ UNIT_TARGETS: tuple[str, ...] = (
     "test_io_primitives.EtaTests",
     "test_io_primitives.TripIdentityTests",
     "test_io_primitives.PublicUrlSanitizerTests",
+    "test_url_boundaries.UrlBoundaryGoldenTests",
     "test_ledger.TestLedgerMoney",
     "test_ledger.TestTaxFxRules",
     "test_ledger.TestHandbookDrawer",

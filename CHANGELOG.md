@@ -4,6 +4,14 @@ All notable changes to PocketTrip are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-28
+
+> 中文摘要：将 URL 边界扫描重构为独立模块 `url_boundary.py`（候选正则快路径 + 清晰边界规则，URL 拆分继续交给 `urllib.parse`），补齐 42 组参数化金标准测试表，行为与 `v1.2.0` 逐字节一致。
+
+### Changed
+- Extracted URL token boundary detection from `boundary.py` into a dedicated `scripts/url_boundary.py` module using a single candidate-span regex fast path plus focused delimiter/trimming helpers (`urllib.parse.urlsplit` / `urlunsplit` continue handling all URL parsing and component splitting).
+- Added a 42-case parameterized golden-table test suite (`tests/test_url_boundaries.py`, included in `--tier unit`) verified 100% identical to `v1.2.0` across synthetic edge cases, demo strings, 100,000+ differential fuzz cases, and bit-for-bit identical HTML SHA-256 hashes on all 3 demo handbooks.
+
 ## [1.2.0] - 2026-12-28
 
 > 中文摘要：新增 CLI 行程名简写（如 `pockettrip status demo-minimal-1d`）、升级 GitHub Actions 至 Node 24 原生主版本并补齐 CHANGELOG/README、修复 v1.1.0 审计发现的 URL 查询参数尾段泄露/中文正文误吞及若干边角 Bug。

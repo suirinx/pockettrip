@@ -9,7 +9,7 @@
 <sub>🇨🇳 把一整趟旅行装进一个离线网页，装进口袋轻装出发（零服务器 · 飞行模式可用 · 离线地图 · 美食单选 · 机酒真实总价对比 · 原生支持中英双语界面）</sub>
 
 [![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.2.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
+[![Release](https://img.shields.io/badge/release-v1.2.1-137554.svg)](https://github.com/suirinx/pockettrip/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![Offline First](https://img.shields.io/badge/Offline-100%25%20Single%20HTML-137554.svg)](#why-pockettrip)
