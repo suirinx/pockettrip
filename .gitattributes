@@ -3,6 +3,14 @@
 *.jpg binary
 *.jpeg binary
 *.webp binary
+*.gif binary
+*.ico binary
+*.avif binary
+*.woff binary
 *.woff2 binary
+*.ttf binary
+*.otf binary
 *.pdf binary
 *.xlsx binary
+*.mp4 binary
+*.zip binary

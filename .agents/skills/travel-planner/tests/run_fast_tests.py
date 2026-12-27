@@ -48,7 +48,9 @@ def main(argv: list[str] | None = None) -> int:
         help="unit=fast read-only unit classes (no writes/subprocesses) | integration=default fast suite | full=all test_*.py",
     )
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose unittest output")
-    args = parser.parse_args(argv)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        print(f"[WARN] run_fast_tests.py ignoring unrecognized options: {' '.join(unknown)}", file=sys.stderr)
 
     for p in (str(SCRIPTS_DIR), str(TESTS_DIR)):
         if p not in sys.path:

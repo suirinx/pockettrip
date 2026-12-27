@@ -104,7 +104,12 @@ def load_palettes(
                 pid = str(raw_pid or "").strip()
                 if not pid or pid == "default" or not isinstance(raw_spec, dict):
                     continue
-                merged = dict(palettes.get(pid) or fallback_spec)
+                # Case-insensitive identity: a local ``Editorial`` overrides the built-in ``editorial``.
+                same_key = next((k for k in palettes if k.casefold() == pid.casefold()), None)
+                base_spec = palettes.pop(same_key) if same_key is not None else None
+                if same_key is not None and same_key == default_id:
+                    default_id = pid
+                merged = dict(base_spec or fallback_spec)
                 ov_warns: list[str] = []
                 safe_fields = sanitize_theme_override(
                     {k: v for k, v in raw_spec.items() if k != "keywords"},
@@ -121,8 +126,10 @@ def load_palettes(
                 merged["_custom"] = True
                 palettes[pid] = merged
             loc_def = raw_local.get("default")
-            if isinstance(loc_def, str) and loc_def.strip() in palettes:
-                default_id = loc_def.strip()
+            if isinstance(loc_def, str) and loc_def.strip():
+                def_key = next((k for k in palettes if k.casefold() == loc_def.strip().casefold()), None)
+                if def_key is not None:
+                    default_id = def_key
         elif raw_local is not None and warnings is not None:
             warnings.append(f"本地主题扩展 {LOCAL_PALETTES_FILENAME} 根节点须为对象（已回退内置主题）。")
 

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pockettrip"
-version = "1.1.0"
+version = "1.2.0"
 description = "PocketTrip — Pack your entire trip into one gorgeous offline HTML file, with AI planning, offline maps, curated food picks, and zero roaming stress"
 requires-python = ">=3.12"
 dependencies = [

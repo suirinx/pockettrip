@@ -17,8 +17,11 @@
 .day-bar-acts .chip-btn.active {
   background: var(--matcha); color: var(--on-accent); border-color: transparent;
 }
-ol.timeline.filter-pending-only > .tl-item.visited,
-ol.timeline.filter-pending-only > .done-group-bar { display: none; }
+/* Screen-only: a full print always includes completed stops, even if the pending filter was used. */
+@media screen {
+  ol.timeline.filter-pending-only > .tl-item.visited,
+  ol.timeline.filter-pending-only > .done-group-bar { display: none; }
+}
 .day-pending-empty { margin-top: 8px; }
 
 .search-filter-bar {

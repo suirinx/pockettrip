@@ -727,6 +727,7 @@ def _read_cached_encoded_image(
     expected_fmt: str,
     *,
     allow_cache: bool = False,
+    expected_size: tuple[int, int] | None = None,
 ) -> bytes | None:
     try:
         webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=False)
@@ -752,6 +753,8 @@ def _read_cached_encoded_image(
                 return None
             im.load()
             if im.size[0] <= 0 or im.size[1] <= 0 or _has_unstripped_metadata(im):
+                return None
+            if expected_size is not None and im.size != expected_size:
                 return None
         return data
     except (BoundaryError, OSError, Exception):
@@ -820,17 +823,44 @@ def encode_art_data_uri(
         out_mime = "image/webp"
         ext = "webp"
 
+    _WEBP_MAX_DIM = 16383
+
+    def _compute_art_target_size(src_w: int, src_h: int) -> tuple[int, int]:
+        tw, th = int(src_w), int(src_h)
+        if art_max_w is not None and tw > art_max_w:
+            th = max(1, round(th * (art_max_w / tw)))
+            tw = int(art_max_w)
+        if out_fmt == "WEBP" and (tw > _WEBP_MAX_DIM or th > _WEBP_MAX_DIM):
+            scale = min(_WEBP_MAX_DIM / max(1, tw), _WEBP_MAX_DIM / max(1, th))
+            tw = max(1, min(_WEBP_MAX_DIM, round(tw * scale)))
+            th = max(1, min(_WEBP_MAX_DIM, round(th * scale)))
+        return tw, th
+
+    expected_art_size: tuple[int, int] | None = None
+    try:
+        with Image.open(BytesIO(data)) as _hdr:
+            if _hdr.size[0] > 0 and _hdr.size[1] > 0:
+                expected_art_size = _compute_art_target_size(_hdr.size[0], _hdr.size[1])
+    except Exception:
+        expected_art_size = None
+
     cache_k = webp_cache_key(
         src_sha,
         f"art_{mq}_{out_fmt.lower()}",
-        int(art_max_w or 0),
-        0,
+        int(expected_art_size[0] if expected_art_size else (art_max_w or 0)),
+        int(expected_art_size[1] if expected_art_size else 0),
         quality=art_q,
         method=4,
     )
     cache_fname = f"art-{cache_k}.{ext}"
     if use_cache:
-        cached = _read_cached_encoded_image(trip_dir, cache_fname, out_fmt, allow_cache=allow_cache)
+        cached = _read_cached_encoded_image(
+            trip_dir,
+            cache_fname,
+            out_fmt,
+            allow_cache=allow_cache,
+            expected_size=expected_art_size,
+        )
         if cached is not None:
             return f"data:{out_mime};base64," + base64.b64encode(cached).decode("ascii")
 
@@ -848,9 +878,9 @@ def encode_art_data_uri(
             else:
                 _src = _im
             clean = Image.frombytes(mode, _src.size, _src.tobytes())
-            if art_max_w is not None and clean.size[0] > art_max_w:
-                new_h = max(1, round(clean.size[1] * (art_max_w / clean.size[0])))
-                clean = clean.resize((int(art_max_w), new_h), Image.Resampling.LANCZOS)
+            tgt_size = _compute_art_target_size(clean.size[0], clean.size[1])
+            if tgt_size != clean.size:
+                clean = clean.resize(tgt_size, Image.Resampling.LANCZOS)
             buf = BytesIO()
             if out_fmt == "WEBP":
                 clean.save(buf, format="WEBP", quality=art_q, method=4)
@@ -903,8 +933,10 @@ def poster_data_uri(
                 cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache, expected_size=(w, h))
                 if cached is not None:
                     return "data:image/webp;base64," + base64.b64encode(cached).decode("ascii"), w, h
-            rgb = im.convert("RGB")
-            clean_rgb = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+            has_alpha = "A" in im.getbands() or (im.mode == "P" and "transparency" in im.info)
+            clean_mode = "RGBA" if has_alpha else "RGB"
+            conv = im.convert(clean_mode)
+            clean_rgb = Image.frombytes(clean_mode, conv.size, conv.tobytes())
             if (w, h) != (orig_w, orig_h):
                 clean_rgb = clean_rgb.resize((w, h), Image.Resampling.LANCZOS)
             buf = BytesIO()
@@ -914,7 +946,7 @@ def poster_data_uri(
             _write_cached_webp(trip_dir, key, webp_bytes, allow_cache=allow_cache)
         return "data:image/webp;base64," + base64.b64encode(webp_bytes).decode("ascii"), w, h
     except Exception:
-        # WebP encoding fallback: emit metadata-stripped PNG and return its exact output dimensions!
+        # WebP encoding fallback: emit metadata-stripped PNG (preserving RGBA alpha when present) and exact dims.
         if clean_rgb is not None:
             try:
                 pbuf = BytesIO()
@@ -926,13 +958,18 @@ def poster_data_uri(
         try:
             with Image.open(BytesIO(raw)) as _im:
                 _im.load()
-                _rgb = _im.convert("RGB")
-                _clean = Image.frombytes("RGB", _rgb.size, _rgb.tobytes())
+                _has_alpha = "A" in _im.getbands() or (_im.mode == "P" and "transparency" in _im.info)
+                _mode = "RGBA" if _has_alpha else "RGB"
+                _conv = _im.convert(_mode)
+                _clean = Image.frombytes(_mode, _conv.size, _conv.tobytes())
                 pbuf = BytesIO()
                 _clean.save(pbuf, format="PNG")
                 return "data:image/png;base64," + base64.b64encode(pbuf.getvalue()).decode("ascii"), int(_clean.size[0]), int(_clean.size[1])
-        except Exception:
+        except Exception as _exc:
             # Fail-closed metadata boundary: never pass raw unstripped bytes into HTML when clean re-encoding fails.
+            import sys as _sys
+
+            print(f"[WARN] 海报图片无法安全剥离元数据并重编码，已跳过嵌入：{path.name} ({_exc})", file=_sys.stderr)
             fb_w, fb_h = (orig_w, orig_h) if got_orig_dims else (1280, 1600)
             if not got_orig_dims and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
                 ihdr_w, ihdr_h = struct.unpack(">II", raw[16:24])

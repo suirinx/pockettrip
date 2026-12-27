@@ -25,7 +25,7 @@ from handbook_media import (
 from handbook_prep import render_pass_breakeven_fold
 from schema_model import day_stay, format_day_date, stop_bookings
 from stop_policy import evaluate_stop_policy, is_en_lang
-from time_calc import compute_day_stop_instants, resolve_meal_window
+from time_calc import browser_zone_label, compute_day_stop_instants, resolve_meal_window
 from transit_calc import day_queue_margins
 
 
@@ -432,7 +432,7 @@ def render_day_pages(
                 more_html = f'<details class="stop-more" open><summary>{_ic("chevron-right", 13, "sum-chev")}<span>{more_label}</span></summary><div class="stop-more-body">{more_inner}</div></details>'
                 s_min = _hhmm_to_min(t_start)
                 e_min = _hhmm_to_min(t_end)
-                stop_zone = str(stop.get("zone") or day.get("zone") or "").strip()
+                stop_zone = browser_zone_label(stop.get("zone") or day.get("zone") or "")
                 inst = instant_by_idx.get(s_idx) or {}
                 s_utc = str(inst.get("start_utc") or "")
                 e_utc = str(inst.get("end_utc") or "")
@@ -814,7 +814,7 @@ def render_day_pages(
             if day.get("summary")
             else ""
         )
-        day_zone = str(day.get("zone") or "")
+        day_zone = browser_zone_label(day.get("zone") or "")
         day_date_iso = str(day.get("date") or "")
         stay_chip_raw = stay_obj.get("name") if stay_obj else (day.get("overnight") or "")
         stay_chip_short = _format_stay_label(stay_chip_raw, prefix_stay=False, lang=str(trip.get("lang") or "zh"))

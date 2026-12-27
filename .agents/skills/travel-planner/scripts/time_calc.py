@@ -162,6 +162,33 @@ def parse_timezone(value: Any, *, allow_iata: bool = True, allow_offset: bool = 
     return None
 
 
+def browser_zone_label(value: Any) -> str:
+    """Return a ``data-zone`` value the browser ``Intl`` API understands, without changing accepted inputs.
+
+    IANA names pass through as-is; IATA codes resolve to their airport IANA zone; whole-hour fixed
+    offsets (``UTC+9``, ``+09:00``) map to ``Etc/GMT-9`` (POSIX sign), other offsets to ``+HH:MM``.
+    Anything unresolvable is returned unchanged (identical to previous behaviour).
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    tz = parse_timezone(raw, allow_iata=True, allow_offset=True)
+    if isinstance(tz, ZoneInfo):
+        return tz.key
+    if isinstance(tz, timezone):
+        off = tz.utcoffset(None) or timedelta(0)
+        total = int(off.total_seconds() // 60)
+        if total == 0:
+            return "UTC"
+        if total % 60 == 0:
+            hours = total // 60
+            if -12 <= hours <= 14:
+                return f"Etc/GMT{'-' if hours > 0 else '+'}{abs(hours)}"
+        sign = "+" if total > 0 else "-"
+        return f"{sign}{abs(total) // 60:02d}:{abs(total) % 60:02d}"
+    return raw
+
+
 def resolve_tz_info(value: Any = None, *, iata: Any = None) -> tuple[tzinfo | None, str]:
     """Return (tzinfo_or_None, canonical_iana_name_or_empty)."""
     tz = parse_timezone(value, allow_iata=True) if value not in (None, "") else None

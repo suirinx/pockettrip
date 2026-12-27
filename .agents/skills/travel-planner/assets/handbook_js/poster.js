@@ -47,7 +47,8 @@
       const stage = document.querySelector(`.poster-stage[data-day-key="${dayKey}"]`);
       if (!stage) return;
       const thumb = stage.querySelector(`img[data-poster-thumb="${dayKey}"]`);
-      const thumbSrc = resolveMedia(sh.thumb_media_id || sh.map_thumb);
+      // HEAD c3c42d9 fell back to the current sheet's map when no separate thumbnail exists.
+      const thumbSrc = resolveMedia(sh.thumb_media_id || sh.map_thumb) || asset.mapSrc;
       const pageEl = stage.closest(".page");
       const isPageActive = Boolean(pageEl && pageEl.classList.contains("active"));
       if (thumb) {

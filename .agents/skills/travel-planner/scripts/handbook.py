@@ -267,6 +267,38 @@ def _clean_search_text(value: Any) -> str:
     return re.sub(r"\s{2,}", " ", txt).strip()
 
 
+def _extract_search_url_host(raw: Any) -> str:
+    """Extract only a bare hostname from a URL-only title (zero scheme/path/query/token)."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    m = _SEARCH_URL_START_RE.search(s)
+    if not m:
+        return ""
+    end = _scan_url_end(s, m.start(), scan_from=m.end())
+    tok = s[m.start():end]
+    if tok.startswith("//"):
+        tok = "https:" + tok
+    elif tok.lower().startswith("www."):
+        tok = "https://" + tok
+    try:
+        from urllib.parse import urlsplit as _us
+
+        host = (_us(tok).hostname or "").strip().lower()
+    except Exception:
+        return ""
+    if not host or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith(".local"):
+        return ""
+    return host
+
+
+def _search_title(raw: Any, fallback: str = "") -> str:
+    cleaned = _clean_search_text(raw)
+    if cleaned:
+        return cleaned
+    return _extract_search_url_host(raw) or fallback
+
+
 def _build_search_index(
     trip: dict[str, Any],
     days: list[dict[str, Any]],
@@ -279,23 +311,32 @@ def _build_search_index(
     for d_i, d in enumerate(days, 1):
         pid_d = f"day-{d_i}"
         for s_i, s in enumerate([x for x in (d.get("stops") or []) if isinstance(x, dict)], 1):
+            title = _search_title(s.get("name") or "")
             t_str = f"{s.get('start')}–{s.get('end')}" if (s.get("start") and s.get("end")) else str(s.get("start") or "")
             sub = _clean_search_text(" · ".join(filter(None, (t_str, str(s.get("subtitle") or ""), str(s.get("local") or "")))))
             hay = _clean_search_text(" ".join(str(s.get(k) or "") for k in ("name", "subtitle", "local", "highlight", "action", "deadline", "status"))).lower()
-            search_index.append({"kind": "stop", "tag": f"D{d_i} #{s_i}", "title": _clean_search_text(s.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"stop-d{d_i}-{s_i}"})
+            if title and title.lower() not in hay:
+                hay = f"{title.lower()} {hay}".strip()
+            search_index.append({"kind": "stop", "tag": f"D{d_i} #{s_i}", "title": title, "sub": sub, "hay": hay, "page": pid_d, "target": f"stop-d{d_i}-{s_i}"})
         for m_i, m in enumerate([x for x in (d.get("meals") or []) if isinstance(x, dict) and x.get("picks")], 1):
             valid_picks = [pk for pk in (m.get("picks") or []) if isinstance(pk, dict) and pk.get("name")]
             for p_i, pk in enumerate(valid_picks):
+                title = _search_title(pk.get("name") or "")
                 sub = _clean_search_text(" · ".join(filter(None, (str(m.get("time") or ""), str(pk.get("specialty") or ""), str(pk.get("price") or "")))))
                 hay = _clean_search_text(" ".join(str(v or "") for v in (pk.get("name"), pk.get("local"), pk.get("specialty"), pk.get("note"), m.get("area"), m.get("meal")))).lower()
+                if title and title.lower() not in hay:
+                    hay = f"{title.lower()} {hay}".strip()
                 meal_tag = _clean_search_text(m.get("meal") or ("Food" if en else "美食"))
-                search_index.append({"kind": "meal", "tag": f"D{d_i} {meal_tag}", "title": _clean_search_text(pk.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}", "pick_idx": str(p_i)})
+                search_index.append({"kind": "meal", "tag": f"D{d_i} {meal_tag}", "title": title, "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}", "pick_idx": str(p_i)})
         for a in [x for x in (d.get("alternatives") or []) if isinstance(x, dict)]:
+            title = _search_title(a.get("when") or "", "Plan B" if en else "备选方案")
             hay = _clean_search_text(" ".join(str(a.get(k) or "") for k in ("when", "replace", "route", "plan"))).lower()
+            if title and title.lower() not in hay:
+                hay = f"{title.lower()} {hay}".strip()
             search_index.append({
                 "kind": "alt",
                 "tag": f"D{d_i} {'Plan B' if en else '备选'}",
-                "title": _clean_search_text(a.get("when") or ("Plan B" if en else "备选方案")),
+                "title": title,
                 "sub": _clean_search_text(a.get("route") or a.get("plan") or ""),
                 "hay": hay,
                 "page": pid_d,
@@ -303,17 +344,26 @@ def _build_search_index(
             })
     for grp in shopping_catalog:
         for rec in grp["items"]:
+            title = _search_title(rec["name"])
             sub = _clean_search_text(" · ".join(filter(None, (rec["price"], rec["buy_at"], rec["local"]))))
             hay = _clean_search_text(" ".join(filter(None, (rec["name"], rec["local"], rec["category"], rec["tag"], rec["store"], rec["buy_at"], rec["clerk_note"], rec["note"], grp["area"])))).lower()
-            search_index.append({"kind": "shop", "tag": _clean_search_text(rec["category"] or ("Shopping" if en else "带回国")), "title": _clean_search_text(rec["name"]), "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
+            if title and title.lower() not in hay:
+                hay = f"{title.lower()} {hay}".strip()
+            search_index.append({"kind": "shop", "tag": _clean_search_text(rec["category"] or ("Shopping" if en else "带回国")), "title": title, "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
     for st in [x for x in (trip.get("stays") or []) if isinstance(x, dict)]:
+        title = _search_title(st.get("name") or "")
         sub = _clean_search_text(" · ".join(filter(None, (str(st.get("location") or ""), str(st.get("status") or "")))))
         hay = _clean_search_text(" ".join(str(st.get(k) or "") for k in ("name", "location", "access", "note"))).lower()
-        search_index.append({"kind": "prep", "tag": "Stay" if en else "住宿", "title": _clean_search_text(st.get("name") or ""), "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
+        if title and title.lower() not in hay:
+            hay = f"{title.lower()} {hay}".strip()
+        search_index.append({"kind": "prep", "tag": "Stay" if en else "住宿", "title": title, "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
     for b in bookings_list:
+        title = _search_title(b.get("name") or "")
         sub = _clean_search_text(" · ".join(filter(None, (str(b.get("when") or ""), str(b.get("status") or "")))))
         hay = _clean_search_text(" ".join(str(b.get(k) or "") for k in ("name", "when", "status", "action"))).lower()
-        search_index.append({"kind": "prep", "tag": "Booking" if en else "预约", "title": _clean_search_text(b.get("name") or ""), "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
+        if title and title.lower() not in hay:
+            hay = f"{title.lower()} {hay}".strip()
+        search_index.append({"kind": "prep", "tag": "Booking" if en else "预约", "title": title, "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
     if isinstance(trip.get("destination_brief"), dict):
         db = trip["destination_brief"]
         db_parts = [
@@ -710,7 +760,8 @@ def render_handbook(
 <noscript><style>.page{{display:block!important}}.mobile-bar,.fab-top,.search-trigger,.theme-btn,.poster-stage,.imap-shell,.done-compact-bar{{display:none!important}}.noscript-banner{{max-width:1160px;margin:12px auto 0;padding:12px 16px;border-radius:12px;background:#FFF4E5;border:1px solid #F2C98A;color:#6E3806;font-size:13px;line-height:1.55}}</style></noscript>
 </head>
 <body>
-__HB_ICON_SPRITE__
+"""
+    html_body = f"""
 <a href="#main-content" class="skip-link">跳到正文内容</a>
 <noscript><div class="noscript-banner" role="alert">{_e(noscript_msg)}</div></noscript>
 <header class="topbar">
@@ -822,8 +873,8 @@ __HB_ICON_SPRITE__
 """
     from handbook_media import render_icon_sprite
 
-    used_icons = set(re.findall(r'href="#hb-ic-([a-z0-9-]+)"', html)) | {
+    used_icons = set(re.findall(r'href="#hb-ic-([a-z0-9-]+)"', html_body)) | {
         "alert", "check", "chevron-down", "nav", "clock", "map", "pin",
     }
-    html = html.replace("__HB_ICON_SPRITE__", render_icon_sprite(used_icons), 1)
+    html = html + render_icon_sprite(used_icons) + html_body
     return localize_handbook_html(html, app_lang)

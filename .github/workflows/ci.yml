@@ -22,17 +22,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -42,10 +42,10 @@ jobs:
       - name: Sync Python dependencies
         run: uv sync --frozen
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
 
       - name: Install Node dependencies
@@ -100,3 +100,32 @@ jobs:
           .venv-wheel-smoke/bin/pockettrip --workspace "$TMP_WS" final trips/2027-08-smoke/trip.json --confirmed --html-only --decision "Wheel smoke"
           test -f "$TMP_WS/trips/2027-08-smoke/final/handbook.html"
           rm -rf dist-ci .venv-wheel-smoke "$TMP_WS"
+
+  node20-compat:
+    name: Node.js 20 Compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Syntax-check all JS & CJS scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in .agents/skills/travel-planner/assets/handbook_js/*.js .agents/skills/travel-planner/scripts/*.cjs; do
+            node --check "$f"
+          done
+
+      - name: Run frontend JS unit tests (Node 20)
+        run: node --test .agents/skills/travel-planner/tests/test_handbook_js.cjs

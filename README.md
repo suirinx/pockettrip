@@ -9,12 +9,12 @@
 <sub>🇨🇳 把一整趟旅行装进一个离线网页，装进口袋轻装出发（零服务器 · 飞行模式可用 · 离线地图 · 美食单选 · 机酒真实总价对比 · 原生支持中英双语界面）</sub>
 
 [![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-v1.0.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
+[![Release](https://img.shields.io/badge/release-v1.2.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![Offline First](https://img.shields.io/badge/Offline-100%25%20Single%20HTML-137554.svg)](#why-pockettrip)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [Live Demo (Pages)](https://suirinx.github.io/pockettrip/) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [AI Agents](docs/AGENT_COMPATIBILITY.md) · [Security & Privacy](SECURITY.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Live Demo (Pages)](https://suirinx.github.io/pockettrip/) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白使用指南 (ZH)](旅行工作流小白指南.md) · [AI Agents](docs/AGENT_COMPATIBILITY.md) · [Security & Privacy](SECURITY.md)
 
 </div>
 
@@ -37,6 +37,15 @@
 </p>
 
 > Built directly by PocketTrip's deterministic 1280px bilingual (`"lang": "en"` / `"zh"`) poster engine (`xhs_poster.py` + `atlas.py` + `shopping_poster.py` via `prepare-basemaps` → `final`). The right image illustrates a full 12-item editorial souvenir layout (the synthetic 4-day starter demo ships with 4 lightweight placeholder items). **Using Antigravity / Codex / Claude Code to generate shareable route posters?** Follow [`.agents/skills/travel-planner/references/xhs-poster-guide.md`](.agents/skills/travel-planner/references/xhs-poster-guide.md) — never hand-code ad-hoc HTML/SVG posters from scratch. *(Chinese previews are in [`README.zh-CN.md`](README.zh-CN.md).)*
+
+---
+
+## What's New (v1.2.0)
+
+- **Media quality presets (`--media-quality`)**: pass `--media-quality balanced` (~17% smaller) or `compact` (~35% smaller) to shrink single-file HTML handbooks while keeping standalone PNG posters lossless (default stays `original`).
+- **On-trip handbook UX**: one-tap navigation directly inside offline search results, **"Today"** quick-jump pill with automatic last-tab/scroll restore, one-tap **"Pending / Incomplete"** filter, multiline searchable **`field_notes`**, and dynamic themes (`assets/theme-palettes.json`, optional `theme-palettes.local.json`, per-trip `theme_override`).
+- **Faster builds & shorter CLI commands**: full art disk cache + SVG icon sprite + parallel poster pool (~40% faster warm `final`), plus trip-name shorthand (e.g. `pockettrip status demo-tokyo-yokohama-4d-en --brief` alongside full `trips/<slug>/trip.json` paths).
+- See full release notes in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -70,7 +79,7 @@ Most travel tools ask you to spin up a Docker stack, pay for a cloud subscriptio
 ### Prerequisites
 
 - **Python 3.12+** with [`uv`](https://docs.astral.sh/uv/) (enough by itself for `init`, `validate`, `status`, `inspect`, `draft --html-only`, `final --html-only`, `export-extras`, `serve`, `recheck`, `late`, `offers`, and `home`!)
-- **Node.js 20+** and local Chrome / Edge / Chromium *(optional — required for V1 PDF/PNG posters and 4-viewport headless Playwright `verify`)*
+- **Node.js 20+** *(CI-tested on Node 24 LTS and Node 20)* and local Chrome / Edge / Chromium *(optional — required for V1 PDF/PNG posters and 4-viewport headless Playwright `verify`)*
 
 ### 1. Install Dependencies
 

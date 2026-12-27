@@ -3079,3 +3079,87 @@ test("v1.1.0 Stage 2 Round 1 review regressions: viewPosKey isolation, legacy ex
   assert.match(appSrc, /syncFromHash[\s\S]*revealTargetElement\(targetEl\)/);
   assert.match(posterSrc, /delete\s+thumb\.dataset\.lazyPosterSrc;\s*delete\s+thumb\.dataset\.mediaId;\s*delete\s+thumb\.dataset\.mediaHydrated;/);
 });
+
+test("v1.2.0 Phase A: softer flight merge, unusable legacy overwrite, quota fallbacks, and search whitespace", async () => {
+  const tripPack = require(path.join(JS_DIR, "trip_pack.js"));
+  const search = require(path.join(JS_DIR, "search.js"));
+  const ledger = require(path.join(JS_DIR, "ledger.js"));
+
+  // 1) T1: compatible partial local flight record merges cleanly; genuine contradiction still vetoes
+  const _m1 = new Map();
+  const store1 = {
+    getItem: (k) => (_m1.has(k) ? _m1.get(k) : null),
+    setItem: (k, v) => { _m1.set(k, String(v)); },
+    removeItem: (k) => _m1.delete(k),
+  };
+  const keys1 = { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "fl" };
+  store1.setItem("fl", JSON.stringify({
+    f1: { flight_id: "f1", origin: "PVG" },
+    f2: { flight_id: "f2", origin: "PVG", destination: "HND" },
+    f3: "1",
+  }));
+  const pack1 = {
+    schema: "trip-pack/v1",
+    tripId: "trp_a",
+    flownFlights: [
+      { flight_id: "f1", origin: "PVG", destination: "HND", dep_date: "2027-05-01", flight_no: "NH968" },
+      { flight_id: "f2", origin: "PVG", destination: "KIX", dep_date: "2027-05-01", flight_no: "NH970" },
+      { flight_id: "f3", origin: "HND", destination: "PVG", dep_date: "2027-05-05", flight_no: "NH967" },
+    ],
+  };
+  const r1 = await tripPack.commitProgressRestoreLocked(store1, keys1, pack1, {
+    expectedTripId: "trp_a",
+    locks: null,
+  });
+  assert.equal(r1.ok, true);
+  const savedFl = JSON.parse(store1.getItem("fl"));
+  assert.equal(savedFl.f1.destination, "HND");
+  assert.equal(savedFl.f1.flight_no, "NH968");
+  assert.equal(savedFl.f2.destination, "HND"); // contradictory import kept local
+  assert.equal(r1.unresolved.flown.length, 1);
+  assert.equal(r1.unresolved.flown[0].flight_id, "f2");
+  assert.equal(r1.unresolved.flown[0].reason, "flight_snapshot_mismatch");
+  assert.equal(savedFl.f3.destination, "PVG"); // B3: unusable legacy "1" overwritten
+
+  // 2) B11: repeat bare-ID enrichment over existing `true` is best-effort under full storage
+  const rawMap = new Map([["fl", JSON.stringify({ f1: true })]]);
+  const fullStorage = {
+    getItem: (k) => (rawMap.has(k) ? rawMap.get(k) : null),
+    setItem: () => { throw new Error("QuotaExceededError"); },
+    removeItem: (k) => rawMap.delete(k),
+  };
+  const r2 = await tripPack.commitProgressRestoreLocked(fullStorage, keys1, {
+    schema: "trip-pack/v1",
+    tripId: "trp_a",
+    flownFlightIds: ["f1"],
+  }, {
+    expectedTripId: "trp_a",
+    locks: null,
+    resolveFlightKey: () => ({ ok: true, target: "f1", snapshot: { origin: "PVG", destination: "HND" } }),
+  });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.persistErrors.length, 0);
+
+  // 3) B11 FX quota fallback: when _migrated_from exceeds limit, compact rate still migrates
+  const fxMap = new Map([["travel:trp_old:solo-ledger:v1:fx", JSON.stringify({ rate: "0.05" })]]);
+  const tightFxStorage = {
+    getItem: (k) => (fxMap.has(k) ? fxMap.get(k) : null),
+    setItem: (k, v) => {
+      if (String(v).length > 25) throw new Error("QuotaExceededError");
+      fxMap.set(k, String(v));
+    },
+    removeItem: (k) => fxMap.delete(k),
+  };
+  const fxRes = ledger.migrateLedgerKeys(tightFxStorage, {
+    storageKey: "travel:trp_new:solo-ledger:v1",
+    legacyTripIds: ["trp_old"],
+    tripId: "trp_new",
+    baseCurrency: "CNY",
+  });
+  assert.equal(fxRes.fxMigrated, true);
+  assert.equal(JSON.parse(fxMap.get("travel:trp_new:solo-ledger:v1:fx")).rate, "0.05");
+
+  // 4) R1: whitespace-collapsed query matches collapsed index
+  const hits = search.filterSearchHits([{ title: "Gate B", hay: "gate b" }], "Gate   B", {});
+  assert.equal(hits.length, 1);
+});

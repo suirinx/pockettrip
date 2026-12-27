@@ -7,12 +7,12 @@
 *不用搭服务器，不怕国外没信号，告别出发前翻不完的攻略收藏夹和聊天记录。让 AI 帮你核对好营业时间、挑好顺路美食、备齐离线地图与伴手礼图鉴，生成一份揣在手机里的精致旅行手册——把精力留给风景本身。*
 
 [![CI](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml/badge.svg)](https://github.com/suirinx/pockettrip/actions/workflows/ci.yml)
-[![版本](https://img.shields.io/badge/release-v1.0.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
+[![版本](https://img.shields.io/badge/release-v1.2.0-137554.svg)](https://github.com/suirinx/pockettrip/releases)
 [![协议: MIT](https://img.shields.io/badge/License-MIT-D42E4C.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-186491.svg)](pyproject.toml)
 [![纯离线](https://img.shields.io/badge/离线体验-100%25%20单文件%20HTML-137554.svg)](#核心亮点)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · [在线试玩 Demo](https://suirinx.github.io/pockettrip/) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白一看就懂完整指南](旅行工作流小白指南.md) · [AI Agent 兼容指南](docs/AGENT_COMPATIBILITY.md) · [隐私与安全说明](SECURITY.md)
+[English](README.md) · [简体中文](README.zh-CN.md) · [更新日志](CHANGELOG.md) · [在线试玩 Demo](https://suirinx.github.io/pockettrip/) · [Beginner's Guide (EN)](BEGINNER_GUIDE.md) · [小白一看就懂完整指南](旅行工作流小白指南.md) · [AI Agent 兼容指南](docs/AGENT_COMPATIBILITY.md) · [隐私与安全说明](SECURITY.md)
 
 </div>
 
@@ -35,6 +35,15 @@
 </p>
 
 > 由内置 `xhs_poster.py` + `atlas.py` + `shopping_poster.py` 确定性渲染（`prepare-basemaps` → `final`），绝非手写拼图。右图展示 12 款完整编辑风伴手礼排版效果（4 日起步示范工程内置 4 款轻量占位商品）。**使用 Antigravity / Codex / Claude Code 复用出图时**，请先让 Agent 阅读 [小红书一图流出图指南](.agents/skills/travel-planner/references/xhs-poster-guide.md)。
+
+---
+
+## 最新版本亮点（v1.2.0）
+
+- **单文件体积分级（`--media-quality`）**：`final` 支持 `--media-quality balanced`（瘦身约 17%）与 `compact`（瘦身约 35%），独立 PNG 海报仍保持原图无损（默认维持 `original`）。
+- **路上高频体验升级**：离线搜索结果**一键直达导航**、顶部**「今日」一键跳转** + 自动记忆上次浏览页面与滚动位置、一键筛选**「未完成事项」**、多行可检索**现场笔记 `field_notes`**、以及动态主题配色（`assets/theme-palettes.json` + 可选 `theme-palettes.local.json` + 单行程 `theme_override`）。
+- **更快出稿与命令简写**：全画作磁盘缓存 + SVG 图标雪碧图 + 并发渲染池（热构建提速约 40%）；支持直接传行程名（如 `pockettrip status demo-tokyo-yokohama-4d --brief`，原有 `trips/<slug>/trip.json` 写法完全兼容）。
+- 完整变更历史见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ---
 
@@ -65,7 +74,7 @@
 
 ### 环境要求
 - **Python 3.12+** 与 [`uv`](https://docs.astral.sh/uv/)（仅装 Python 即可端到端跑通 `init` / `validate` / `status` / `inspect` / `draft --html-only` / `final --html-only` / `export-extras` / `serve` / 路上命令）
-- **Node.js 20+** 与本机 Chrome / Edge / Chromium *（可选——生成 V1 PDF/手绘海报与断网四视口 `verify` 时需要；Wheel 独立安装后可运行 `pockettrip setup-renderer --apply` 一键配置用户级渲染依赖）*
+- **Node.js 20+** *（CI 覆盖 Node 24 LTS 与 Node 20；可选——生成 V1 PDF/手绘海报与断网四视口 `verify` 时需要；Wheel 独立安装后可运行 `pockettrip setup-renderer --apply` 一键配置用户级渲染依赖）*
 
 ### 安装与体验示范行程
 

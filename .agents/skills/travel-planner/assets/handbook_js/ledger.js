@@ -591,6 +591,43 @@
     return baseRes;
   }
 
+  function _trySetLedgerState(storage, key, state) {
+    try {
+      const wr = storage.setItem(key, JSON.stringify(state));
+      return !(wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Returns a copy of ``state`` without optional migration metadata (``canon_parent_fp`` on excluded
+  // refund records), or null when there is nothing optional to drop. Used only as a quota fallback.
+  function _compactLedgerStateForQuota(state) {
+    const ms = state && state.migrated_sources;
+    if (!ms || typeof ms !== "object") return null;
+    let dropped = false;
+    const nextMs = {};
+    for (const [k, v] of Object.entries(ms)) {
+      if (!v || typeof v !== "object" || !v.excluded_events || typeof v.excluded_events !== "object") {
+        nextMs[k] = v;
+        continue;
+      }
+      const ex = {};
+      for (const [eid, entry] of Object.entries(v.excluded_events)) {
+        if (entry && typeof entry === "object" && Object.prototype.hasOwnProperty.call(entry, "canon_parent_fp")) {
+          const copy = Object.assign({}, entry);
+          delete copy.canon_parent_fp;
+          ex[eid] = copy;
+          dropped = true;
+        } else {
+          ex[eid] = entry;
+        }
+      }
+      nextMs[k] = Object.assign({}, v, { excluded_events: ex });
+    }
+    return dropped ? Object.assign({}, state, { migrated_sources: nextMs }) : null;
+  }
+
   function _attachLegacyDiagnostics(st, inspected) {
     if (!st || typeof st !== "object" || !inspected) return st;
     if (inspected.legacyBlocked) {
@@ -1020,6 +1057,12 @@
         }
         return Object.assign({}, res, { state: _attachLegacyDiagnostics(res.state, inspected), storageError: false });
       } catch (e) {
+        // Quota fallback: retry once without optional migration metadata (canon_parent_fp) so the
+        // user's new entry is still saved; excluded refunds are simply re-evaluated later.
+        const compact = _compactLedgerStateForQuota(res.state);
+        if (compact && _trySetLedgerState(storage, key, compact)) {
+          return Object.assign({}, res, { state: _attachLegacyDiagnostics(compact, inspected), storageError: false });
+        }
         return {
           ok: false,
           storageError: true,
@@ -1727,15 +1770,22 @@
           // so even if the separate :fx:migrated write hits quota, provenance remains recoverable.
           const chain = [...new Set([oldFxKey, ...oldFxMeta.migratedFrom])];
           const toWrite = Object.assign({}, validFxObj, { _migrated_from: chain });
-          try {
-            const wrFx = storage.setItem(canonicalFxKey, JSON.stringify(toWrite));
-            if (!(wrFx && typeof wrFx === "object" && (wrFx.ok === false || wrFx.persisted === false))) {
-              fxMigrated = true;
-              try {
-                storage.setItem(fxMigFlag, JSON.stringify({ v: 1, reset: false, migrated_from: chain }));
-              } catch (_) {}
-            }
-          } catch (_) {}
+          // Quota fallback: if the provenance-carrying value does not fit, persist the compact original
+          // rate object (HEAD c3c42d9 shape); the separate :fx:migrated marker still records provenance.
+          for (const candidate of [toWrite, validFxObj]) {
+            try {
+              const wrFx = storage.setItem(canonicalFxKey, JSON.stringify(candidate));
+              if (!(wrFx && typeof wrFx === "object" && (wrFx.ok === false || wrFx.persisted === false))) {
+                fxMigrated = true;
+                break;
+              }
+            } catch (_) {}
+          }
+          if (fxMigrated) {
+            try {
+              storage.setItem(fxMigFlag, JSON.stringify({ v: 1, reset: false, migrated_from: chain }));
+            } catch (_) {}
+          }
           break;
         } else if (!rawFx && (oldFxMeta.reset || oldFxMeta.migrated)) {
           // Successor explicitly reset its FX override (or migrated then cleared it): honor reset
@@ -1755,13 +1805,11 @@
     }
 
     if (merged.mergedEvents > 0 || merged.mergedDeleted > 0 || merged.migMetaChanged) {
-      try {
-        const wr = storage.setItem(canonicalKey, JSON.stringify(merged.state));
-        if (wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false)) {
+      if (!_trySetLedgerState(storage, canonicalKey, merged.state)) {
+        const compact = _compactLedgerStateForQuota(merged.state);
+        if (!(compact && _trySetLedgerState(storage, canonicalKey, compact))) {
           return { migrated: false, mergedEvents: 0, fxMigrated, conflicts: merged.conflicts || [] };
         }
-      } catch (_) {
-        return { migrated: false, mergedEvents: 0, fxMigrated, conflicts: merged.conflicts || [] };
       }
     }
     return {

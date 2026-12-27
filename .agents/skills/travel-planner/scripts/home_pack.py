@@ -507,10 +507,12 @@ def parse_home_pack(
 
     snapshots_by_fid: dict[str, dict[str, str]] = {}
     candidate_fids: list[str] = []
+    fid_source_rows: dict[str, list[str]] = {}
     for i, fid_raw in enumerate(raw_flown, 1):
         if not isinstance(fid_raw, str) or not fid_raw.strip():
             raise HomePackValidationError(f"flown_flight_ids[#{i}] 必须是非空字符串。")
         fid = fid_raw.strip()
+        fid_source_rows.setdefault(fid, []).append(f"flown_flight_ids[#{i}]")
         if fid not in candidate_fids:
             candidate_fids.append(fid)
 
@@ -544,8 +546,9 @@ def parse_home_pack(
         )
         prior_snap = snapshots_by_fid.get(fid)
         if prior_snap is not None and prior_snap != snap:
-            raise HomePackValidationError(f"回家包内同一航段 {_public_diag_fid(fid)} 存在冲突的实飞快照。")
+            raise HomePackValidationError(f"回家包内同一航段 {_public_diag_fid(fid)}（flown_flights[#{i}]）存在冲突的实飞快照。")
         snapshots_by_fid[fid] = snap
+        fid_source_rows.setdefault(fid, []).append(f"flown_flights[#{i}]")
         canon_fid = flight_aliases.get(fid, fid)
         prior_canon_snap = snapshots_by_canon_fid.get(canon_fid)
         if prior_canon_snap is not None and prior_canon_snap != snap:
@@ -562,13 +565,15 @@ def parse_home_pack(
     for raw_fid in candidate_fids:
         canonical_fid = flight_aliases.get(raw_fid, raw_fid)
         diag_fid = _public_diag_fid(raw_fid)
+        src_row = ", ".join(fid_source_rows.get(raw_fid) or [])
         f_meta = idx["flights"].get(canonical_fid)
         if f_meta is None:
-            unmatched["flown_flight_ids"].append({"flight_id": diag_fid, "reason": "当前行程中无此航段 ID"})
+            unmatched["flown_flight_ids"].append({"flight_id": diag_fid, "source_row": src_row, "reason": "当前行程中无此航段 ID"})
             continue
         if canonical_fid in conflicting_canon_fids:
             unmatched["flown_flight_ids"].append({
                 "flight_id": diag_fid,
+                "source_row": src_row,
                 "reason": "同一航段在不同别名下存在冲突实飞快照，已跳过归档，需重新确认实飞",
             })
             continue
@@ -579,6 +584,7 @@ def parse_home_pack(
             if snap != f_meta["snapshot"]:
                 unmatched["flown_flight_ids"].append({
                     "flight_id": diag_fid,
+                    "source_row": src_row,
                     "reason": "航段信息与当前行程不一致（起降机场/日期/航班号已变更），需重新确认实飞",
                 })
                 continue
@@ -590,6 +596,7 @@ def parse_home_pack(
             if revision_mismatch or (pack_rev is None and eff_trip_rev > 1):
                 unmatched["flown_flight_ids"].append({
                     "flight_id": diag_fid,
+                    "source_row": src_row,
                     "reason": "data_revision 已变化且旧回家包缺少航段快照，拒绝仅凭 flight_id 确认实飞",
                 })
                 continue

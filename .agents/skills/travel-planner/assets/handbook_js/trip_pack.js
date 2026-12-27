@@ -654,27 +654,51 @@
               !Array.isArray(v) &&
               (v.origin || v.destination || v.dep_date || v.flight_no || v.dep_iata || v.arr_iata || v.dep_local)
           );
+        const _FLIGHT_SNAP_FIELDS = ["origin", "destination", "dep_date", "flight_no"];
+        // Compare field by field: a field missing on either side is compatible; only two non-empty
+        // different values for the same field are a genuine route contradiction.
+        const _flightSnapRelation = (existingObj, incomingObj) => {
+          const ex = normFlightSnap(existingObj);
+          const inc = normFlightSnap(incomingObj);
+          let incomingAddsField = false;
+          for (const key of _FLIGHT_SNAP_FIELDS) {
+            if (ex[key] && inc[key] && ex[key] !== inc[key]) return "conflict";
+            if (!ex[key] && inc[key]) incomingAddsField = true;
+          }
+          return incomingAddsField ? "extends" : "same";
+        };
+        const _isPlainFlownObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+        let flConfirmApplied = 0;
         const applyFlightEntry = (targetFid, diagFid, incomingObj) => {
           const existingFlown = nextFlown[targetFid];
           const hasExistingRoute = _hasFlightRoute(existingFlown);
           const hasIncomingRoute = _hasFlightRoute(incomingObj);
           if (hasExistingRoute) {
             if (hasIncomingRoute) {
-              const exSig = JSON.stringify(normFlightSnap(existingFlown));
-              const inSig = JSON.stringify(normFlightSnap(incomingObj));
-              if (exSig !== inSig) {
+              const relation = _flightSnapRelation(existingFlown, incomingObj);
+              if (relation === "conflict") {
                 flUnresolved.push({ flight_id: diagFid, reason: "flight_snapshot_mismatch" });
                 rejectedSnapshotTargets.add(targetFid);
                 return false;
+              }
+              if (relation === "extends") {
+                // Compatible but incomplete local record: merge the missing route fields.
+                // If the local record lacked both (origin+destination) and flight_no, completing it is a real confirmation.
+                const exNorm = normFlightSnap(existingFlown);
+                const inNorm = normFlightSnap(incomingObj);
+                const existingComplete = Boolean(exNorm.origin && exNorm.destination && exNorm.dep_date && exNorm.flight_no);
+                const merged = Object.assign({}, incomingObj, existingFlown, { flight_id: targetFid });
+                for (const key of _FLIGHT_SNAP_FIELDS) merged[key] = exNorm[key] || inNorm[key];
+                nextFlown[targetFid] = merged;
+                flApplied++;
+                if (!existingComplete) flConfirmApplied++;
               }
             }
             coveredSnapshotTargets.add(targetFid);
             return true;
           }
-          const isUnboundExisting =
-            existingFlown === true ||
-            (Boolean(existingFlown) && typeof existingFlown === "object" && !Array.isArray(existingFlown) && !hasExistingRoute);
-          if (isUnboundExisting) {
+          if (existingFlown === true || _isPlainFlownObject(existingFlown)) {
+            // Valid unbound confirmation: binding a route snapshot is best-effort enrichment.
             if (hasIncomingRoute) {
               nextFlown[targetFid] = Object.assign({}, incomingObj, { flight_id: targetFid });
               flApplied++;
@@ -682,12 +706,11 @@
             coveredSnapshotTargets.add(targetFid);
             return true;
           }
-          if (!existingFlown) {
-            nextFlown[targetFid] = hasIncomingRoute
-              ? Object.assign({}, incomingObj, { flight_id: targetFid })
-              : true;
-            flApplied++;
-          }
+          // Missing, or a legacy value the checkbox cannot read ("1", 1, arrays, ...): apply the import
+          // as a real confirmation (HEAD c3c42d9 overwrote such values with the imported entry).
+          nextFlown[targetFid] = hasIncomingRoute ? Object.assign({}, incomingObj, { flight_id: targetFid }) : true;
+          flApplied++;
+          flConfirmApplied++;
           coveredSnapshotTargets.add(targetFid);
           return true;
         };
@@ -755,11 +778,21 @@
           applyFlightEntry(resolved.target, fid, resolved.snapshot || null);
         }
         if (flApplied > 0) {
-          liveFlown = nextFlown;
           if (flownSec.canPersist) {
-            if (_writeDurableMap(storage, k.flownKey, liveFlown, persistErrors) && pendingDeltas) {
-              delete pendingDeltas[k.flownKey];
+            // Route-binding enrichment of already-valid confirmations is best-effort: if storage is full,
+            // keep the previous (still valid) records instead of turning a repeat import into an error.
+            const flWriteErrors = [];
+            if (_writeDurableMap(storage, k.flownKey, nextFlown, flWriteErrors)) {
+              liveFlown = nextFlown;
+              if (pendingDeltas) delete pendingDeltas[k.flownKey];
+            } else if (flConfirmApplied > 0) {
+              liveFlown = nextFlown;
+              for (const e of flWriteErrors) persistErrors.push(e);
+            } else {
+              flApplied = 0;
             }
+          } else {
+            liveFlown = nextFlown;
           }
         }
       }

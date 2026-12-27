@@ -8,7 +8,8 @@
     const base = Array.isArray(searchIndex) ? searchIndex : [];
     const extra = Array.isArray(o.extraItems) ? o.extraItems : [];
     const combined = extra.length ? base.concat(extra) : base;
-    const kw = String(query || "").trim().toLowerCase();
+    // Collapse whitespace on both sides so queries match the whitespace-normalised index (and live notes).
+    const kw = String(query || "").trim().toLowerCase().replace(/\s+/g, " ");
     const pendingOnly = Boolean(o.pendingOnly);
     const isPending = typeof o.isItemPending === "function" ? o.isItemPending : null;
     const limit = Number.isFinite(o.limit) ? o.limit : (kw ? 24 : pendingOnly ? Infinity : 12);
@@ -16,7 +17,7 @@
     for (const it of combined) {
       if (!it || typeof it !== "object") continue;
       if (pendingOnly && isPending && !isPending(it)) continue;
-      if (kw && !String(it.hay || "").toLowerCase().includes(kw)) continue;
+      if (kw && !String(it.hay || "").toLowerCase().replace(/\s+/g, " ").includes(kw)) continue;
       out.push(it);
       if (out.length >= limit) break;
     }
