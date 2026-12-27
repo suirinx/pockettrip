@@ -1,0 +1,168 @@
+__FONT_CSS__
+:root {
+  color-scheme: light;
+  --bg: #F6FAF8;
+  --surface: #FFFFFF;
+  --surface-2: #EEF5F1;
+  --surface-hover: #F2F8F5;
+  --ink: #1D2925;
+  --ink-2: #4A5B54;
+  --muted: #5A6C64;
+  --border: rgba(25, 65, 50, 0.09);
+  --border-strong: rgba(25, 65, 50, 0.17);
+  --hairline: rgba(25, 65, 50, 0.08);
+  --primary: __PRIMARY__;
+  --accent: __ACCENT__;
+  --matcha: #137554;
+  --matcha-deep: #0E6044;
+  --matcha-soft: #E6F5EE;
+  --matcha-border: rgba(19, 117, 84, 0.24);
+  --on-accent: #FFFFFF;
+  --on-coral: #FFFFFF;
+  --coral: #D42E4C;
+  --coral-hover: #BE2340;
+  --coral-soft: #FFF5F7;
+  --coral-border: rgba(212, 46, 76, 0.24);
+  --btn-primary: #137554;
+  --btn-primary-fg: #FFFFFF;
+  --primary-soft: #E6F5EE;
+  --accent-soft: #FFF5F7;
+  --accent-border: rgba(212, 46, 76, 0.24);
+  --danger: #C52743;
+  --meal: #D42E4C;
+  --meal-soft: #FFF7F8;
+  --meal-border: rgba(212, 46, 76, 0.22);
+  --price: #994E0C;
+  --price-soft: #FFF5E8;
+  --done: #137554;
+  --done-soft: #E6F5EE;
+  --done-border: rgba(19, 117, 84, 0.28);
+  --opt: #186491;
+  --opt-soft: #ECF6FC;
+  --opt-border: rgba(24, 100, 145, 0.30);
+  --spine: rgba(19, 117, 84, 0.26);
+  --next-grad: linear-gradient(135deg, #137554 0%, #1B8762 100%);
+  --next-done-grad: linear-gradient(135deg, #D42E4C 0%, #E0584B 100%);
+  --shadow-card: 0 2px 10px rgba(20, 52, 40, 0.04), 0 1px 2px rgba(20, 52, 40, 0.03);
+  --shadow-lift: 0 10px 28px rgba(20, 52, 40, 0.08), 0 2px 6px rgba(20, 52, 40, 0.04);
+  --shadow-next: 0 10px 26px rgba(18, 42, 34, 0.14);
+  --shadow-overlay: 0 28px 72px rgba(14, 30, 24, 0.36);
+  --topbar-bg: rgba(255, 255, 255, 0.88);
+  --dock-bg: rgba(255, 255, 255, 0.94);
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 22px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --display: "Figtree", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  --sans: "Figtree", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", "Cascadia Mono", ui-monospace, monospace;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F1513;
+  --surface: #17201D;
+  --surface-2: #202C28;
+  --surface-hover: #25332E;
+  --ink: #F2F7F5;
+  --ink-2: #C2D1CB;
+  --muted: #93A69E;
+  --border: rgba(220, 242, 232, 0.10);
+  --border-strong: rgba(220, 242, 232, 0.20);
+  --hairline: rgba(220, 242, 232, 0.08);
+  --matcha: #35BE8E;
+  --matcha-deep: #29A87B;
+  --matcha-soft: rgba(53, 190, 142, 0.14);
+  --matcha-border: rgba(53, 190, 142, 0.30);
+  --on-accent: #0D1A15;
+  --on-coral: #1C0A0E;
+  --coral: #FF6B81;
+  --coral-hover: #FF526C;
+  --coral-soft: rgba(255, 107, 129, 0.15);
+  --coral-border: rgba(255, 107, 129, 0.32);
+  --btn-primary: #35BE8E;
+  --btn-primary-fg: #0D1A15;
+  --primary-soft: rgba(53, 190, 142, 0.14);
+  --accent-soft: rgba(255, 107, 129, 0.15);
+  --accent-border: rgba(255, 107, 129, 0.32);
+  --danger: #FF7A8E;
+  --meal: #FF7A8E;
+  --meal-soft: rgba(255, 107, 129, 0.12);
+  --meal-border: rgba(255, 107, 129, 0.28);
+  --price: #F5B258;
+  --price-soft: rgba(245, 178, 88, 0.14);
+  --done: #35BE8E;
+  --done-soft: rgba(53, 190, 142, 0.14);
+  --done-border: rgba(53, 190, 142, 0.30);
+  --opt: #6BC0F2;
+  --opt-soft: rgba(107, 192, 242, 0.14);
+  --opt-border: rgba(107, 192, 242, 0.32);
+  --spine: rgba(53, 190, 142, 0.30);
+  --next-grad: linear-gradient(135deg, #176F51 0%, #22926C 100%);
+  --next-done-grad: linear-gradient(135deg, #B8354B 0%, #D95B4A 100%);
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.24);
+  --shadow-lift: 0 12px 28px rgba(0, 0, 0, 0.38);
+  --shadow-next: 0 12px 30px rgba(0, 0, 0, 0.38);
+  --topbar-bg: rgba(15, 21, 19, 0.88);
+  --dock-bg: rgba(23, 32, 29, 0.94);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+.skip-link {
+  position: fixed; left: 16px; top: 14px; z-index: 3000;
+  transform: translateY(-200%);
+  background: var(--matcha); color: var(--on-accent);
+  padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
+  text-decoration: none; transition: transform 160ms var(--ease);
+}
+.skip-link:focus-visible { transform: translateY(0); }
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 118px;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.62;
+  overflow-x: clip;
+  caret-color: var(--matcha);
+  -webkit-font-smoothing: antialiased;
+  padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  transition: background-color 200ms var(--ease), color 200ms var(--ease);
+}
+::selection { background: rgba(19, 117, 84, 0.18); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--matcha); outline-offset: 2px; border-radius: 8px; }
+.next-up-bar :focus-visible, .plb-clerk-card :focus-visible { outline-color: #FFFFFF; }
+.notice-summary:focus-visible,
+.hero-summary-fold summary:focus-visible,
+.fold-card summary:focus-visible,
+.sc-photo-btn:focus-visible,
+.th-photo:focus-visible,
+.im-top-btn:focus-visible { outline-offset: -2px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+button, a, summary, label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ic { flex: none; display: inline-block; vertical-align: middle; }
+.page, .sec-block, .tl-item, .shop-section, .takehome-recap, .fold-card, .shop-card, #main-content {
+  scroll-margin-top: 118px;
+}
+

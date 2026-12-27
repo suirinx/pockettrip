@@ -270,6 +270,8 @@ def render_day_pages(
     trip_dir: Path | None = None,
     allow_cache: bool = False,
     embed_posters: str = "both",
+    media_quality: str = "original",
+    use_cache: bool = True,
 ) -> tuple[list[str], dict[str, list[dict[str, Any]]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Render all Day 1..N sections, poster payloads, interactive map payloads, and bypass metadata."""
     day_pages: list[str] = []
@@ -309,6 +311,8 @@ def render_day_pages(
             allow_cache=allow_cache,
             lang=str(trip.get("lang") or "zh"),
             embed_posters=embed_posters,
+            media_quality=media_quality,
+            use_cache=use_cache,
         )
         posters_payload[f"day-{idx}"] = sheets_for_day
 
@@ -875,6 +879,7 @@ def render_day_pages(
                 </div>
                 <div class="day-bar-acts">
                   <button type="button" class="chip-btn accent-soft" data-jump-now="day-{idx}" title="按当地当前时刻定位">{_ic("clock", 13)}<span>现在</span></button>
+                  <button type="button" class="chip-btn" data-filter-pending="day-{idx}" aria-pressed="false">仅看未完成</button>
                   <button type="button" class="chip-btn" data-toggle-cards="day-{idx}">紧凑速览</button>
                   <button type="button" class="chip-btn" data-expand-all-done="day-{idx}" hidden>展开已打卡</button>
                 </div>
@@ -883,6 +888,7 @@ def render_day_pages(
 
               <h2 class="sr-only">本日执行时间轴</h2>
               <ol class="timeline" id="d{idx}-timeline" data-day-timeline="day-{idx}">{"".join(timeline_html_items)}</ol>
+              <div class="empty-state day-pending-empty" data-pending-empty="day-{idx}" hidden>本日事项已全部完成</div>
               {take_home_end_html}
               {alt_html}
               {f'<h2 class="sr-only">住宿与当日提醒</h2><div class="day-foot-cards" id="d{idx}-foot">{stay_card_html}{notes_html}</div>' if (stay_card_html or notes_html) else ''}

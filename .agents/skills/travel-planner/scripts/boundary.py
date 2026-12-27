@@ -983,8 +983,125 @@ _MIXED_CODE_RE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]{5,}$")
 _LONG_DIGITS_RE = re.compile(r"^\d{5,}$")
 _UPPER_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_-]{5,}$")
 _LOCAL_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
-_PUBLIC_TEXT_URL_RE = re.compile(r"https?://[^\s<>\"'`）】\]，；。！？]+", re.I)
+_PUBLIC_TEXT_URL_START_RE = re.compile(r"https?://", re.I)
 _TRAILING_URL_PUNCT = ".,;:!?"
+# Exact HEAD stop set: only ASCII angle/double-quote/backtick and CJK closing/sentence punctuation.
+# Never unconditionally stop on U+2019 `’` (King’s_Cross), fullwidth colon `：` (１２：３０),
+# ideographic comma `、` (东京、横浜), fullwidth digits `２`, or halfwidth katakana `ﾄｳｷｮｳ`.
+_URL_STOP_CHARS = frozenset('<>"`）】，；。！？')
+_WRAPPED_APOS_NEXT_CHARS = frozenset("_-~%")
+_UNWRAPPED_APOS_NEXT_CHARS = frozenset("_-~/%&?=#+.")
+_ITEM_SEP_BEFORE_QUOTE = frozenset(",;/+&|-")
+
+
+def _is_cjk_prose_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x3040 <= cp <= 0x30FF
+        or 0x3400 <= cp <= 0x4DBF
+        or 0x4E00 <= cp <= 0x9FFF
+        or 0xAC00 <= cp <= 0xD7AF
+        or 0xF900 <= cp <= 0xFAFF
+    )
+
+
+def _is_internal_apos_next(ch: str, *, wrapped: bool) -> bool:
+    if ch.isalnum() and not _is_cjk_prose_char(ch):
+        return True
+    allowed = _WRAPPED_APOS_NEXT_CHARS if wrapped else _UNWRAPPED_APOS_NEXT_CHARS
+    return ch in allowed
+
+
+def _scan_url_end(text: str, start: int, *, scan_from: int | None = None) -> int:
+    """Scan the exact end index of a URL token starting at ``start``.
+
+    Preserves HEAD's public-text URL boundary semantics while adding balanced
+    brackets/parens (``[2001:db8::1]``, ``?order[id]=1``, ``?items[]=a``, ``(wiki)``)
+    and distinguishing wrapping quotes (``'url'/'label'``, ``'url'+'label'``,
+    ``'url','label'``, ``'url'后...``, ``‘url’后...``) from internal apostrophes
+    (``St_John's?q=东京&ref=1``, ``King’s_Cross?ref=1``, ``L’Île-Rousse?ref=1``).
+    """
+    n = len(text)
+    wrapped_sq = start > 0 and text[start - 1] == "'"
+    wrapped_curly_sq = start > 0 and text[start - 1] == "‘"
+    i = start if scan_from is None else scan_from
+    sq_br = 0
+    paren = 0
+    for k in range(start, i):
+        ck = text[k]
+        if ck == "[":
+            sq_br += 1
+        elif ck == "]" and sq_br > 0:
+            sq_br -= 1
+        elif ck == "(":
+            paren += 1
+        elif ck == ")" and paren > 0:
+            paren -= 1
+    while i < n:
+        ch = text[i]
+        if ch.isspace() or ch in _URL_STOP_CHARS:
+            break
+        if ch == "[":
+            sq_br += 1
+        elif ch == "]":
+            if sq_br == 0:
+                break
+            sq_br -= 1
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            if paren == 0:
+                break
+            paren -= 1
+        elif (ch == "'" and wrapped_sq) or (ch == "’" and wrapped_curly_sq):
+            close_q = ch
+            open_q = "'" if close_q == "'" else "‘"
+            if i + 1 >= n or not _is_internal_apos_next(text[i + 1], wrapped=True):
+                break
+            has_later_q = False
+            j = i + 1
+            j_sq, j_pa = sq_br, paren
+            while j < n:
+                cj = text[j]
+                if cj.isspace() or cj in _URL_STOP_CHARS or cj in "{}":
+                    break
+                if cj == close_q:
+                    has_later_q = True
+                    break
+                if (
+                    cj in _ITEM_SEP_BEFORE_QUOTE
+                    and j + 1 < n
+                    and text[j + 1] == open_q
+                    and (open_q != close_q or j == i + 1)
+                ):
+                    break
+                if cj == "[":
+                    j_sq += 1
+                elif cj == "]":
+                    if j_sq == 0:
+                        break
+                    j_sq -= 1
+                elif cj == "(":
+                    j_pa += 1
+                elif cj == ")":
+                    if j_pa == 0:
+                        break
+                    j_pa -= 1
+                j += 1
+            if not has_later_q:
+                break
+        elif ch == "'":
+            if i + 1 >= n:
+                break
+            nx = text[i + 1]
+            if not _is_internal_apos_next(nx, wrapped=False):
+                break
+            if nx in _ITEM_SEP_BEFORE_QUOTE and i + 2 < n and text[i + 2] == "'":
+                break
+        i += 1
+    while i > start and text[i - 1] in _TRAILING_URL_PUNCT:
+        i -= 1
+    return i
 
 
 def _is_nav_url(host: str, path: str) -> bool:
@@ -1104,26 +1221,22 @@ def sanitize_public_text_urls(text: str, *, allow_nav_query: bool = False) -> st
         return raw
 
     dropped_any = False
-
-    def _repl(match: re.Match[str]) -> str:
-        nonlocal dropped_any
-        token = match.group(0)
-        suffix = ""
-        while token:
-            if token[-1] in _TRAILING_URL_PUNCT:
-                suffix = token[-1] + suffix
-                token = token[:-1]
-            elif token[-1] == ")" and token.count(")") > token.count("("):
-                suffix = ")" + suffix
-                token = token[:-1]
-            else:
-                break
+    parts: list[str] = []
+    pos = 0
+    for match in _PUBLIC_TEXT_URL_START_RE.finditer(raw):
+        if match.start() < pos:
+            continue
+        end = _scan_url_end(raw, match.start(), scan_from=match.end())
+        if end <= match.end():
+            continue
+        token = raw[match.start():end]
         cleaned = sanitize_public_url(token, allow_nav_query=allow_nav_query)
         if not cleaned:
             dropped_any = True
-        return cleaned + suffix
-
-    out = _PUBLIC_TEXT_URL_RE.sub(_repl, raw)
+        parts.append(raw[pos:match.start()])
+        parts.append(cleaned)
+        pos = end
+    out = raw if pos == 0 else ("".join(parts) + raw[pos:])
     if dropped_any:
         out = re.sub(r"(?<=\S)[ \t]{2,}", " ", out)
         out = re.sub(r"[ \t]+\n", "\n", out)

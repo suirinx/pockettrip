@@ -89,6 +89,8 @@ def build_day_posters_and_stage(
     nav_provider: str = "",
     lang: str = "zh",
     embed_posters: str = "both",
+    media_quality: str = "original",
+    use_cache: bool = True,
 ) -> tuple[list[dict[str, Any]], str]:
     """Build interactive poster leg payloads (P0-B safe) and the collapsible poster stage HTML."""
     embed_mode = str(embed_posters or "both").strip().lower()
@@ -349,34 +351,107 @@ def build_day_posters_and_stage(
         rel_href = rel_list[p_idx - 1] if p_idx - 1 < len(rel_list) else ""
         m_rel_list = xhs_map_rel_map.get(idx) or []
         m_rel_href = m_rel_list[p_idx - 1] if p_idx - 1 < len(m_rel_list) else ""
+
+        def _png_native_dims(png_file: Path) -> tuple[int, int] | None:
+            import struct as _st
+
+            try:
+                head = png_file.read_bytes()[:24]
+                if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+                    ow, oh = _st.unpack(">II", head[16:24])
+                    if ow > 0 and oh > 0:
+                        return int(ow), int(oh)
+            except OSError:
+                pass
+            return None
+
+        def _scale_leg_shapes(recs: list[dict[str, Any]], sx: float, sy: float) -> None:
+            if abs(sx - 1.0) < 1e-6 and abs(sy - 1.0) < 1e-6:
+                return
+            sr = (sx + sy) * 0.5
+            for rec in recs:
+                scaled = []
+                for s in rec.get("shapes") or []:
+                    if not isinstance(s, dict):
+                        continue
+                    ns = dict(s)
+                    st = ns.get("type")
+                    if st == "circle":
+                        ns["x"] = round(float(ns.get("x", 0)) * sx, 2)
+                        ns["y"] = round(float(ns.get("y", 0)) * sy, 2)
+                        ns["r"] = round(float(ns.get("r", 0)) * sr, 2)
+                    elif st == "line":
+                        ns["x1"] = round(float(ns.get("x1", 0)) * sx, 2)
+                        ns["y1"] = round(float(ns.get("y1", 0)) * sy, 2)
+                        ns["x2"] = round(float(ns.get("x2", 0)) * sx, 2)
+                        ns["y2"] = round(float(ns.get("y2", 0)) * sy, 2)
+                    elif st == "rect":
+                        ns["x"] = round(float(ns.get("x", 0)) * sx, 2)
+                        ns["y"] = round(float(ns.get("y", 0)) * sy, 2)
+                        ns["w"] = round(float(ns.get("w", 0)) * sx, 2)
+                        ns["h"] = round(float(ns.get("h", 0)) * sy, 2)
+                    scaled.append(ns)
+                rec["shapes"] = scaled
+
+        active_map_path: Path | None = None
         if embed_mode == "map-only" and m_path and m_path.is_file():
-            m_uri, mw, mh = poster_data_uri(m_path, trip_dir=trip_dir, allow_cache=allow_cache)
+            m_uri, mw, mh = poster_data_uri(
+                m_path, trip_dir=trip_dir, allow_cache=allow_cache, use_cache=use_cache, write_cache=use_cache, media_quality=media_quality
+            )
+            if not m_uri:
+                continue
             map_mid = media.register(m_uri)
             full_mid, pw, ph = map_mid, mw, mh
             has_map_only = True
             has_full_poster = False
             m_file = m_path.name
             full_file = m_path.name
+            active_map_path = m_path
         else:
             assert p_path is not None
-            uri, pw, ph = poster_data_uri(p_path, trip_dir=trip_dir, allow_cache=allow_cache)
-            full_mid = media.register(uri)
-            has_full_poster = True
-            full_file = p_path.name
+            uri, pw, ph = poster_data_uri(
+                p_path, trip_dir=trip_dir, allow_cache=allow_cache, use_cache=use_cache, write_cache=use_cache, media_quality=media_quality
+            )
+            m_uri, mw, mh = "", pw, ph
             if m_path and m_path.is_file():
-                m_uri, mw, mh = poster_data_uri(m_path, trip_dir=trip_dir, allow_cache=allow_cache)
-                map_mid = media.register(m_uri)
-                has_map_only = True
-                m_file = m_path.name
+                m_uri, mw, mh = poster_data_uri(
+                    m_path, trip_dir=trip_dir, allow_cache=allow_cache, use_cache=use_cache, write_cache=use_cache, media_quality=media_quality
+                )
+            if not uri and not m_uri:
+                continue
+            if uri:
+                full_mid = media.register(uri)
+                has_full_poster = True
+                full_file = p_path.name
+                if m_uri:
+                    map_mid = media.register(m_uri)
+                    has_map_only = True
+                    m_file = m_path.name
+                    active_map_path = m_path
+                else:
+                    map_mid, mw, mh = full_mid, pw, ph
+                    has_map_only = False
+                    m_file = p_path.name
+                    active_map_path = p_path
             else:
-                map_mid, mw, mh = full_mid, pw, ph
-                has_map_only = False
-                m_file = p_path.name
+                map_mid = media.register(m_uri)
+                full_mid, pw, ph = map_mid, mw, mh
+                has_map_only = True
+                has_full_poster = False
+                m_file = m_path.name
+                full_file = m_path.name
+                active_map_path = m_path
+        ref_native = _png_native_dims(active_map_path) if (active_map_path and active_map_path.is_file()) else None
+        if ref_native and ref_native[0] > 0 and ref_native[1] > 0:
+            _scale_leg_shapes(leg_records, mw / ref_native[0], mh / ref_native[1])
         thumb_uri = poster_thumb_uri(
-            m_path if (m_path and m_path.is_file()) else p_path,
+            active_map_path,
             trip_dir=trip_dir,
             allow_cache=allow_cache,
-        )
+            use_cache=use_cache,
+            write_cache=use_cache,
+            media_quality=media_quality,
+        ) if active_map_path else ""
         thumb_mid = media.register(thumb_uri) if thumb_uri else ""
         sheets_for_day.append({
             "id": f"d{idx}-p{p_idx}",
@@ -412,33 +487,35 @@ def build_day_posters_and_stage(
         )
         map_dl_name = Path(first_sh["map_file"]).stem + ".webp"
         full_dl_name = Path(first_sh["file"]).stem + ".webp"
-        first_has_full = first_sh.get("has_full_poster", True)
+        first_has_full = bool(first_sh.get("has_full_poster", True))
+        any_has_full = any(bool(s.get("has_full_poster", True)) for s in sheets_for_day)
+        init_full_hidden = "" if first_has_full else " hidden"
         init_w = first_sh.get("map_width") if first_sh.get("has_map_only") else first_sh.get("width", 1280)
         init_h = first_sh.get("map_height") if first_sh.get("has_map_only") else first_sh.get("height", 1600)
         init_thumb_mid = first_sh.get("thumb_media_id") or ""
         thumb_attr = f' data-media-id="{_e(init_thumb_mid)}"' if init_thumb_mid else ""
         init_canvas_cls = "poster-canvas" if (first_sh.get("has_map_only") or not first_has_full) else "poster-canvas map-focus"
         ver_switch_html = (
-            f"""<div class="poster-ver-switch" role="group" aria-label="手绘路线图版本切换">
+            f"""<div class="poster-ver-switch" role="group" aria-label="手绘路线图版本切换"{init_full_hidden}>
                     <button type="button" class="pv-btn active" data-poster-ver="map" data-day-key="day-{idx}">纯地图</button>
                     <button type="button" class="pv-btn" data-poster-ver="full" data-day-key="day-{idx}">完整长图</button>
                   </div>"""
-            if first_has_full
+            if any_has_full
             else ""
         )
         save_full_html = (
-            f'<a class="p-btn p-save" href="#" download="{_e(full_dl_name)}">{_ic("download", 13)}<span>保存完整长图</span></a>'
-            if first_has_full
+            f'<a class="p-btn p-save" href="#" download="{_e(full_dl_name)}"{init_full_hidden}>{_ic("download", 13)}<span>保存完整长图</span></a>'
+            if any_has_full
             else ""
         )
         hint_expand_html = (
-            f'<button type="button" class="hint-expand-btn" data-expand-poster="day-{idx}">切换完整长图版</button>'
-            if first_has_full
+            f'<button type="button" class="hint-expand-btn" data-expand-poster="day-{idx}"{init_full_hidden}>切换完整长图版</button>'
+            if any_has_full
             else ""
         )
         preview_sub = (
             "点图上站号查换乘与最晚离开 · 纯地图 / 长图可切"
-            if first_has_full
+            if any_has_full
             else "点图上站号查换乘与最晚离开 · 纯地图版"
         )
         poster_stage_html = f"""

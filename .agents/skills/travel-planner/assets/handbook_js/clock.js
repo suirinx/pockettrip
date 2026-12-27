@@ -237,5 +237,19 @@
     return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}T${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}${sign}${oh}:${om}`;
   }
 
-  return { getZoneNow, parseUtcMs, findNowTarget, computeQueueMargin, isBriefStale, formatLocalIso };
+  /**
+   * Find the day page whose ISO date (YYYY-MM-DD) matches today's local date in that day's timezone.
+   */
+  function findTodayDayPage(datedPages, nowMs) {
+    const pages = Array.isArray(datedPages) ? datedPages : [];
+    const dt = new Date(nowMs != null ? nowMs : Date.now());
+    for (const p of pages) {
+      if (!p || !/^\d{4}-\d{2}-\d{2}$/.test(String(p.date || ""))) continue;
+      const clk = getZoneNow(p.zone || "", dt);
+      if (String(p.date) === clk.dateStr) return p;
+    }
+    return null;
+  }
+
+  return { getZoneNow, parseUtcMs, findNowTarget, findTodayDayPage, computeQueueMargin, isBriefStale, formatLocalIso };
 });

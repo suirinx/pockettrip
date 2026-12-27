@@ -106,7 +106,7 @@ _KNOWN_TOP_KEYS = frozenset({
     "schema_version", "trip_id", "legacy_trip_ids", "legacy_key_map", "data_revision",
     "title", "subtitle", "lang", "output_layout", "revision", "destination", "region",
     "home_zone", "emergency", "selected_option", "active_option_id",
-    "nav_provider", "theme", "art_tier", "travelers", "recommendation", "pace_note",
+    "nav_provider", "theme", "theme_override", "art_tier", "travelers", "recommendation", "pace_note",
     "budget", "options", "hotels", "stays", "bookings", "flights", "days", "shopping",
     "shopping_meta", "checklist", "packing", "assumptions", "sources", "tax_fx_rules",
     "destination_brief", "transit_passes", "art", "overview_basemap", "notes", "meta",
@@ -138,15 +138,23 @@ def _validate_top_level_enums_and_typos(trip: dict[str, Any], report: Validation
                 "trip.nav_provider",
                 f"不支持的导航服务 nav_provider={nav_raw!r}，仅支持 'amap'、'google' 或 'apple'。",
             )
+    local_pal_warns: list[str] = []
+    themes = schema_model.load_palettes(warnings=local_pal_warns)["palettes"]
+    for pw in local_pal_warns:
+        report.add_warn("INVALID_LOCAL_PALETTES", "workspace.theme-palettes.local.json", pw)
     theme_raw = trip.get("theme")
     if theme_raw is not None and str(theme_raw).strip() != "":
-        themes = schema_model.load_palettes()["palettes"]
         if not isinstance(theme_raw, str) or theme_raw.strip().casefold() not in {key.casefold() for key in themes}:
             report.add_warn(
                 "INVALID_THEME",
                 "trip.theme",
                 f"未识别的主题 theme={theme_raw!r}，将自动选择配色。可用主题：{', '.join(sorted(themes))}。",
             )
+    if "theme_override" in trip and trip.get("theme_override") is not None:
+        ov_warns: list[str] = []
+        schema_model.sanitize_theme_override(trip.get("theme_override"), warnings=ov_warns)
+        for ow in ov_warns:
+            report.add_warn("INVALID_THEME_OVERRIDE", "trip.theme_override", ow)
     tier_raw = trip.get("art_tier")
     if tier_raw is not None and str(tier_raw).strip() != "":
         if not isinstance(tier_raw, str) or tier_raw.strip() not in _VALID_ART_TIERS:

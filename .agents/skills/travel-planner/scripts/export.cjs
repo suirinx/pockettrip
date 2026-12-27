@@ -3,6 +3,7 @@
  * Uses local node_modules/playwright-core + system Chrome/Edge.
  * Blocks external HTTP(S) during local rendering to guarantee offline determinism.
  */
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { WORKSPACE_ROOT, playwrightRuntime, browserLocation } = require("./playwright_env.cjs");
@@ -128,6 +129,30 @@ async function run() {
   }
 
   const jobs = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+  const envConc = Number.parseInt(String(process.env.POCKETTRIP_EXPORT_CONCURRENCY || "2"), 10);
+  const rawConcurrency = Number.isFinite(envConc) && envConc >= 1 ? Math.min(4, envConc) : 2;
+  // Pre-validate job targets BEFORE launching Chromium (fail fast & zero leaked browser processes).
+  const preparedJobs = jobs.map((job, jobIdx) => {
+    if (!job || typeof job.url !== "string" || !/^file:\/\//i.test(job.url)) {
+      throw new Error("导出任务仅允许本地 file:// URL。");
+    }
+    const { targetAbs, parentDir } = assertSafeTarget(job.target, job.allowedRoot);
+    const scale = Number.isFinite(Number(job.scale)) && Number(job.scale) > 0 ? Number(job.scale) : 1;
+    const locale = typeof job.locale === "string" && job.locale.trim() ? job.locale.trim() : "zh-CN";
+    return { job, jobIdx, targetAbs, parentDir, scale, locale };
+  });
+  const seenTargets = new Set();
+  let hasDuplicateTargets = false;
+  for (const item of preparedJobs) {
+    const k = _normCase(item.targetAbs);
+    if (seenTargets.has(k)) {
+      hasDuplicateTargets = true;
+      break;
+    }
+    seenTargets.add(k);
+  }
+  const concurrency = hasDuplicateTargets ? 1 : Math.min(rawConcurrency, Math.max(1, preparedJobs.length));
+
   const chromium = playwrightRuntime();
   const executablePath = browserLocation(chromium);
   const launchArgs = ["--disable-gpu"];
@@ -139,38 +164,45 @@ async function run() {
   });
 
   const contexts = new Map();
-  async function getPageFor(scale, locale) {
+  async function acquirePageFor(scale, locale) {
     const key = `${scale}|${locale}`;
-    if (contexts.has(key)) return contexts.get(key).page;
-    const context = await browser.newContext({
-      deviceScaleFactor: scale,
-      locale,
-    });
-    try {
-      const page = await context.newPage();
-      await page.route(/^https?:\/\//i, (route) => route.abort());
-      contexts.set(key, { context, page });
-      return page;
-    } catch (err) {
-      await context.close().catch(() => {});
-      throw err;
+    let entry = contexts.get(key);
+    if (!entry) {
+      const contextPromise = browser.newContext({
+        deviceScaleFactor: scale,
+        locale,
+      });
+      entry = { contextPromise, context: null, idlePages: [] };
+      contexts.set(key, entry);
+      entry.context = await contextPromise;
+    } else if (!entry.context) {
+      entry.context = await entry.contextPromise;
     }
+    if (entry.idlePages.length > 0) {
+      return { key, page: entry.idlePages.pop() };
+    }
+    const page = await entry.context.newPage();
+    await page.route(/^https?:\/\//i, (route) => route.abort());
+    return { key, page };
+  }
+  function releasePageFor(key, page) {
+    const entry = contexts.get(key);
+    if (entry && page) entry.idlePages.push(page);
   }
 
-  try {
-    for (let jobIdx = 0; jobIdx < jobs.length; jobIdx++) {
-      const job = jobs[jobIdx];
-      if (!job || typeof job.url !== "string" || !/^file:\/\//i.test(job.url)) {
-        throw new Error("导出任务仅允许本地 file:// URL。");
-      }
-      const { targetAbs, parentDir } = assertSafeTarget(job.target, job.allowedRoot);
-      fs.mkdirSync(parentDir, { recursive: true });
-      // Re-verify parent & target after mkdir (blocks race / pre-existing symlink)
-      assertSafeTarget(targetAbs, job.allowedRoot);
+  async function executeJob(item) {
+    const { job, jobIdx, targetAbs, parentDir, scale, locale } = item;
+    fs.mkdirSync(parentDir, { recursive: true });
+    // Re-verify parent & target after mkdir (blocks race / pre-existing symlink)
+    assertSafeTarget(targetAbs, job.allowedRoot);
 
-      const scale = Number.isFinite(Number(job.scale)) && Number(job.scale) > 0 ? Number(job.scale) : 1;
-      const locale = typeof job.locale === "string" && job.locale.trim() ? job.locale.trim() : "zh-CN";
-      const page = await getPageFor(scale, locale);
+    const acquired = await acquirePageFor(scale, locale);
+    const page = acquired.page;
+    const ext = job.kind === "pdf" ? "pdf" : "png";
+    const uniq = crypto.randomBytes(6).toString("hex");
+    const tmpTarget = path.join(parentDir, `.export-${process.pid}-${jobIdx}-${uniq}.tmp.${ext}`);
+    let tmpCreated = false;
+    try {
       await page.setViewportSize({ width: job.width, height: job.height });
       await page.goto(job.url, { waitUntil: "load" });
       await page.evaluate(async () => {
@@ -182,36 +214,62 @@ async function run() {
         );
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       });
-      const ext = job.kind === "pdf" ? "pdf" : "png";
-      const tmpTarget = path.join(parentDir, `.export-${process.pid}-${jobIdx}.tmp.${ext}`);
       assertSafeTarget(tmpTarget, job.allowedRoot);
-      try {
-        if (job.kind === "pdf") {
-          await page.pdf({
-            path: tmpTarget,
-            format: "A4",
-            printBackground: true,
-            preferCSSPageSize: true,
-          });
-        } else {
-          await page.screenshot({
-            path: tmpTarget,
-            type: "png",
-            fullPage: job.kind === "map" || job.kind === "poster",
-            animations: "disabled",
-          });
-        }
-        // Final check right before atomic swap (Windows AV/indexer retry)
-        assertSafeTarget(targetAbs, job.allowedRoot);
-        _renameWithRetry(tmpTarget, targetAbs);
-      } catch (err) {
+      if (job.kind === "pdf") {
+        tmpCreated = true;
+        await page.pdf({
+          path: tmpTarget,
+          format: "A4",
+          printBackground: true,
+          preferCSSPageSize: true,
+        });
+      } else {
+        tmpCreated = true;
+        await page.screenshot({
+          path: tmpTarget,
+          type: "png",
+          fullPage: job.kind === "map" || job.kind === "poster",
+          animations: "disabled",
+        });
+      }
+      // Final check right before atomic swap (Windows AV/indexer retry)
+      assertSafeTarget(targetAbs, job.allowedRoot);
+      _renameWithRetry(tmpTarget, targetAbs);
+      tmpCreated = false;
+    } catch (err) {
+      if (tmpCreated) {
         try { fs.unlinkSync(tmpTarget); } catch {}
-        throw err;
+      }
+      throw err;
+    } finally {
+      releasePageFor(acquired.key, page);
+    }
+  }
+
+  try {
+    let cursor = 0;
+    let firstErr = null;
+    async function worker() {
+      while (!firstErr) {
+        const myIdx = cursor++;
+        if (myIdx >= preparedJobs.length) return;
+        try {
+          await executeJob(preparedJobs[myIdx]);
+        } catch (err) {
+          if (!firstErr) firstErr = err;
+          return;
+        }
       }
     }
+    const workers = Array.from({ length: concurrency }, () => worker());
+    await Promise.all(workers);
+    if (firstErr) throw firstErr;
   } finally {
     for (const entry of contexts.values()) {
-      try { await entry.context.close(); } catch {}
+      try {
+        const c = entry.context || (await entry.contextPromise);
+        if (c) await c.close();
+      } catch {}
     }
     await browser.close();
   }

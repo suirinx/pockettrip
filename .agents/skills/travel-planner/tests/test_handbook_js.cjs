@@ -1316,10 +1316,14 @@ test("v5.2 optimizations: EN meal labels, EN ledger validation errors, search fi
   assert.equal(JSON.parse(progMem.getItem("k-notes"))["d1:stop:d1-s01"], "East gate faster");
 
   const fs = require("node:fs");
-  const appSrc = fs.readFileSync(path.join(JS_DIR, "app.js"), "utf8");
-  assert.equal(/\bsafeStorage\b/.test(appSrc), false, "app.js must never reference undeclared safeStorage");
-  assert.match(appSrc, /lbVerBtn\.hidden\s*=\s*!asset\.hasFull/, "syncPosterLightbox must hide #lb-ver-toggle in map-only mode");
-  assert.equal(/liveNotes\[k\]\s*\|\|\s*inp\.value/.test(appSrc), false, "collectCurrentTripPack must not fall back to stale inp.value");
+  const allJsSrc = fs
+    .readdirSync(JS_DIR)
+    .filter((f) => f.endsWith(".js"))
+    .map((f) => fs.readFileSync(path.join(JS_DIR, f), "utf8"))
+    .join("\n");
+  assert.equal(/\bsafeStorage\b/.test(allJsSrc), false, "handbook_js modules must never reference undeclared safeStorage");
+  assert.match(allJsSrc, /lbVerBtn\.hidden\s*=\s*!asset\.hasFull/, "syncPosterLightbox must hide #lb-ver-toggle in map-only mode");
+  assert.equal(/liveNotes\[k\]\s*\|\|\s*inp\.value/.test(allJsSrc), false, "collectCurrentTripPack must not fall back to stale inp.value");
 
   // 6) Round-2 regression: buildTripPack passes lang to assertStateExportable (EN duplicate error has 0 CJK)
   assert.throws(
@@ -2746,6 +2750,332 @@ test("v1.0.1 round-7 review fixes: import linked_entity/parent conflict, refund 
   assert.equal(impMissFxRes.stats.conflicts, 1);
 
   // 8) Round-8 P1 #1: refreshRefundTargets keeps empty selection across repeated background refreshes (never auto-retargets)
-  const appSrcR8 = require("node:fs").readFileSync(path.join(JS_DIR, "app.js"), "utf8");
-  assert.match(appSrcR8, /if\s*\(\s*preserveExisting\s*&&\s*\(\s*!prevId\s*\|\|\s*!opts\.some\(/);
+  const ledgerUiSrcR8 = require("node:fs").readFileSync(path.join(JS_DIR, "ledger_ui.js"), "utf8");
+  assert.match(ledgerUiSrcR8, /if\s*\(\s*preserveExisting\s*&&\s*\(\s*!prevId\s*\|\|\s*!opts\.some\(/);
+});
+
+test("v1.1.0 Stage 2: deferred P2s (flight snapshot bind, ledger legacyBlocked & excluded_events canon_parent_fp, FX _migrated_from) + Wave 1/2 (media, clock today, search 1-tap nav & pending & notes)", async () => {
+  const searchMod = require(path.join(JS_DIR, "search.js"));
+  const tripPackMod = require(path.join(JS_DIR, "trip_pack.js"));
+
+  // 1) P2: trip_pack binds resolved.snapshot over existing unbound boolean true & rejects conflicting route object
+  const memFlt = makeMemStorage({ "k-f": JSON.stringify({ "flt-01": true }) });
+  const resBind = await tripPackMod.commitProgressRestoreLocked(
+    memFlt,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 1,
+      flownFlightIds: ["flt-01"],
+    },
+    {
+      resolveFlightKey: (raw) =>
+        raw === "flt-01"
+          ? { ok: true, target: "flt-01", reason: "", snapshot: { flight_id: "flt-01", origin: "PVG", destination: "HND", dep_date: "2027-04-10", flight_no: "NH968" } }
+          : { ok: false, target: "", reason: "missing_flight" },
+    }
+  );
+  assert.equal(resBind.applied.flown, 1);
+  const storedFlt = JSON.parse(memFlt.getItem("k-f"));
+  assert.equal(typeof storedFlt["flt-01"], "object");
+  assert.equal(storedFlt["flt-01"].origin, "PVG");
+
+  const resConflict = await tripPackMod.commitProgressRestoreLocked(
+    memFlt,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 1,
+      flownFlightIds: ["flt-01"],
+    },
+    {
+      resolveFlightKey: (raw) =>
+        raw === "flt-01"
+          ? { ok: true, target: "flt-01", reason: "", snapshot: { flight_id: "flt-01", origin: "LAX", destination: "JFK", dep_date: "2027-04-10", flight_no: "AA1" } }
+          : { ok: false, target: "", reason: "missing_flight" },
+    }
+  );
+  assert.equal(resConflict.applied.flown, 0);
+  assert.equal(resConflict.unresolved.flown.length, 1);
+  assert.equal(resConflict.unresolved.flown[0].reason, "flight_snapshot_mismatch");
+
+  // 2) P2: commitLedgerMutation preserves non-enumerable _legacyBlocked diagnostics after healthy canonical commit
+  const rawDiagId = "RAW-STAGE2-P2";
+  const pubDiagId = ledger.safePublicTripToken(rawDiagId);
+  const diagMem = makeMemStorage({
+    [`travel:${pubDiagId}:solo-ledger:v1`]: JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: pubDiagId, base_currency: "CNY", events: [], deleted_ids: [],
+    }),
+    [`travel:${rawDiagId}:solo-ledger:v1`]: "{corrupt",
+  });
+  const mutRes = await ledger.commitLedgerMutation(
+    diagMem,
+    `travel:${pubDiagId}:solo-ledger:v1`,
+    { tripId: pubDiagId, baseCurrency: "CNY", legacyTripIds: [] },
+    { type: "add", event: { event_id: "ev-s2-1", ts: "2027-04-10T10:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" } }
+  );
+  assert.equal(mutRes.ok, true);
+  assert.equal(mutRes.state._legacyBlocked, true);
+  assert.equal(mutRes.state._legacyCorruptKey, `travel:${rawDiagId}:solo-ledger:v1`);
+
+  // 3) P2: excluded_events retains canon_parent_fp so fixing canonical parent re-evaluates excluded alias refund
+  const exMem = makeMemStorage({
+    "travel:trp_ex_a:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_ex_a", base_currency: "CNY",
+      events: [
+        { event_id: "p1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮" },
+        { event_id: "r1", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 500, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮", reverses_event_id: "p1" },
+      ],
+      deleted_ids: [],
+    }),
+    "travel:trp_ex_b:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_ex_b", base_currency: "CNY",
+      events: [
+        { event_id: "p1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "USD", fx_to_base: "7.0", base_currency: "CNY", category: "餐饮" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  ledger.migrateLedgerKeys(exMem, { tripId: "trp_ex_b", storageKey: "travel:trp_ex_b:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_ex_a"] });
+  const storedB = JSON.parse(exMem.getItem("travel:trp_ex_b:solo-ledger:v1"));
+  const exRec = storedB.migrated_sources && storedB.migrated_sources["travel:trp_ex_a:solo-ledger:v1"] && storedB.migrated_sources["travel:trp_ex_a:solo-ledger:v1"].excluded_events && storedB.migrated_sources["travel:trp_ex_a:solo-ledger:v1"].excluded_events.r1;
+  assert.ok(exRec && exRec.canon_parent_fp);
+  // Fixing canonical parent p1 to match JPY causes r1 to be re-evaluated and merged on next read!
+  storedB.events[0].currency = "JPY";
+  storedB.events[0].fx_to_base = "0.05";
+  exMem.setItem("travel:trp_ex_b:solo-ledger:v1", JSON.stringify(storedB));
+  const afterFixB = ledger.loadStateFromStorage(exMem, "travel:trp_ex_b:solo-ledger:v1", { tripId: "trp_ex_b", baseCurrency: "CNY", legacyTripIds: ["trp_ex_a"] });
+  assert.equal(afterFixB.events.some((e) => e.event_id === "r1"), true);
+
+  // 4) Wave 1: media.hydrateDownloads hydrates download links without hydrating img elements
+  const dlA = { dataset: { mediaHref: "m1" }, href: "#", setAttribute(k, v) { this[k] = v; } };
+  const imgEl = { dataset: { mediaId: "m1" }, src: "blank" };
+  const fakeRoot = {
+    querySelectorAll(sel) {
+      if (sel.includes("a[data-media-href]")) return [dlA];
+      if (sel.includes("img[data-media-id]")) return [imgEl];
+      return [];
+    },
+  };
+  media.hydrateDownloads(fakeRoot, { m1: "data:image/webp;base64,AAA" });
+  assert.equal(dlA.href, "data:image/webp;base64,AAA");
+  assert.equal(imgEl.src, "blank");
+
+  // 5) Wave 2: clock.findTodayDayPage matches destination timezone date across UTC midnight
+  // 2027-04-09T16:30:00Z is 2027-04-10 01:30 in Asia/Tokyo!
+  const todayHit = clock.findTodayDayPage(
+    [
+      { id: "day-1", date: "2027-04-09", day: "1", zone: "Asia/Tokyo" },
+      { id: "day-2", date: "2027-04-10", day: "2", zone: "Asia/Tokyo" },
+    ],
+    Date.parse("2027-04-09T16:30:00Z")
+  );
+  assert.ok(todayHit);
+  assert.equal(todayHit.id, "day-2");
+
+  // 6) Wave 2: search.filterSearchHits merges dynamic field notes & applies pendingOnly filter
+  const baseIdx = [
+    { kind: "stop", tag: "D1 #1", title: "Sensoji", sub: "", hay: "sensoji temple", page: "day-1", target: "stop-d1-1" },
+    { kind: "stop", tag: "D1 #2", title: "Ueno", sub: "", hay: "ueno park", page: "day-1", target: "stop-d1-2" },
+    { kind: "shop", tag: "Snacks", title: "Matcha", sub: "", hay: "matcha kitkat", page: "shopping", target: "shop-item-1" },
+  ];
+  const noteExtra = [
+    { kind: "note", tag: "D1 Note", title: "Sensoji", sub: "Buy omamori at east gate", hay: "buy omamori at east gate sensoji", page: "day-1", target: "stop-d1-1", focusFieldNote: "d1:stop:d1-s01" },
+  ];
+  const noteHits = searchMod.filterSearchHits(baseIdx, "omamori", { extraItems: noteExtra });
+  assert.equal(noteHits.length, 1);
+  assert.equal(noteHits[0].kind, "note");
+  const pendHits = searchMod.filterSearchHits(baseIdx, "", {
+    extraItems: noteExtra,
+    pendingOnly: true,
+    isItemPending: (it) => it.target === "stop-d1-2" || it.target === "shop-item-1",
+  });
+  assert.deepEqual(pendHits.map((h) => h.target), ["stop-d1-2", "shop-item-1"]);
+});
+
+test("v1.1.0 Stage 2 Round 1 review regressions: viewPosKey isolation, legacy excluded_events upgrade, explicit flight conflict & idempotent true->true, Today/FieldNote/Shopping/Meal/export.cjs contracts", async () => {
+  const fs = require("node:fs");
+  const tripPackMod = require(path.join(JS_DIR, "trip_pack.js"));
+
+  // 1) P0: viewPosKey uses dedicated travel-viewpos:v1: namespace (never collides with travel-chk-<id>-viewpos)
+  const appSrc = fs.readFileSync(path.join(JS_DIR, "app.js"), "utf8");
+  assert.match(appSrc, /const\s+viewPosKey\s*=\s*["']travel-viewpos:v1:["']/);
+  assert.doesNotMatch(appSrc, /const\s+viewPosKey\s*=\s*storageKey\s*\+\s*["']-viewpos["']/);
+
+  // 2) P1: Stage 1 legacy excluded_events (real fp/parent_fp schema, missing canon_parent_fp) re-evaluates once after canonical parent is fixed, while over_refund stays excluded even with ample budget
+  const legUpMem = makeMemStorage({
+    "travel:trp_up_a:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_up_a", base_currency: "CNY",
+      events: [
+        { event_id: "p1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 5000, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮" },
+        { event_id: "p2", ts: "2027-05-01T01:30:00Z", kind: "expense", amount_minor: 1000, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮" },
+        { event_id: "r1", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 500, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮", reverses_event_id: "p1" },
+        { event_id: "r_still", ts: "2027-05-01T02:30:00Z", kind: "refund", amount_minor: 300, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮", reverses_event_id: "p2" },
+        { event_id: "r_over", ts: "2027-05-01T03:00:00Z", kind: "refund", amount_minor: 1200, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮", reverses_event_id: "p1" },
+      ],
+      deleted_ids: [],
+    }),
+    "travel:trp_up_b:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_up_b", base_currency: "CNY",
+      events: [
+        { event_id: "p1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 5000, currency: "USD", fx_to_base: "7.0", base_currency: "CNY", category: "餐饮" },
+        { event_id: "p2", ts: "2027-05-01T01:30:00Z", kind: "expense", amount_minor: 1000, currency: "USD", fx_to_base: "7.0", base_currency: "CNY", category: "餐饮" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  // First produce genuine excluded_events with real fp & parent_fp
+  ledger.migrateLedgerKeys(legUpMem, { tripId: "trp_up_b", storageKey: "travel:trp_up_b:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_up_a"] });
+  const persistedUp = JSON.parse(legUpMem.getItem("travel:trp_up_b:solo-ledger:v1"));
+  const exMap = persistedUp.migrated_sources["travel:trp_up_a:solo-ledger:v1"].excluded_events;
+  assert.ok(exMap && exMap.r1 && exMap.r1.fp && exMap.r1.parent_fp);
+  assert.ok(exMap.r_still && exMap.r_still.fp && exMap.r_still.parent_fp);
+  // Strip canon_parent_fp to construct exact Stage 1 persisted format & simulate over_refund with real fp
+  delete exMap.r1.canon_parent_fp;
+  delete exMap.r_still.canon_parent_fp;
+  exMap.r_over = { fp: exMap.r_over.fp, parent_fp: exMap.r_over.parent_fp, reason: "over_refund" };
+  // Fix canonical p1 to JPY 5000 (matches source p1 with ample budget 5000 >= 500 + 1200); keep p2 conflicting in USD!
+  persistedUp.events[0].currency = "JPY";
+  persistedUp.events[0].fx_to_base = "0.05";
+  legUpMem.setItem("travel:trp_up_b:solo-ledger:v1", JSON.stringify(persistedUp));
+  const upgradedSt = ledger.loadStateFromStorage(legUpMem, "travel:trp_up_b:solo-ledger:v1", {
+    tripId: "trp_up_b", baseCurrency: "CNY", legacyTripIds: ["trp_up_a"],
+  });
+  assert.equal(upgradedSt.events.some((e) => e.event_id === "r1"), true);
+  assert.equal(upgradedSt.events.some((e) => e.event_id === "r_over"), false);
+  assert.equal(upgradedSt.events.some((e) => e.event_id === "r_still"), false);
+  // Persisted migration backfills canon_parent_fp on still-conflicting r_still!
+  ledger.migrateLedgerKeys(legUpMem, { tripId: "trp_up_b", storageKey: "travel:trp_up_b:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_up_a"] });
+  const afterBackfill = JSON.parse(legUpMem.getItem("travel:trp_up_b:solo-ledger:v1"));
+  assert.ok(afterBackfill.migrated_sources["travel:trp_up_a:solo-ledger:v1"].excluded_events.r_still.canon_parent_fp);
+
+  // 3) P1: explicit flownFlights + flownFlightIds preserves local bound route snapshot on conflict
+  const boundLocal = { "flt-01": { flight_id: "flt-01", origin: "HND", destination: "PVG", dep_date: "2027-04-10", flight_no: "NH967" } };
+  const conflictMem = makeMemStorage({ "k-f": JSON.stringify(boundLocal) });
+  const expConf = await tripPackMod.commitProgressRestoreLocked(
+    conflictMem,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 1,
+      flownFlights: [{ flight_id: "flt-01", origin: "LAX", destination: "JFK", dep_date: "2027-04-10", flight_no: "AA1" }],
+      flownFlightIds: ["flt-01"],
+    },
+    {
+      resolveFlightKey: (raw) =>
+        raw === "flt-01"
+          ? { ok: true, target: "flt-01", reason: "", snapshot: { flight_id: "flt-01", origin: "LAX", destination: "JFK", dep_date: "2027-04-10", flight_no: "AA1" } }
+          : { ok: false, target: "", reason: "missing_flight" },
+    }
+  );
+  assert.equal(expConf.applied.flown, 0);
+  assert.equal(expConf.unresolved.flown.length, 1);
+  assert.equal(expConf.unresolved.flown[0].reason, "flight_snapshot_mismatch");
+  assert.deepEqual(JSON.parse(conflictMem.getItem("k-f")), boundLocal);
+
+  // 4) P1: legacy string/no resolver repeating bare flownFlightIds over existing `true` performs ZERO writes even under quota failure
+  const roMap = new Map([["k-f", JSON.stringify({ "flt-01": true, "flt-02": true })]]);
+  let roWrites = 0;
+  const roQuotaStore = {
+    getItem: (k) => (roMap.has(k) ? roMap.get(k) : null),
+    setItem: () => {
+      roWrites++;
+      const err = new Error("QuotaExceededError");
+      err.name = "QuotaExceededError";
+      throw err;
+    },
+    removeItem: () => {},
+  };
+  const idemNoRes = await tripPackMod.commitProgressRestoreLocked(
+    roQuotaStore,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    { dataRevision: 1, flownFlightIds: ["flt-01", "flt-02"] },
+    {}
+  );
+  assert.equal(idemNoRes.ok, true);
+  assert.equal(idemNoRes.applied.flown, 0);
+  assert.equal(roWrites, 0);
+
+  const idemStrRes = await tripPackMod.commitProgressRestoreLocked(
+    roQuotaStore,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    { dataRevision: 1, flownFlightIds: ["flt-01", "flt-02"] },
+    { resolveFlightKey: (raw) => raw }
+  );
+  assert.equal(idemStrRes.ok, true);
+  assert.equal(idemStrRes.applied.flown, 0);
+  assert.equal(roWrites, 0);
+
+  // 5) P1/P2 contracts in app.js, shopping.js, poster.js & export.cjs
+  // Today jump stays on todayPage & refreshes across visibility/pageshow/focus
+  assert.match(appSrc, /datedPages:\s*\[\s*todayPage\s*\]/);
+  assert.match(appSrc, /visibilitychange/);
+  assert.match(appSrc, /pageshow/);
+  // Field-note jump opens peek-open + outer .stop-more + inner .field-note-fold, and reveals filtered shopping cards
+  assert.match(appSrc, /el\.classList\.add\(["']peek-open["']\)/);
+  assert.match(appSrc, /el\.querySelector\(["']\.stop-more["']\)/);
+  assert.match(appSrc, /shoppingCtrl\.revealProductCard\(el\)/);
+  // Single-pick meal pending check does not require altCount > 0
+  assert.doesNotMatch(appSrc, /altCount\s*>\s*0/);
+  const shopSrc = fs.readFileSync(path.join(JS_DIR, "shopping.js"), "utf8");
+  assert.match(shopSrc, /function\s+revealProductCard\(/);
+  const posterSrc = fs.readFileSync(path.join(JS_DIR, "poster.js"), "utf8");
+  assert.match(posterSrc, /hydratePagePosters/);
+  assert.match(posterSrc, /hydrateAllPosters/);
+  // export.cjs tracks tmpCreated and uses randomBytes before unlinkSync
+  const exportSrc = fs.readFileSync(path.resolve(__dirname, "..", "scripts", "export.cjs"), "utf8");
+  assert.match(exportSrc, /let\s+tmpCreated\s*=\s*false/);
+  assert.match(exportSrc, /crypto\.randomBytes\(6\)/);
+  assert.match(exportSrc, /if\s*\(\s*tmpCreated\s*\)\s*\{/);
+
+  // 6) Round 2 P1 #1: route-less legacy flight object {"flt-01":{"flight_id":"flt-01"}} upgrades via explicit snapshot AND bare ID
+  const legacyObjMem1 = makeMemStorage({ "k-f": JSON.stringify({ "flt-01": { flight_id: "flt-01" } }) });
+  const r2Exp = await tripPackMod.commitProgressRestoreLocked(
+    legacyObjMem1,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 2,
+      flownFlights: [{ flight_id: "flt-01", origin: "PVG", destination: "HND", dep_date: "2027-04-10", flight_no: "NH968" }],
+      flownFlightIds: ["flt-01"],
+    },
+    {
+      resolveFlightKey: (raw) =>
+        raw === "flt-01"
+          ? { ok: true, target: "flt-01", reason: "", snapshot: { flight_id: "flt-01", origin: "PVG", destination: "HND", dep_date: "2027-04-10", flight_no: "NH968" } }
+          : { ok: false, target: "", reason: "missing_flight" },
+    }
+  );
+  assert.equal(r2Exp.ok, true);
+  assert.equal(r2Exp.applied.flown, 1);
+  assert.equal(r2Exp.unresolved.flown.length, 0);
+  assert.equal(JSON.parse(legacyObjMem1.getItem("k-f"))["flt-01"].origin, "PVG");
+
+  const legacyObjMem2 = makeMemStorage({ "k-f": JSON.stringify({ "flt-01": { flight_id: "flt-01" } }) });
+  const r2Bare = await tripPackMod.commitProgressRestoreLocked(
+    legacyObjMem2,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    { dataRevision: 2, flownFlightIds: ["flt-01"] },
+    {
+      resolveFlightKey: (raw) =>
+        raw === "flt-01"
+          ? { ok: true, target: "flt-01", reason: "", snapshot: { flight_id: "flt-01", origin: "PVG", destination: "HND", dep_date: "2027-04-10", flight_no: "NH968" } }
+          : { ok: false, target: "", reason: "missing_flight" },
+    }
+  );
+  assert.equal(r2Bare.applied.flown, 1);
+  assert.equal(JSON.parse(legacyObjMem2.getItem("k-f"))["flt-01"].destination, "HND");
+
+  // 7) Round 2 P2 #3: pendingOnly empty query returns ALL >30 items across stops, meals & shopping (zero silent truncation)
+  const bigIdx = [
+    ...Array.from({ length: 25 }, (_, i) => ({ kind: "stop", tag: `D1 #${i + 1}`, title: `Stop ${i + 1}`, sub: "", hay: `stop ${i + 1}`, page: "day-1", target: `stop-${i + 1}` })),
+    ...Array.from({ length: 18 }, (_, i) => ({ kind: "meal", tag: `D1 Meal`, title: `Meal ${i + 1}`, sub: "", hay: `meal ${i + 1}`, page: "day-1", target: `meal-${i + 1}` })),
+    ...Array.from({ length: 4 }, (_, i) => ({ kind: "shop", tag: "Shop", title: `Item ${i + 1}`, sub: "", hay: `item ${i + 1}`, page: "shopping", target: `shop-${i + 1}` })),
+  ];
+  const allPending = search.filterSearchHits(bigIdx, "", { pendingOnly: true, isItemPending: () => true });
+  assert.equal(allPending.length, 47);
+  assert.equal(allPending.filter((x) => x.kind === "shop").length, 4);
+  const kwLimited = search.filterSearchHits(bigIdx, "stop", {});
+  assert.equal(kwLimited.length, 24);
+
+  // 8) Round 2 P2 #4 & #5: syncFromHash shares revealTargetElement & poster.js clears stale thumb on missing sheet thumb
+  assert.match(appSrc, /function\s+revealTargetElement\(/);
+  assert.match(appSrc, /syncFromHash[\s\S]*revealTargetElement\(targetEl\)/);
+  assert.match(posterSrc, /delete\s+thumb\.dataset\.lazyPosterSrc;\s*delete\s+thumb\.dataset\.mediaId;\s*delete\s+thumb\.dataset\.mediaHydrated;/);
 });

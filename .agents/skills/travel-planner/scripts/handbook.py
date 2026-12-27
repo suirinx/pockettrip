@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 from typing import Any
 
+from boundary import _scan_url_end
 from handbook_day import merge_day_timeline as _merge_day_timeline, render_day_pages
 from handbook_i18n import localize_handbook_html, t as _i18n_t
 from handbook_media import (
@@ -229,6 +230,43 @@ def _render_overview_page(
     """
 
 
+_SEARCH_HOST_LABEL = r"[^\s/\\<>\"'`‘’.,;:!?()\[\]{}）】，；。！？]+"
+_SEARCH_URL_START_RE = re.compile(
+    rf"(?:"
+    rf"https?://"
+    rf"|(?<![A-Za-z0-9:/])//(?=(?:\[[0-9a-fA-F:.%]+\]|{_SEARCH_HOST_LABEL}(?:\.{_SEARCH_HOST_LABEL})+))"
+    rf"|(?<![A-Za-z0-9_.])www\.(?={_SEARCH_HOST_LABEL}(?:\.{_SEARCH_HOST_LABEL})+)"
+    rf")",
+    re.IGNORECASE,
+)
+
+
+def _strip_search_urls(raw: str) -> str:
+    if not raw:
+        return ""
+    out: list[str] = []
+    pos = 0
+    for m in _SEARCH_URL_START_RE.finditer(raw):
+        if m.start() < pos:
+            continue
+        is_scheme = m.group(0).lower().endswith("://")
+        end = _scan_url_end(raw, m.start(), scan_from=m.end())
+        if is_scheme and end <= m.end():
+            continue
+        out.append(raw[pos:m.start()])
+        pos = end
+    if pos == 0:
+        return raw
+    out.append(raw[pos:])
+    return "".join(out)
+
+
+def _clean_search_text(value: Any) -> str:
+    txt = _strip_search_urls(str(value or ""))
+    txt = _sanitize_text_urls(txt)
+    return re.sub(r"\s{2,}", " ", txt).strip()
+
+
 def _build_search_index(
     trip: dict[str, Any],
     days: list[dict[str, Any]],
@@ -242,48 +280,47 @@ def _build_search_index(
         pid_d = f"day-{d_i}"
         for s_i, s in enumerate([x for x in (d.get("stops") or []) if isinstance(x, dict)], 1):
             t_str = f"{s.get('start')}–{s.get('end')}" if (s.get("start") and s.get("end")) else str(s.get("start") or "")
-            sub = _sanitize_text_urls(" · ".join(filter(None, (t_str, str(s.get("subtitle") or ""), str(s.get("local") or "")))))
-            hay = _sanitize_text_urls(" ".join(str(s.get(k) or "") for k in ("name", "subtitle", "local", "highlight", "action", "deadline", "status"))).lower()
-            search_index.append({"kind": "stop", "tag": f"D{d_i} #{s_i}", "title": _sanitize_text_urls(s.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"stop-d{d_i}-{s_i}"})
+            sub = _clean_search_text(" · ".join(filter(None, (t_str, str(s.get("subtitle") or ""), str(s.get("local") or "")))))
+            hay = _clean_search_text(" ".join(str(s.get(k) or "") for k in ("name", "subtitle", "local", "highlight", "action", "deadline", "status"))).lower()
+            search_index.append({"kind": "stop", "tag": f"D{d_i} #{s_i}", "title": _clean_search_text(s.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"stop-d{d_i}-{s_i}"})
         for m_i, m in enumerate([x for x in (d.get("meals") or []) if isinstance(x, dict) and x.get("picks")], 1):
-            for pk in m.get("picks") or []:
-                if not isinstance(pk, dict) or not pk.get("name"):
-                    continue
-                sub = _sanitize_text_urls(" · ".join(filter(None, (str(m.get("time") or ""), str(pk.get("specialty") or ""), str(pk.get("price") or "")))))
-                hay = _sanitize_text_urls(" ".join(str(v or "") for v in (pk.get("name"), pk.get("local"), pk.get("specialty"), pk.get("note"), m.get("area"), m.get("meal")))).lower()
-                meal_tag = str(m.get("meal") or ("Food" if en else "美食"))
-                search_index.append({"kind": "meal", "tag": f"D{d_i} {meal_tag}", "title": _sanitize_text_urls(pk.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}"})
+            valid_picks = [pk for pk in (m.get("picks") or []) if isinstance(pk, dict) and pk.get("name")]
+            for p_i, pk in enumerate(valid_picks):
+                sub = _clean_search_text(" · ".join(filter(None, (str(m.get("time") or ""), str(pk.get("specialty") or ""), str(pk.get("price") or "")))))
+                hay = _clean_search_text(" ".join(str(v or "") for v in (pk.get("name"), pk.get("local"), pk.get("specialty"), pk.get("note"), m.get("area"), m.get("meal")))).lower()
+                meal_tag = _clean_search_text(m.get("meal") or ("Food" if en else "美食"))
+                search_index.append({"kind": "meal", "tag": f"D{d_i} {meal_tag}", "title": _clean_search_text(pk.get("name") or ""), "sub": sub, "hay": hay, "page": pid_d, "target": f"meal-d{d_i}-{m_i}", "pick_idx": str(p_i)})
         for a in [x for x in (d.get("alternatives") or []) if isinstance(x, dict)]:
-            hay = _sanitize_text_urls(" ".join(str(a.get(k) or "") for k in ("when", "replace", "route", "plan"))).lower()
+            hay = _clean_search_text(" ".join(str(a.get(k) or "") for k in ("when", "replace", "route", "plan"))).lower()
             search_index.append({
                 "kind": "alt",
                 "tag": f"D{d_i} {'Plan B' if en else '备选'}",
-                "title": _sanitize_text_urls(a.get("when") or ("Plan B" if en else "备选方案")),
-                "sub": _sanitize_text_urls(a.get("route") or a.get("plan") or ""),
+                "title": _clean_search_text(a.get("when") or ("Plan B" if en else "备选方案")),
+                "sub": _clean_search_text(a.get("route") or a.get("plan") or ""),
                 "hay": hay,
                 "page": pid_d,
                 "target": f"d{d_i}-alts",
             })
     for grp in shopping_catalog:
         for rec in grp["items"]:
-            sub = " · ".join(filter(None, (rec["price"], rec["buy_at"], rec["local"])))
-            hay = " ".join(filter(None, (rec["name"], rec["local"], rec["category"], rec["tag"], rec["store"], rec["buy_at"], rec["clerk_note"], rec["note"], grp["area"]))).lower()
-            search_index.append({"kind": "shop", "tag": rec["category"] or ("Shopping" if en else "带回国"), "title": rec["name"], "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
+            sub = _clean_search_text(" · ".join(filter(None, (rec["price"], rec["buy_at"], rec["local"]))))
+            hay = _clean_search_text(" ".join(filter(None, (rec["name"], rec["local"], rec["category"], rec["tag"], rec["store"], rec["buy_at"], rec["clerk_note"], rec["note"], grp["area"])))).lower()
+            search_index.append({"kind": "shop", "tag": _clean_search_text(rec["category"] or ("Shopping" if en else "带回国")), "title": _clean_search_text(rec["name"]), "sub": sub, "hay": hay, "page": "shopping", "target": f"shop-item-{rec['idx']}"})
     for st in [x for x in (trip.get("stays") or []) if isinstance(x, dict)]:
-        sub = _sanitize_text_urls(" · ".join(filter(None, (str(st.get("location") or ""), str(st.get("status") or "")))))
-        hay = _sanitize_text_urls(" ".join(str(st.get(k) or "") for k in ("name", "location", "access", "note"))).lower()
-        search_index.append({"kind": "prep", "tag": "Stay" if en else "住宿", "title": _sanitize_text_urls(st.get("name") or ""), "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
+        sub = _clean_search_text(" · ".join(filter(None, (str(st.get("location") or ""), str(st.get("status") or "")))))
+        hay = _clean_search_text(" ".join(str(st.get(k) or "") for k in ("name", "location", "access", "note"))).lower()
+        search_index.append({"kind": "prep", "tag": "Stay" if en else "住宿", "title": _clean_search_text(st.get("name") or ""), "sub": sub, "hay": hay, "page": "overview", "target": "overview"})
     for b in bookings_list:
-        sub = _sanitize_text_urls(" · ".join(filter(None, (str(b.get("when") or ""), str(b.get("status") or "")))))
-        hay = _sanitize_text_urls(" ".join(str(b.get(k) or "") for k in ("name", "when", "status", "action"))).lower()
-        search_index.append({"kind": "prep", "tag": "Booking" if en else "预约", "title": _sanitize_text_urls(b.get("name") or ""), "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
+        sub = _clean_search_text(" · ".join(filter(None, (str(b.get("when") or ""), str(b.get("status") or "")))))
+        hay = _clean_search_text(" ".join(str(b.get(k) or "") for k in ("name", "when", "status", "action"))).lower()
+        search_index.append({"kind": "prep", "tag": "Booking" if en else "预约", "title": _clean_search_text(b.get("name") or ""), "sub": sub, "hay": hay, "page": "prep", "target": "prep-bookings"})
     if isinstance(trip.get("destination_brief"), dict):
         db = trip["destination_brief"]
         db_parts = [
-            _sanitize_text_urls(db.get("visa_rule") or ""),
-            _sanitize_text_urls(db.get("power_plug_voltage") or ""),
-            _sanitize_text_urls(db.get("payment_ratio") or ""),
-            _sanitize_text_urls(db.get("sim_esim_note") or ""),
+            _clean_search_text(db.get("visa_rule") or ""),
+            _clean_search_text(db.get("power_plug_voltage") or ""),
+            _clean_search_text(db.get("payment_ratio") or ""),
+            _clean_search_text(db.get("sim_esim_note") or ""),
         ]
         if any(p.strip() for p in db_parts) or db.get("emergency_numbers") or db.get("embassy_contact"):
             sub = " · ".join(filter(None, (db_parts[0], db_parts[1])))
@@ -299,10 +336,10 @@ def _build_search_index(
                 "target": "prep-brief",
             })
     for f in [x for x in (trip.get("flights") or []) if isinstance(x, dict)]:
-        ftitle = " · ".join(filter(None, (str(f.get("flight_no") or ""), str(f.get("carrier") or "")))) or ("Flight Status" if en else "航班动态")
+        ftitle = _clean_search_text(" · ".join(filter(None, (str(f.get("flight_no") or ""), str(f.get("carrier") or ""))))) or ("Flight Status" if en else "航班动态")
         froute = f"{f.get('dep_iata')} → {f.get('arr_iata')}" if (f.get("dep_iata") and f.get("arr_iata")) else ""
-        sub = " · ".join(filter(None, (froute, str(f.get("dep_local") or ""))))
-        hay = _sanitize_text_urls(" ".join(str(f.get(k) or "") for k in ("flight_no", "carrier", "dep_iata", "arr_iata", "dep_terminal", "arr_terminal", "baggage_summary"))).lower()
+        sub = _clean_search_text(" · ".join(filter(None, (froute, str(f.get("dep_local") or "")))))
+        hay = _clean_search_text(" ".join(str(f.get(k) or "") for k in ("flight_no", "carrier", "dep_iata", "arr_iata", "dep_terminal", "arr_terminal", "baggage_summary"))).lower()
         search_index.append({"kind": "prep", "tag": "Flight" if en else "航班", "title": ftitle, "sub": sub, "hay": hay, "page": "prep", "target": "prep-flights"})
     return search_index
 
@@ -322,6 +359,8 @@ def render_handbook(
     trip_dir: Path | None = None,
     allow_cache: bool | None = None,
     embed_posters: str = "both",
+    media_quality: str | None = None,
+    use_cache: bool | None = None,
 ) -> str:
     pal = ctx.get("palette") or trip.get("_palette") or {}
     day_colors = pal.get("day_colors") or ["#C23B2B", "#235784", "#1F6E50", "#6B4E8A", "#B45309", "#3B6478"]
@@ -336,6 +375,8 @@ def render_handbook(
     xhs_map_rel_map = xhs_map_rel_map or {}
     eff_trip_dir = trip_dir if trip_dir is not None else ctx.get("trip_dir")
     eff_allow_cache = bool(ctx.get("allow_cache")) if allow_cache is None else bool(allow_cache)
+    eff_media_quality = str(media_quality if media_quality is not None else (ctx.get("media_quality") or "original"))
+    eff_use_cache = bool(ctx.get("use_cache", True)) if use_cache is None else bool(use_cache)
     all_passes = pass_breakeven(trip)
 
     # Cover art from trip.art or day 1 art (deduplicated via media store)
@@ -450,6 +491,8 @@ def render_handbook(
         trip_dir=eff_trip_dir,
         allow_cache=eff_allow_cache,
         embed_posters=embed_posters,
+        media_quality=eff_media_quality,
+        use_cache=eff_use_cache,
     )
 
     # 4. Embedded Interactive Leaflet Map Section (#map-view)
@@ -490,6 +533,8 @@ def render_handbook(
         shopping_png=shopping_png,
         trip_dir=eff_trip_dir,
         allow_cache=eff_allow_cache,
+        media_quality=eff_media_quality,
+        use_cache=eff_use_cache,
     )
 
     # 6. Prep Page & Offline Rescue Card (Micro-feature ②)
@@ -612,7 +657,8 @@ def render_handbook(
     leaflet_css_tag, leaflet_js_tag = _leaflet_inline_assets()
     p_primary = pal.get("primary", "#1E3246")
     p_accent = pal.get("accent", "#B83B2A")
-    handbook_css = _minify_inline_css(render_handbook_css(p_primary, p_accent, _font_inline_css()))
+    css_override = pal if pal.get("_custom") else (pal.get("_override") if isinstance(pal.get("_override"), dict) else None)
+    handbook_css = _minify_inline_css(render_handbook_css(p_primary, p_accent, _font_inline_css(), theme_override=css_override))
     hb_js_body = f"\n{_load_handbook_js()}\n"
 
     def _csp_sha256(script_inner: str) -> str:
@@ -664,6 +710,7 @@ def render_handbook(
 <noscript><style>.page{{display:block!important}}.mobile-bar,.fab-top,.search-trigger,.theme-btn,.poster-stage,.imap-shell,.done-compact-bar{{display:none!important}}.noscript-banner{{max-width:1160px;margin:12px auto 0;padding:12px 16px;border-radius:12px;background:#FFF4E5;border:1px solid #F2C98A;color:#6E3806;font-size:13px;line-height:1.55}}</style></noscript>
 </head>
 <body>
+__HB_ICON_SPRITE__
 <a href="#main-content" class="skip-link">跳到正文内容</a>
 <noscript><div class="noscript-banner" role="alert">{_e(noscript_msg)}</div></noscript>
 <header class="topbar">
@@ -676,7 +723,7 @@ def render_handbook(
       <button type="button" class="theme-btn" id="btn-theme-toggle" aria-label="切换浅色或深色主题" title="切换浅色/深色模式">{_ic("moon", 15, "icon-moon")}{_ic("sun", 15, "icon-sun")}</button>
     </div>
   </div>
-  <nav class="subnav" id="subnav" aria-label="主导航">{"".join(day_nav_links)}</nav>
+  <nav class="subnav" id="subnav" aria-label="主导航"><button type="button" class="today-pill" id="btn-jump-today" hidden></button>{"".join(day_nav_links)}</nav>
 </header>
 
 <div class="viewer-warn no-print" id="viewer-warn-banner" role="alert">
@@ -753,6 +800,10 @@ def render_handbook(
 <dialog class="app-modal" id="search-modal" aria-label="站内离线速搜">
   <div class="modal-head"><strong>站内离线速搜</strong><button type="button" class="modal-close" data-close-modal="search-modal" aria-label="关闭">{_ic("close", 15)}</button></div>
   <div class="search-input-wrap"><input type="search" id="search-input" name="q" aria-label="站内搜索景点、餐厅、伴手礼或酒店" placeholder="搜景点、餐厅、伴手礼、药妆、免税或酒店…" autocomplete="off"></div>
+  <div class="search-filter-bar" id="search-filter-bar" role="group" aria-label="搜索筛选">
+    <button type="button" class="pf-btn active" data-sr-filter="all" aria-pressed="true">全部</button>
+    <button type="button" class="pf-btn" data-sr-filter="pending" aria-pressed="false">未完成事项</button>
+  </div>
   <div class="search-results" id="search-results"></div>
 </dialog>
 
@@ -769,4 +820,10 @@ def render_handbook(
 </body>
 </html>
 """
+    from handbook_media import render_icon_sprite
+
+    used_icons = set(re.findall(r'href="#hb-ic-([a-z0-9-]+)"', html)) | {
+        "alert", "check", "chevron-down", "nav", "clock", "map", "pin",
+    }
+    html = html.replace("__HB_ICON_SPRITE__", render_icon_sprite(used_icons), 1)
     return localize_handbook_html(html, app_lang)

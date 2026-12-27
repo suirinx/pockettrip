@@ -158,6 +158,8 @@ def render_shopping_page(
     shopping_png: Path | None = None,
     trip_dir: Path | None = None,
     allow_cache: bool = False,
+    media_quality: str = "original",
+    use_cache: bool = True,
 ) -> tuple[str, dict[str, Any] | None]:
     """Render #shopping tab HTML and optional carry-on luggage weight payload."""
     if not shop_bundle["has_shopping"]:
@@ -193,18 +195,27 @@ def render_shopping_page(
 
     shop_poster_html = ""
     if shopping_png and shopping_png.is_file():
-        s_uri, sw, sh = poster_data_uri(shopping_png, trip_dir=trip_dir, allow_cache=allow_cache)
-        s_mid = media.register(s_uri)
-        s_dl_name = shopping_png.stem + ".webp"
-        shop_head_tools.append(
-            f'<button type="button" class="chip-btn" id="btn-toggle-shop-poster" aria-expanded="false" aria-controls="shop-poster-panel">'
-            f'{_ic("layers", 13)}<span>1280 长图</span></button>'
+        s_uri, sw, sh = poster_data_uri(
+            shopping_png,
+            trip_dir=trip_dir,
+            allow_cache=allow_cache,
+            use_cache=use_cache,
+            write_cache=use_cache,
+            media_quality=media_quality,
         )
-        shop_head_tools.append(
-            f'<a class="chip-btn primary-soft" href="#" data-media-href="{_e(s_mid)}" download="{_e(s_dl_name)}">'
-            f'{_ic("download", 13)}<span>保存购物清单图</span></a>'
-        )
-        shop_poster_html = f"""
+        if s_uri:
+            s_mid = media.register(s_uri)
+            s_dl_ext = ".png" if s_uri.startswith("data:image/png") else ".webp"
+            s_dl_name = shopping_png.stem + s_dl_ext
+            shop_head_tools.append(
+                f'<button type="button" class="chip-btn" id="btn-toggle-shop-poster" aria-expanded="false" aria-controls="shop-poster-panel">'
+                f'{_ic("layers", 13)}<span>1280 长图</span></button>'
+            )
+            shop_head_tools.append(
+                f'<a class="chip-btn primary-soft" href="#" data-media-href="{_e(s_mid)}" download="{_e(s_dl_name)}">'
+                f'{_ic("download", 13)}<span>保存购物清单图</span></a>'
+            )
+            shop_poster_html = f"""
             <div class="shop-drawer" id="shop-poster-panel" hidden>
               <div class="spf-body">
                 <div class="spf-bar">

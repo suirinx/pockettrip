@@ -647,6 +647,51 @@
             flight_no: String(f.flight_no || "").trim().toUpperCase(),
           };
         };
+        const _hasFlightRoute = (v) =>
+          Boolean(
+            v &&
+              typeof v === "object" &&
+              !Array.isArray(v) &&
+              (v.origin || v.destination || v.dep_date || v.flight_no || v.dep_iata || v.arr_iata || v.dep_local)
+          );
+        const applyFlightEntry = (targetFid, diagFid, incomingObj) => {
+          const existingFlown = nextFlown[targetFid];
+          const hasExistingRoute = _hasFlightRoute(existingFlown);
+          const hasIncomingRoute = _hasFlightRoute(incomingObj);
+          if (hasExistingRoute) {
+            if (hasIncomingRoute) {
+              const exSig = JSON.stringify(normFlightSnap(existingFlown));
+              const inSig = JSON.stringify(normFlightSnap(incomingObj));
+              if (exSig !== inSig) {
+                flUnresolved.push({ flight_id: diagFid, reason: "flight_snapshot_mismatch" });
+                rejectedSnapshotTargets.add(targetFid);
+                return false;
+              }
+            }
+            coveredSnapshotTargets.add(targetFid);
+            return true;
+          }
+          const isUnboundExisting =
+            existingFlown === true ||
+            (Boolean(existingFlown) && typeof existingFlown === "object" && !Array.isArray(existingFlown) && !hasExistingRoute);
+          if (isUnboundExisting) {
+            if (hasIncomingRoute) {
+              nextFlown[targetFid] = Object.assign({}, incomingObj, { flight_id: targetFid });
+              flApplied++;
+            }
+            coveredSnapshotTargets.add(targetFid);
+            return true;
+          }
+          if (!existingFlown) {
+            nextFlown[targetFid] = hasIncomingRoute
+              ? Object.assign({}, incomingObj, { flight_id: targetFid })
+              : true;
+            flApplied++;
+          }
+          coveredSnapshotTargets.add(targetFid);
+          return true;
+        };
+
         const rejectedSnapshotFids = new Set();
         const rejectedSnapshotTargets = new Set();
         const coveredSnapshotTargets = new Set();
@@ -682,13 +727,11 @@
             continue;
           }
           acceptedSnapByTarget.set(targetFid, snapSig);
-          stagedFlown.set(targetFid, Object.assign({}, f, snap, { flight_id: targetFid }));
+          stagedFlown.set(targetFid, { diagFid: fid, val: Object.assign({}, f, snap, { flight_id: targetFid }) });
         }
-        for (const [targetFid, stagedVal] of stagedFlown.entries()) {
+        for (const [targetFid, staged] of stagedFlown.entries()) {
           if (rejectedSnapshotTargets.has(targetFid)) continue;
-          nextFlown[targetFid] = stagedVal;
-          coveredSnapshotTargets.add(targetFid);
-          flApplied++;
+          applyFlightEntry(targetFid, staged.diagFid, staged.val);
         }
         for (const rawFid of inFlightIds) {
           const fid = typeof rawFid === "string" ? rawFid.trim() : "";
@@ -709,11 +752,7 @@
             flUnresolved.push({ flight_id: fid, reason: resolved.reason || "missing_flight" });
             continue;
           }
-          const targetFid = resolved.target;
-          if (!nextFlown[targetFid]) {
-            nextFlown[targetFid] = resolved.snapshot ? Object.assign({}, resolved.snapshot, { flight_id: targetFid }) : true;
-            flApplied++;
-          }
+          applyFlightEntry(resolved.target, fid, resolved.snapshot || null);
         }
         if (flApplied > 0) {
           liveFlown = nextFlown;

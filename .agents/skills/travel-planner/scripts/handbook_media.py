@@ -45,6 +45,13 @@ _HB_JS_FILES = (
     "rescue.js",
     "search.js",
     "imap.js",
+    "progress.js",
+    "poster.js",
+    "timeline.js",
+    "field_notes.js",
+    "shopping.js",
+    "pack_ui.js",
+    "ledger_ui.js",
     "app.js",
 )
 _TRANSPARENT_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
@@ -354,12 +361,25 @@ _SVG_PATHS: dict[str, str] = {
 
 
 def _ic(name: str, size: int = 15, cls: str = "") -> str:
-    body = _SVG_PATHS.get(name, _SVG_PATHS["compass"])
+    key = name if name in _SVG_PATHS else "compass"
     c_attr = f' class="ic {cls}"' if cls else ' class="ic"'
+    return f'<svg{c_attr} width="{size}" height="{size}" viewBox="0 0 24 24" aria-hidden="true"><use href="#hb-ic-{key}"/></svg>'
+
+
+def render_icon_sprite(used_names: set[str] | list[str] | tuple[str, ...] | None = None) -> str:
+    """Emit a single hidden inline SVG <symbol> sprite for all icons used in the handbook."""
+    keys = sorted(set(used_names) & set(_SVG_PATHS)) if used_names is not None else sorted(_SVG_PATHS)
+    if not keys:
+        return ""
+    syms = "".join(
+        f'<symbol id="hb-ic-{k}" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+        f'stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">{_SVG_PATHS[k]}</symbol>'
+        for k in keys
+    )
     return (
-        f'<svg{c_attr} width="{size}" height="{size}" viewBox="0 0 24 24" '
-        f'fill="none" stroke="currentColor" stroke-width="1.85" '
-        f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{body}</svg>'
+        '<svg class="hb-icon-sprite" aria-hidden="true" width="0" height="0" '
+        'style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none">'
+        f"<defs>{syms}</defs></svg>"
     )
 
 
@@ -573,37 +593,69 @@ def webp_cache_key(
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
+_SAFE_IMAGE_INFO_KEYS = frozenset({
+    "dpi", "gamma", "transparency", "background", "loop", "duration",
+    "compression", "progressive", "jfif", "jfif_version", "jfif_unit",
+    "jfif_density", "interlace", "aspect", "chromaticity", "srgb", "bits",
+})
+
+
+def _has_unstripped_metadata(im: Image.Image) -> bool:
+    """Return True if a cached raster image still carries EXIF, XMP, comments, or PNG text chunks."""
+    try:
+        if len(im.getexif()) > 0:
+            return True
+    except Exception:
+        return True
+    png_text = getattr(im, "text", None)
+    if isinstance(png_text, dict) and len(png_text) > 0:
+        return True
+    for k, v in (im.info or {}).items():
+        kl = str(k).lower()
+        if kl in ("exif", "xmp", "comment", "photoshop", "iptc", "icc_profile") or "xmp" in kl:
+            if v:
+                return True
+        elif kl not in _SAFE_IMAGE_INFO_KEYS and isinstance(v, (str, bytes)):
+            return True
+    return False
+
+
 def _read_cached_webp(
     trip_dir: Path | None,
     key: str,
     *,
     allow_cache: bool = False,
+    expected_size: tuple[int, int] | None = None,
+    max_size: tuple[int, int] | None = None,
 ) -> bytes | None:
-    webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=False)
-    if webp_dir is None or not webp_dir.is_dir():
-        return None
-    eff_allow = allow_cache or (
-        trip_dir is not None
-        and _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
-        and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
-    )
-    fname = f"{key}.webp"
-    target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
-    if not target.is_file():
-        return None
     try:
+        webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=False)
+        if webp_dir is None or not webp_dir.is_dir():
+            return None
+        eff_allow = allow_cache or (
+            trip_dir is not None
+            and _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
+            and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
+        )
+        fname = f"{key}.webp"
+        target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
+        if not target.is_file():
+            return None
         data = target.read_bytes()
         if data[:4] != b"RIFF" or data[8:12] != b"WEBP":
             return None
-        # P2: verify cached WebP payload integrity via full Pillow decode before reuse
         with Image.open(BytesIO(data)) as im:
             if (im.format or "").upper() != "WEBP":
                 return None
             im.load()
-            if im.size[0] <= 0 or im.size[1] <= 0:
+            if im.size[0] <= 0 or im.size[1] <= 0 or _has_unstripped_metadata(im):
+                return None
+            if expected_size is not None and tuple(im.size) != expected_size:
+                return None
+            if max_size is not None and (im.size[0] > max_size[0] or im.size[1] > max_size[1]):
                 return None
         return data
-    except Exception:
+    except (BoundaryError, OSError, Exception):
         return None
 
 
@@ -618,19 +670,201 @@ def _write_cached_webp(
         return
     if not os.access(str(trip_dir), os.W_OK):
         return
-    webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=True)
-    if webp_dir is None:
-        return
-    eff_allow = allow_cache or (
-        _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
-        and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
-    )
-    fname = f"{key}.webp"
-    target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
     try:
+        webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=True)
+        if webp_dir is None:
+            return
+        eff_allow = allow_cache or (
+            _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
+            and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
+        )
+        fname = f"{key}.webp"
+        target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
         atomic_write_bytes(target, webp_bytes, stop_at=webp_dir)
-    except (PermissionError, OSError):
+    except (BoundaryError, PermissionError, OSError):
         return
+
+
+MEDIA_QUALITY_PRESETS: dict[str, dict[str, int | None]] = {
+    "original": {
+        "poster_max_w": None,
+        "poster_q": 86,
+        "art_max_w": None,
+        "art_q": 90,
+        "thumb_w": 560,
+        "thumb_h": 420,
+        "thumb_q": 80,
+    },
+    "balanced": {
+        "poster_max_w": 1280,
+        "poster_q": 82,
+        "art_max_w": 1216,
+        "art_q": 82,
+        "thumb_w": 560,
+        "thumb_h": 420,
+        "thumb_q": 78,
+    },
+    "compact": {
+        "poster_max_w": 1120,
+        "poster_q": 80,
+        "art_max_w": 1024,
+        "art_q": 82,
+        "thumb_w": 480,
+        "thumb_h": 360,
+        "thumb_q": 74,
+    },
+}
+
+
+def normalize_media_quality(value: Any) -> str:
+    q = str(value or "original").strip().lower()
+    return q if q in MEDIA_QUALITY_PRESETS else "original"
+
+
+def _read_cached_encoded_image(
+    trip_dir: Path | None,
+    fname: str,
+    expected_fmt: str,
+    *,
+    allow_cache: bool = False,
+) -> bytes | None:
+    try:
+        webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=False)
+        if webp_dir is None or not webp_dir.is_dir():
+            return None
+        eff_allow = allow_cache or (
+            trip_dir is not None
+            and _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
+            and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
+        )
+        target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
+        if not target.is_file():
+            return None
+        data = target.read_bytes()
+        if expected_fmt == "WEBP" and (data[:4] != b"RIFF" or data[8:12] != b"WEBP"):
+            return None
+        if expected_fmt == "PNG" and data[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        if expected_fmt == "JPEG" and not data.startswith(b"\xff\xd8\xff"):
+            return None
+        with Image.open(BytesIO(data)) as im:
+            if (im.format or "").upper() != expected_fmt:
+                return None
+            im.load()
+            if im.size[0] <= 0 or im.size[1] <= 0 or _has_unstripped_metadata(im):
+                return None
+        return data
+    except (BoundaryError, OSError, Exception):
+        return None
+
+
+def _write_cached_encoded_image(
+    trip_dir: Path | None,
+    fname: str,
+    img_bytes: bytes,
+    *,
+    allow_cache: bool = False,
+) -> None:
+    if not img_bytes or trip_dir is None:
+        return
+    if not os.access(str(trip_dir), os.W_OK):
+        return
+    try:
+        webp_dir = resolve_webp_cache_dir(trip_dir, allow_cache=allow_cache, create=True)
+        if webp_dir is None:
+            return
+        eff_allow = allow_cache or (
+            _is_workspace_trip_dir(Path(trip_dir), allow_cache=True)
+            and not _is_workspace_trip_dir(Path(trip_dir), allow_cache=False)
+        )
+        target = assert_exact_file_target(webp_dir / fname, webp_dir, fname, allow_cache=eff_allow)
+        atomic_write_bytes(target, img_bytes, stop_at=webp_dir)
+    except (BoundaryError, PermissionError, OSError):
+        return
+
+
+def encode_art_data_uri(
+    asset_path: Path,
+    *,
+    trip_dir: Path | None = None,
+    allow_cache: bool = False,
+    media_quality: str = "original",
+    use_cache: bool = True,
+    write_cache: bool = True,
+) -> str:
+    """Safely strip EXIF/metadata, apply optional media_quality preset, and cache raster art on disk."""
+    data = asset_path.read_bytes()
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        mime = "image/png"
+    elif data.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime = "image/webp"
+    elif data.lstrip().startswith(b"<svg"):
+        return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
+    else:
+        raise ValueError(f"插画仅支持 PNG、JPEG、WebP 或 SVG：{asset_path.name}")
+
+    mq = normalize_media_quality(media_quality)
+    preset = MEDIA_QUALITY_PRESETS[mq]
+    art_max_w = preset["art_max_w"]
+    art_q = int(preset["art_q"] or 90)
+    src_sha = hashlib.sha256(data).hexdigest()
+
+    if mq == "original":
+        out_fmt = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}[mime]
+        out_mime = mime
+        ext = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}[out_fmt]
+    else:
+        out_fmt = "WEBP"
+        out_mime = "image/webp"
+        ext = "webp"
+
+    cache_k = webp_cache_key(
+        src_sha,
+        f"art_{mq}_{out_fmt.lower()}",
+        int(art_max_w or 0),
+        0,
+        quality=art_q,
+        method=4,
+    )
+    cache_fname = f"art-{cache_k}.{ext}"
+    if use_cache:
+        cached = _read_cached_encoded_image(trip_dir, cache_fname, out_fmt, allow_cache=allow_cache)
+        if cached is not None:
+            return f"data:{out_mime};base64," + base64.b64encode(cached).decode("ascii")
+
+    # P1-05 / R2 P1-02: Fail-closed metadata stripping (EXIF/GPS/XMP/PNG text chunks/comments)
+    try:
+        with Image.open(BytesIO(data)) as _im:
+            _im.load()
+            mode = _im.mode
+            if out_fmt == "JPEG" and mode not in ("RGB", "L"):
+                _src = _im.convert("RGB")
+                mode = "RGB"
+            elif mode == "P":
+                _src = _im.convert("RGBA" if "transparency" in _im.info else "RGB")
+                mode = _src.mode
+            else:
+                _src = _im
+            clean = Image.frombytes(mode, _src.size, _src.tobytes())
+            if art_max_w is not None and clean.size[0] > art_max_w:
+                new_h = max(1, round(clean.size[1] * (art_max_w / clean.size[0])))
+                clean = clean.resize((int(art_max_w), new_h), Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            if out_fmt == "WEBP":
+                clean.save(buf, format="WEBP", quality=art_q, method=4)
+            elif out_fmt == "JPEG":
+                clean.save(buf, format="JPEG", quality=art_q)
+            else:
+                clean.save(buf, format="PNG")
+            encoded = buf.getvalue()
+    except Exception as exc:
+        raise ValueError(f"无法安全剥离图片元数据并重编码：{asset_path.name} ({exc})") from exc
+
+    if write_cache:
+        _write_cached_encoded_image(trip_dir, cache_fname, encoded, allow_cache=allow_cache)
+    return f"data:{out_mime};base64," + base64.b64encode(encoded).decode("ascii")
 
 
 def poster_data_uri(
@@ -639,36 +873,72 @@ def poster_data_uri(
     trip_dir: Path | None = None,
     allow_cache: bool = False,
     write_cache: bool = True,
+    use_cache: bool = True,
+    media_quality: str = "original",
 ) -> tuple[str, int, int]:
-    """Encode a poster PNG to WebP data URI with optional content-addressed disk cache."""
+    """Encode a poster PNG to WebP data URI with optional media_quality preset and content-addressed disk cache."""
     w, h = 1280, 1600
-    got_dims = False
+    orig_w, orig_h = 1280, 1600
+    got_orig_dims = False
     src_bytes: bytes | None = None
+    clean_rgb: Image.Image | None = None
+    mq = normalize_media_quality(media_quality)
+    preset = MEDIA_QUALITY_PRESETS[mq]
+    max_w = preset["poster_max_w"]
+    quality = int(preset["poster_q"] or 86)
     try:
         src_bytes = path.read_bytes()
         src_sha = hashlib.sha256(src_bytes).hexdigest()
         with Image.open(BytesIO(src_bytes)) as im:
-            w, h = int(im.size[0]), int(im.size[1])
-            got_dims = True
-            key = webp_cache_key(src_sha, "full", w, h, quality=86, method=4)
-            cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache)
-            if cached is not None:
-                return "data:image/webp;base64," + base64.b64encode(cached).decode("ascii"), w, h
+            orig_w, orig_h = int(im.size[0]), int(im.size[1])
+            got_orig_dims = True
+            if max_w is not None and orig_w > max_w:
+                w = int(max_w)
+                h = max(1, round(orig_h * (max_w / orig_w)))
+            else:
+                w, h = orig_w, orig_h
+            kind = "full" if mq == "original" else f"full_{mq}"
+            key = webp_cache_key(src_sha, kind, w, h, quality=quality, method=4)
+            if use_cache:
+                cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache, expected_size=(w, h))
+                if cached is not None:
+                    return "data:image/webp;base64," + base64.b64encode(cached).decode("ascii"), w, h
+            rgb = im.convert("RGB")
+            clean_rgb = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+            if (w, h) != (orig_w, orig_h):
+                clean_rgb = clean_rgb.resize((w, h), Image.Resampling.LANCZOS)
             buf = BytesIO()
-            im.convert("RGB").save(buf, "WEBP", quality=86, method=4)
+            clean_rgb.save(buf, "WEBP", quality=quality, method=4)
             webp_bytes = buf.getvalue()
         if write_cache:
             _write_cached_webp(trip_dir, key, webp_bytes, allow_cache=allow_cache)
         return "data:image/webp;base64," + base64.b64encode(webp_bytes).decode("ascii"), w, h
-    except BoundaryError:
-        raise
     except Exception:
+        # WebP encoding fallback: emit metadata-stripped PNG and return its exact output dimensions!
+        if clean_rgb is not None:
+            try:
+                pbuf = BytesIO()
+                clean_rgb.save(pbuf, format="PNG")
+                return "data:image/png;base64," + base64.b64encode(pbuf.getvalue()).decode("ascii"), int(clean_rgb.size[0]), int(clean_rgb.size[1])
+            except Exception:
+                pass
         raw = src_bytes if src_bytes is not None else path.read_bytes()
-        if not got_dims and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
-            ihdr_w, ihdr_h = struct.unpack(">II", raw[16:24])
-            if ihdr_w > 0 and ihdr_h > 0:
-                w, h = int(ihdr_w), int(ihdr_h)
-        return "data:image/png;base64," + base64.b64encode(raw).decode("ascii"), w, h
+        try:
+            with Image.open(BytesIO(raw)) as _im:
+                _im.load()
+                _rgb = _im.convert("RGB")
+                _clean = Image.frombytes("RGB", _rgb.size, _rgb.tobytes())
+                pbuf = BytesIO()
+                _clean.save(pbuf, format="PNG")
+                return "data:image/png;base64," + base64.b64encode(pbuf.getvalue()).decode("ascii"), int(_clean.size[0]), int(_clean.size[1])
+        except Exception:
+            # Fail-closed metadata boundary: never pass raw unstripped bytes into HTML when clean re-encoding fails.
+            fb_w, fb_h = (orig_w, orig_h) if got_orig_dims else (1280, 1600)
+            if not got_orig_dims and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
+                ihdr_w, ihdr_h = struct.unpack(">II", raw[16:24])
+                if ihdr_w > 0 and ihdr_h > 0:
+                    fb_w, fb_h = int(ihdr_w), int(ihdr_h)
+            return "", fb_w, fb_h
 
 
 def poster_thumb_uri(
@@ -677,21 +947,31 @@ def poster_thumb_uri(
     trip_dir: Path | None = None,
     allow_cache: bool = False,
     write_cache: bool = True,
+    use_cache: bool = True,
+    media_quality: str = "original",
 ) -> str:
-    """Encode a 560x420 WebP preview thumbnail with optional content-addressed disk cache."""
+    """Encode a WebP preview thumbnail with optional media_quality preset and content-addressed disk cache."""
+    mq = normalize_media_quality(media_quality)
+    preset = MEDIA_QUALITY_PRESETS[mq]
+    tw = int(preset["thumb_w"] or 560)
+    th = int(preset["thumb_h"] or 420)
+    tq = int(preset["thumb_q"] or 80)
     try:
         src_bytes = path.read_bytes()
         src_sha = hashlib.sha256(src_bytes).hexdigest()
         with Image.open(BytesIO(src_bytes)) as im:
             w, h = int(im.size[0]), int(im.size[1])
-            key = webp_cache_key(src_sha, "thumb_560x420", w, h, quality=80, method=4)
-            cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache)
-            if cached is not None:
-                return "data:image/webp;base64," + base64.b64encode(cached).decode("ascii")
+            kind = "thumb_560x420" if mq == "original" else f"thumb_{tw}x{th}_{mq}"
+            key = webp_cache_key(src_sha, kind, w, h, quality=tq, method=4)
+            if use_cache:
+                cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache, max_size=(tw, th))
+                if cached is not None:
+                    return "data:image/webp;base64," + base64.b64encode(cached).decode("ascii")
             rgb = im.convert("RGB")
-            rgb.thumbnail((560, 420), Image.Resampling.LANCZOS)
+            clean_rgb = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+            clean_rgb.thumbnail((tw, th), Image.Resampling.LANCZOS)
             buf = BytesIO()
-            rgb.save(buf, "WEBP", quality=80, method=4)
+            clean_rgb.save(buf, "WEBP", quality=tq, method=4)
             webp_bytes = buf.getvalue()
         if write_cache:
             _write_cached_webp(trip_dir, key, webp_bytes, allow_cache=allow_cache)

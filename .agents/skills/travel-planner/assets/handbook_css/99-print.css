@@ -1,0 +1,24 @@
+@media print {
+  :root,
+  html[data-theme="dark"] {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f4f6f5;
+    --ink: #111111;
+    --ink-2: #333333;
+    --muted: #555555;
+    --border: #dddddd;
+    --border-strong: #bbbbbb;
+    --hairline: #dddddd;
+  }
+  .topbar, .mobile-bar, .no-print, .prep-jumps, .pf-btn, .fab-top, .copy-toast, dialog, .skip-link, .day-pager { display: none !important; }
+  body { background: #fff; color: #111; padding: 0; transition: none !important; }
+  .page { display: none !important; }
+  .page.active { display: block !important; }
+  body.print-all .page { display: block !important; break-after: page; page-break-after: always; }
+  body.print-all .page#map-view { display: none !important; }
+  body.print-all .page:last-of-type { break-after: auto; page-break-after: auto; }
+  .day-cockpit { display: block !important; }
+  .day-side-rail { position: static !important; width: auto !important; margin-bottom: 16px; }
+  .pack-card, .info-card, .chk-row, .brief-card, .flights-strip, .stop-card, .meal-card { break-inside: avoid; box-shadow: none; }
+}

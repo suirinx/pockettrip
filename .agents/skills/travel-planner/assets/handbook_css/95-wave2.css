@@ -1,0 +1,39 @@
+/* ---------- Wave 2 (v1.1.0 / v5.2.0): Today Jump, Pending Filter, Search 1-Tap Nav & Field Notes ---------- */
+.nav-pill.is-today { position: relative; }
+.nav-pill.is-today::after {
+  content: ""; position: absolute; top: 5px; right: 7px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--coral);
+}
+.nav-pill.is-today.active::after { background: var(--on-accent); }
+.today-pill {
+  flex: none; font-family: var(--sans); font-size: 13px; font-weight: 700;
+  color: var(--on-coral); background: var(--coral); border: 1px solid transparent;
+  border-radius: 999px; padding: 6px 13px; cursor: pointer; white-space: nowrap;
+  transition: background-color 160ms var(--ease), transform 140ms var(--ease);
+}
+.today-pill:hover { background: var(--coral-hover); }
+.today-pill[hidden] { display: none; }
+
+.day-bar-acts .chip-btn.active {
+  background: var(--matcha); color: var(--on-accent); border-color: transparent;
+}
+ol.timeline.filter-pending-only > .tl-item.visited,
+ol.timeline.filter-pending-only > .done-group-bar { display: none; }
+.day-pending-empty { margin-top: 8px; }
+
+.search-filter-bar {
+  display: flex; align-items: center; gap: 7px; padding: 9px 18px 0; flex-wrap: wrap;
+}
+.sr-row { display: flex; align-items: stretch; gap: 8px; }
+.sr-item { flex: 1; min-width: 0; width: auto; }
+.sr-nav-btn {
+  flex: none; align-self: center; text-decoration: none;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 8px 12px; border-radius: 12px; font-size: 12.5px; font-weight: 700; white-space: nowrap;
+  background: var(--matcha-soft); color: var(--matcha); border: 1px solid var(--matcha-border);
+  transition: background-color 150ms var(--ease), color 150ms var(--ease);
+}
+.sr-nav-btn:hover { background: var(--matcha); color: var(--on-accent); }
+.sr-tag.note {
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--border-strong);
+}

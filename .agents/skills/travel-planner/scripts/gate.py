@@ -497,14 +497,35 @@ def _options_snapshot(trip: dict[str, Any]) -> list[dict[str, str]]:
 
 def day_render_digest(trip: dict[str, Any], day: dict[str, Any], index: int) -> str:
     """Visual+factual digest for one day to support incremental per-day PNG reuse."""
-    return _canonical_hash({
+    pal = trip.get("_palette") if isinstance(trip.get("_palette"), dict) else {}
+    payload: dict[str, Any] = {
         "index": index,
         "poster_layout": "v5-bilingual-structured",
-        "palette": trip.get("_palette", {}).get("id"),
+        "palette": pal.get("id"),
         "art_tier": trip.get("art_tier", "curated"),
         "revision": trip.get("revision"),
         "day": day,
-    })[:24]
+    }
+    if pal.get("_override") or pal.get("_custom"):
+        payload["palette_colors"] = {
+            k: pal.get(k)
+            for k in (
+                "paper",
+                "surface",
+                "surface_soft",
+                "ink",
+                "ink_soft",
+                "muted",
+                "hairline",
+                "primary",
+                "accent",
+                "accent_soft",
+                "badge_bg",
+                "day_colors",
+            )
+            if k in pal
+        }
+    return _canonical_hash(payload)[:24]
 
 
 def receipt_path(trip_dir: Path, digest: str, *, draft_mode: str = "full") -> Path:
@@ -835,6 +856,7 @@ def check_v2_upgrade(
     *,
     required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
     selected_option: str = "",
+    precomputed_status: dict[str, Any] | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Pure (read-only) validator for inheriting a v2 confirmation into a new v4 receipt.
 
@@ -849,9 +871,13 @@ def check_v2_upgrade(
          manifest SHA-256 + plan digest + audited HTML SHA all agree).
     """
     trip_dir = Path(trip_dir)
+    ps = precomputed_status if isinstance(precomputed_status, dict) else {}
     cands = _legacy_trip_candidates(trip)
     m_path = build_manifest_path(trip_dir, "full")
-    peek_manifest, _ = _read_review_json(m_path)
+    if isinstance(ps.get("manifest_data"), dict) and ps["manifest_data"]:
+        peek_manifest = ps["manifest_data"]
+    else:
+        peek_manifest, _ = _read_review_json(m_path)
     peek_plan_dig = str(peek_manifest.get("plan_digest") or "") if isinstance(peek_manifest, dict) else ""
     v2_digest = legacy_plan_digest_v2(cands[0])
     old_path = receipt_path(trip_dir, v2_digest)
@@ -896,7 +922,10 @@ def check_v2_upgrade(
 
     # (2) legacy full build input digest + source integrity == original manifest
     m_path = build_manifest_path(trip_dir, "full")
-    manifest, err = _read_review_json(m_path)
+    if isinstance(ps.get("manifest_data"), dict) and ps["manifest_data"]:
+        manifest, err = ps["manifest_data"], ""
+    else:
+        manifest, err = _read_review_json(m_path)
     if manifest is None:
         return False, ("找不到原定稿构建清单（build-manifest-full.json）" if err == "missing" else err), None
     if manifest.get("kind") != "build_manifest":
@@ -931,11 +960,14 @@ def check_v2_upgrade(
     legacy_build = str(manifest.get("build_input_digest") or "")
     if not legacy_build or legacy_build not in valid_legacy_builds:
         return False, "当前行程按旧版规则计算的完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
-    manifest_sha = file_sha256(m_path)
+    manifest_sha = str(ps.get("manifest_sha256") or "") or file_sha256(m_path)
 
     # (3) manifest <-> on-disk handbook HTML <-> complete verified receipt (full v3 parity)
     v_path = verify_receipt_path(trip_dir, "full")
-    vrec, err = _read_review_json(v_path)
+    if isinstance(ps.get("verify_data"), dict) and ps["verify_data"]:
+        vrec, err = ps["verify_data"], ""
+    else:
+        vrec, err = _read_review_json(v_path)
     if vrec is None:
         return False, ("找不到原验收收据（verify-receipt-full.json）" if err == "missing" else err), None
     summary = vrec.get("summary") if isinstance(vrec.get("summary"), dict) else {}
@@ -947,7 +979,16 @@ def check_v2_upgrade(
     html_disk_path = _resolve_receipt_member(trip_dir, html_rel)
     if html_disk_path is None or not html_disk_path.is_file() or _is_link_or_junction(html_disk_path):
         return False, f"原定稿 HTML 文件缺失或不安全（{html_rel}），无法继承 v2 确认", None
-    actual_html_sha = file_sha256(html_disk_path)
+    ps_hb_path = ps.get("html_path")
+    ps_hb_sha = str(ps.get("html_sha256") or "")
+    if (
+        ps_hb_sha
+        and isinstance(ps_hb_path, Path)
+        and os.path.normcase(os.path.realpath(str(html_disk_path))) == os.path.normcase(os.path.realpath(str(ps_hb_path)))
+    ):
+        actual_html_sha = ps_hb_sha
+    else:
+        actual_html_sha = file_sha256(html_disk_path)
     recorded_html_sha = str(html_entry.get("sha256") or "")
     if not recorded_html_sha or actual_html_sha != recorded_html_sha:
         return False, "原定稿 HTML 文件内容已变更（与构建清单 SHA-256 不一致），无法继承 v2 确认", None
@@ -1044,12 +1085,17 @@ def check_v3_upgrade(
     *,
     required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
     selected_option: str = "",
+    precomputed_status: dict[str, Any] | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Pure (read-only) validator for inheriting a verified v3 confirmation into a new v4 receipt."""
     trip_dir = Path(trip_dir)
+    ps = precomputed_status if isinstance(precomputed_status, dict) else {}
     cands = _legacy_trip_candidates(trip)
     m_path = build_manifest_path(trip_dir, "full")
-    peek_manifest, _ = _read_review_json(m_path)
+    if isinstance(ps.get("manifest_data"), dict) and ps["manifest_data"]:
+        peek_manifest = ps["manifest_data"]
+    else:
+        peek_manifest, _ = _read_review_json(m_path)
     peek_plan_dig = str(peek_manifest.get("plan_digest") or "") if isinstance(peek_manifest, dict) else ""
     v3_digest = legacy_plan_digest_v3(cands[0])
     old_path = receipt_path(trip_dir, v3_digest)
@@ -1092,7 +1138,10 @@ def check_v3_upgrade(
             return False, f"所选备选方案「{eff_opt}」与原确认的「{conf_opt}」不一致", None
 
     m_path = build_manifest_path(trip_dir, "full")
-    manifest, err = _read_review_json(m_path)
+    if isinstance(ps.get("manifest_data"), dict) and ps["manifest_data"]:
+        manifest, err = ps["manifest_data"], ""
+    else:
+        manifest, err = _read_review_json(m_path)
     if manifest is None:
         return False, ("找不到原定稿构建清单（build-manifest-full.json）" if err == "missing" else err), None
     if (
@@ -1109,10 +1158,13 @@ def check_v3_upgrade(
     legacy_build = str(manifest.get("build_input_digest") or "")
     if not legacy_build or legacy_build not in valid_legacy_builds:
         return False, "当前行程完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
-    manifest_sha = file_sha256(m_path)
+    manifest_sha = str(ps.get("manifest_sha256") or "") or file_sha256(m_path)
 
     v_path = verify_receipt_path(trip_dir, "full")
-    vrec, err = _read_review_json(v_path)
+    if isinstance(ps.get("verify_data"), dict) and ps["verify_data"]:
+        vrec, err = ps["verify_data"], ""
+    else:
+        vrec, err = _read_review_json(v_path)
     if vrec is None:
         return False, ("找不到原验收收据（verify-receipt-full.json）" if err == "missing" else err), None
     summary = vrec.get("summary") if isinstance(vrec.get("summary"), dict) else {}
@@ -1124,7 +1176,16 @@ def check_v3_upgrade(
     html_disk_path = _resolve_receipt_member(trip_dir, html_rel)
     if html_disk_path is None or not html_disk_path.is_file() or _is_link_or_junction(html_disk_path):
         return False, f"原定稿 HTML 文件缺失或不安全（{html_rel}），无法继承 v3 确认", None
-    actual_html_sha = file_sha256(html_disk_path)
+    ps_hb_path = ps.get("html_path")
+    ps_hb_sha = str(ps.get("html_sha256") or "")
+    if (
+        ps_hb_sha
+        and isinstance(ps_hb_path, Path)
+        and os.path.normcase(os.path.realpath(str(html_disk_path))) == os.path.normcase(os.path.realpath(str(ps_hb_path)))
+    ):
+        actual_html_sha = ps_hb_sha
+    else:
+        actual_html_sha = file_sha256(html_disk_path)
     recorded_html_sha = str(html_entry.get("sha256") or "")
     if not recorded_html_sha or actual_html_sha != recorded_html_sha:
         return False, "原定稿 HTML 文件内容已变更（与 v3 构建清单 SHA-256 不一致），无法继承 v3 确认", None
@@ -1292,6 +1353,7 @@ def check_legacy_upgrade_eligibility(
     *,
     required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
     selected_option: str = "",
+    precomputed_status: dict[str, Any] | None = None,
 ) -> tuple[bool, str, int | None]:
     """Read-only upgrade eligibility check matching exact ``verify_draft_receipt`` receipt precedence."""
     trip_dir = Path(trip_dir)
@@ -1308,13 +1370,17 @@ def check_legacy_upgrade_eligibility(
     if msg_opt:
         return False, msg_opt, None
     # 2. v3 upgrade check; if any matching v3 receipt exists and fails, NEVER skip past it to v2.
-    ok_up3, up3_reason, _ = check_v3_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=eff_opt)
+    ok_up3, up3_reason, _ = check_v3_upgrade(
+        trip_dir, trip, required_roles=required_roles, selected_option=eff_opt, precomputed_status=precomputed_status
+    )
     if ok_up3:
         return True, "OK", V3_DIGEST_VERSION
     if any(receipt_path(trip_dir, legacy_plan_digest_v3(c)).exists() for c in _legacy_trip_candidates(trip)):
         return False, up3_reason, None
     # 3. v2 upgrade check.
-    ok_up2, up2_reason, _ = check_v2_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=eff_opt)
+    ok_up2, up2_reason, _ = check_v2_upgrade(
+        trip_dir, trip, required_roles=required_roles, selected_option=eff_opt, precomputed_status=precomputed_status
+    )
     if ok_up2:
         return True, "OK", LEGACY_DIGEST_VERSION
     return False, up2_reason, None
@@ -2364,6 +2430,8 @@ def verify_persisted_verify_receipt(
     *,
     expected_variant: str = "full",
     expected_digest_version: int = DIGEST_VERSION,
+    precomputed_manifest_sha256: str | None = None,
+    precomputed_html_sha256: str | None = None,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Strictly validate a persisted Verify Receipt on disk against manifest, HTML, trip identity, and required check codes."""
     resolved_trip = Path(trip_dir).resolve()
@@ -2386,8 +2454,8 @@ def verify_persisted_verify_receipt(
     if _is_link_or_junction(hpath) or not hpath.is_file():
         return False, "定稿 HTML 缺失或不安全", vdata
 
-    m_sha = file_sha256(mpath)
-    h_sha = file_sha256(hpath)
+    m_sha = precomputed_manifest_sha256 if precomputed_manifest_sha256 is not None else file_sha256(mpath)
+    h_sha = precomputed_html_sha256 if precomputed_html_sha256 is not None else file_sha256(hpath)
     rel_html = os.path.relpath(hpath.resolve(), resolved_trip).replace("\\", "/")
     expected_m_rel = f"{REVIEW_DIR_NAME}/{mpath.name}"
     if str(vdata.get("manifest_sha256") or "") != m_sha or str(vdata.get("manifest_rel") or "").replace("\\", "/") != expected_m_rel:

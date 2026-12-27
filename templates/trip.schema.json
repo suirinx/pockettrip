@@ -63,7 +63,10 @@
     },
     "theme": {
       "type": "string",
-      "description": "Palette ID from assets/theme-palettes.json (case-insensitive). Empty or unknown values select a palette automatically."
+      "description": "Palette ID from assets/theme-palettes.json or optional workspace theme-palettes.local.json (case-insensitive). Empty or unknown values select a palette automatically."
+    },
+    "theme_override": {
+      "description": "Optional per-trip palette overrides (hex colors for paper/surface/surface_soft/ink/ink_soft/muted/hairline/primary/accent/accent_soft/badge_bg, day_colors[], and label). Invalid values are ignored with a non-blocking WARN by sanitize_theme_override."
     },
     "art_tier": {
       "type": "string",

@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from zoneinfo import ZoneInfo
 
@@ -411,9 +410,21 @@ class TestTimeClockAndGate(unittest.TestCase):
         })
         trip = normalize_trip(raw)
 
-        ics1 = export_ics(trip, self.test_dir / "run1.ics").read_text(encoding="utf-8")
-        time.sleep(1.05)
-        ics2 = export_ics(trip, self.test_dir / "run2.ics").read_text(encoding="utf-8")
+        from datetime import datetime as _dt, timezone as _tz
+        from unittest import mock as _mock
+        import extras_export as _ee
+
+        class _StepDateTime(_dt):
+            _ticks = iter([_dt(2027, 4, 1, 10, 0, 0, tzinfo=_tz.utc), _dt(2027, 4, 1, 10, 0, 2, tzinfo=_tz.utc)])
+
+            @classmethod
+            def now(cls, tz=None):
+                nxt = next(cls._ticks, _dt(2027, 4, 1, 10, 0, 4, tzinfo=_tz.utc))
+                return nxt.astimezone(tz) if tz is not None else nxt.replace(tzinfo=None)
+
+        with _mock.patch.object(_ee, "datetime", _StepDateTime):
+            ics1 = export_ics(trip, self.test_dir / "run1.ics").read_text(encoding="utf-8")
+            ics2 = export_ics(trip, self.test_dir / "run2.ics").read_text(encoding="utf-8")
 
         uids1 = re.findall(r"^UID:(.+)$", ics1, re.M)
         uids2 = re.findall(r"^UID:(.+)$", ics2, re.M)

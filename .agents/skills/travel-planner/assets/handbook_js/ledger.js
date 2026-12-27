@@ -548,6 +548,7 @@
               } else if (rec && typeof rec === "object" && !Array.isArray(rec) && typeof rec.fp === "string" && rec.fp.trim()) {
                 const item = { fp: rec.fp, reason: String(rec.reason || "") };
                 if (typeof rec.parent_fp === "string" && rec.parent_fp.trim()) item.parent_fp = rec.parent_fp;
+                if (typeof rec.canon_parent_fp === "string" && rec.canon_parent_fp.trim()) item.canon_parent_fp = rec.canon_parent_fp;
                 cleanedEx[String(eid)] = item;
               }
             }
@@ -590,29 +591,33 @@
     return baseRes;
   }
 
+  function _attachLegacyDiagnostics(st, inspected) {
+    if (!st || typeof st !== "object" || !inspected) return st;
+    if (inspected.legacyBlocked) {
+      // Non-enumerable diagnostics: available to UI & Raw Backup without polluting JSON.stringify or exports.
+      Object.defineProperties(st, {
+        _legacyBlocked: { value: true, enumerable: false, configurable: true, writable: true },
+        _legacyCode: { value: inspected.legacyCode || "", enumerable: false, configurable: true, writable: true },
+        _legacyError: { value: inspected.legacyError || "", enumerable: false, configurable: true, writable: true },
+        _legacyCorruptKey: { value: inspected.legacyCorruptKey || "", enumerable: false, configurable: true, writable: true },
+        _legacyRaw: { value: inspected.legacyRaw != null ? inspected.legacyRaw : null, enumerable: false, configurable: true, writable: true },
+      });
+    }
+    if (Array.isArray(inspected.conflicts) && inspected.conflicts.length) {
+      Object.defineProperty(st, "_migrationConflicts", {
+        value: inspected.conflicts,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return st;
+  }
+
   function loadStateFromStorage(storage, key, cfg) {
     const inspected = inspectStorageState(storage, key, cfg);
     if (inspected.ok) {
-      const st = inspected.state;
-      if (inspected.legacyBlocked && st && typeof st === "object") {
-        // Non-enumerable diagnostics: available to UI & Raw Backup without polluting JSON.stringify or exports.
-        Object.defineProperties(st, {
-          _legacyBlocked: { value: true, enumerable: false, configurable: true, writable: true },
-          _legacyCode: { value: inspected.legacyCode || "", enumerable: false, configurable: true, writable: true },
-          _legacyError: { value: inspected.legacyError || "", enumerable: false, configurable: true, writable: true },
-          _legacyCorruptKey: { value: inspected.legacyCorruptKey || "", enumerable: false, configurable: true, writable: true },
-          _legacyRaw: { value: inspected.legacyRaw != null ? inspected.legacyRaw : null, enumerable: false, configurable: true, writable: true },
-        });
-      }
-      if (Array.isArray(inspected.conflicts) && inspected.conflicts.length && st && typeof st === "object") {
-        Object.defineProperty(st, "_migrationConflicts", {
-          value: inspected.conflicts,
-          enumerable: false,
-          configurable: true,
-          writable: true,
-        });
-      }
-      return st;
+      return _attachLegacyDiagnostics(inspected.state, inspected);
     }
     const stub = freshState(cfg);
     stub._corrupt = true;
@@ -1006,14 +1011,14 @@
       const fresh = inspected.state;
       const res = applyLedgerOp(fresh, op, cfg);
       if (!res.ok) {
-        return Object.assign({}, res, { state: fresh });
+        return Object.assign({}, res, { state: _attachLegacyDiagnostics(fresh, inspected) });
       }
       try {
         const wr = storage.setItem(key, JSON.stringify(res.state));
         if (wr && typeof wr === "object" && (wr.ok === false || wr.persisted === false)) {
           throw wr.error || new Error(wr.status || "storage_write_failed");
         }
-        return Object.assign({}, res, { storageError: false });
+        return Object.assign({}, res, { state: _attachLegacyDiagnostics(res.state, inspected), storageError: false });
       } catch (e) {
         return {
           ok: false,
@@ -1069,9 +1074,26 @@
   function _readFxMeta(storage, fxKey) {
     let raw = null;
     try { raw = storage && storage.getItem ? storage.getItem(fxKey + ":migrated") : null; } catch (_) {}
-    if (!raw) return { migrated: false, reset: false, migratedFrom: [] };
+    let embeddedFrom = [];
+    try {
+      const fxValRaw = storage && storage.getItem ? storage.getItem(fxKey) : null;
+      if (fxValRaw) {
+        const parsedVal = JSON.parse(fxValRaw);
+        if (parsedVal && typeof parsedVal === "object" && Array.isArray(parsedVal._migrated_from)) {
+          embeddedFrom = parsedVal._migrated_from.map((x) => String(x || "").trim()).filter(Boolean);
+        }
+      }
+    } catch (_) {}
+    if (!raw) {
+      return {
+        migrated: embeddedFrom.length > 0,
+        reset: false,
+        migratedFrom: [...new Set(embeddedFrom)],
+        metaWritten: false,
+      };
+    }
     const text = String(raw).trim();
-    if (text === "1") return { migrated: true, reset: false, migratedFrom: [] };
+    if (text === "1") return { migrated: true, reset: false, migratedFrom: [...new Set(embeddedFrom)], metaWritten: true };
     try {
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1083,11 +1105,12 @@
         return {
           migrated: true,
           reset: Boolean(parsed.reset),
-          migratedFrom: [...new Set(fromList)],
+          migratedFrom: [...new Set([...fromList, ...embeddedFrom])],
+          metaWritten: true,
         };
       }
     } catch (_) {}
-    return { migrated: true, reset: false, migratedFrom: [] };
+    return { migrated: true, reset: false, migratedFrom: [...new Set(embeddedFrom)], metaWritten: true };
   }
 
   function _sameNonFxEvent(a, b, base) {
@@ -1378,12 +1401,13 @@
       }
     };
 
-    const recordExcludedEvent = (sourceKey, eventId, fp, reason, parentFp) => {
+    const recordExcludedEvent = (sourceKey, eventId, fp, reason, parentFp, canonParentFp) => {
       if (!sourceKey || !eventId || !fp) return;
       const dst = ensureMigSource(sourceKey);
       if (!dst.excluded_events) dst.excluded_events = {};
       const entry = { fp, reason: String(reason || "") };
       if (parentFp) entry.parent_fp = String(parentFp);
+      if (canonParentFp) entry.canon_parent_fp = String(canonParentFp);
       const prev = dst.excluded_events[eventId];
       if (!prev || JSON.stringify(prev) !== JSON.stringify(entry)) {
         dst.excluded_events[eventId] = entry;
@@ -1391,12 +1415,19 @@
       }
     };
 
-    const _isExcludedMatch = (prev, fp, srcParentFp) => {
+    const _isExcludedMatch = (prev, fp, srcParentFp, canonParentFp) => {
       if (!prev) return false;
       if (typeof prev === "string") return prev === fp;
       if (typeof prev === "object" && prev.fp === fp) {
         if (prev.reason === "conflicting_parent_expense" || prev.reason === "linked_entity_mismatch") {
-          return String(prev.parent_fp || "") === String(srcParentFp || "");
+          const sameSrc = String(prev.parent_fp || "") === String(srcParentFp || "");
+          // Legacy Stage 1 excluded records lack canon_parent_fp; re-evaluate once so fixing
+          // the canonical parent recovers the refund, or re-records both fingerprints if still conflicting.
+          const sameCanon =
+            typeof prev.canon_parent_fp === "string" &&
+            prev.canon_parent_fp.length > 0 &&
+            String(prev.canon_parent_fp) === String(canonParentFp || "");
+          return sameSrc && sameCanon;
         }
         return true;
       }
@@ -1470,19 +1501,21 @@
         if (curDeleted.has(ev.event_id)) continue;
         if (ev.kind === "refund") {
           const srcParentFp = (sourceKey && sourceExpenseFpByKey.get(sourceKey)?.get(ev.reverses_event_id)) || "";
+          const canonParent = activeById.get(ev.reverses_event_id);
+          const canonParentFp = canonParent ? _eventFingerprint(canonParent, base) : "";
           const prevExcluded =
             sourceKey &&
             migSources[sourceKey] &&
             migSources[sourceKey].excluded_events &&
             migSources[sourceKey].excluded_events[ev.event_id];
-          if (_isExcludedMatch(prevExcluded, fp, srcParentFp)) continue;
+          if (_isExcludedMatch(prevExcluded, fp, srcParentFp, canonParentFp)) continue;
 
           if (sourceKey && conflictingExpenseBySource.get(sourceKey)?.has(ev.reverses_event_id)) {
             conflicts.push({ sourceKey, event_id: ev.event_id, reason: "conflicting_parent_expense" });
-            recordExcludedEvent(sourceKey, ev.event_id, fp, "conflicting_parent_expense", srcParentFp);
+            recordExcludedEvent(sourceKey, ev.event_id, fp, "conflicting_parent_expense", srcParentFp, canonParentFp);
             continue;
           }
-          const target = activeById.get(ev.reverses_event_id);
+          const target = canonParent;
           if (!target || target.kind !== "expense" || target.currency !== ev.currency) {
             continue;
           }
@@ -1490,12 +1523,12 @@
           const evLinked = String(ev.linked_entity_id || "").trim();
           if (evLinked && targetLinked && evLinked !== targetLinked) {
             conflicts.push({ sourceKey, event_id: ev.event_id, reason: "linked_entity_mismatch" });
-            recordExcludedEvent(sourceKey, ev.event_id, fp, "linked_entity_mismatch", srcParentFp);
+            recordExcludedEvent(sourceKey, ev.event_id, fp, "linked_entity_mismatch", srcParentFp, canonParentFp);
             continue;
           }
           if (refundedOfEvents(targetState.events, target.event_id) + ev.amount_minor > target.amount_minor) {
             conflicts.push({ sourceKey, event_id: ev.event_id, reason: "over_refund" });
-            recordExcludedEvent(sourceKey, ev.event_id, fp, "over_refund", "");
+            recordExcludedEvent(sourceKey, ev.event_id, fp, "over_refund", "", "");
             continue;
           }
         }
@@ -1690,13 +1723,14 @@
           } catch (_) {}
         }
         if (validFxObj) {
-          // Separate persistence from parsing: once the winning valid FX source is selected,
-          // stop immediately on write failure and leave migration retryable without falling back to stale predecessors.
+          // Separate persistence from parsing and embed provenance alongside the migrated value
+          // so even if the separate :fx:migrated write hits quota, provenance remains recoverable.
+          const chain = [...new Set([oldFxKey, ...oldFxMeta.migratedFrom])];
+          const toWrite = Object.assign({}, validFxObj, { _migrated_from: chain });
           try {
-            const wrFx = storage.setItem(canonicalFxKey, JSON.stringify(validFxObj));
+            const wrFx = storage.setItem(canonicalFxKey, JSON.stringify(toWrite));
             if (!(wrFx && typeof wrFx === "object" && (wrFx.ok === false || wrFx.persisted === false))) {
               fxMigrated = true;
-              const chain = [...new Set([oldFxKey, ...oldFxMeta.migratedFrom])];
               try {
                 storage.setItem(fxMigFlag, JSON.stringify({ v: 1, reset: false, migrated_from: chain }));
               } catch (_) {}
@@ -1713,6 +1747,11 @@
           break;
         }
       }
+    } else if (hasCanonicalFx && !canonicalFxMeta.metaWritten && canonicalFxMeta.migratedFrom.length > 0) {
+      // Safely retry incomplete :fx:migrated metadata write without overwriting user FX edits.
+      try {
+        storage.setItem(fxMigFlag, JSON.stringify({ v: 1, reset: false, migrated_from: canonicalFxMeta.migratedFrom }));
+      } catch (_) {}
     }
 
     if (merged.mergedEvents > 0 || merged.mergedDeleted > 0 || merged.migMetaChanged) {

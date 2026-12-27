@@ -298,6 +298,10 @@
     "待定": "TBD",
     "见预算表": "See budget",
     "桥接路线与省时：未知（请直接导航至下一站）": "Bypass route & time saved: unknown (navigate straight to next stop)",
+    "仅看未完成": "Pending Only",
+    "本日事项已全部完成": "All items completed today",
+    "未完成事项": "Pending",
+    "搜索筛选": "Search filter",
     "缩小路线图": "Zoom out",
     "放大路线图": "Zoom in"
   }

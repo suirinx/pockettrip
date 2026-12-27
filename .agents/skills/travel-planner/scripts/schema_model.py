@@ -1,7 +1,6 @@
 """Trip v1/v2/v3 data loader, normalizer (stable IDs, flights, TBD dates), palette resolver, and ID migration."""
 from __future__ import annotations
 
-import base64
 from contextlib import contextmanager
 import copy
 from datetime import date
@@ -12,48 +11,162 @@ from pathlib import Path
 import re
 from typing import Any, Iterator
 
-from boundary import assert_trip_asset, assert_trip_file
+from boundary import PROJECT_ROOT, assert_trip_asset, assert_trip_file
 from geo_nav import normalize_to_wgs84
 from io_primitives import CorruptStateError, atomic_write_text, file_write_lock
 from trip_identity import resolve_trip_identity
 
 ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 PALETTES_FILE = ASSETS_DIR / "theme-palettes.json"
+LOCAL_PALETTES_FILENAME = "theme-palettes.local.json"
+_HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_PALETTE_COLOR_KEYS: tuple[str, ...] = (
+    "paper",
+    "surface",
+    "surface_soft",
+    "ink",
+    "ink_soft",
+    "muted",
+    "hairline",
+    "primary",
+    "accent",
+    "accent_soft",
+    "badge_bg",
+)
 
 _WEEKDAYS_ZH = "一二三四五六日"
 
 
-def load_palettes() -> dict[str, Any]:
-    return json.loads(PALETTES_FILE.read_text(encoding="utf-8"))
+def _is_valid_hex_color(value: Any) -> bool:
+    return isinstance(value, str) and bool(_HEX_COLOR_RE.fullmatch(value.strip()))
 
 
-def resolve_palette(trip: dict[str, Any]) -> dict[str, Any]:
-    data = load_palettes()
+def sanitize_theme_override(
+    raw_override: Any,
+    *,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    """Validate and extract safe per-trip ``theme_override`` palette fields without blocking."""
+    if raw_override is None:
+        return {}
+    if not isinstance(raw_override, dict):
+        if warnings is not None:
+            warnings.append("theme_override 必须为对象（dict），已忽略。")
+        return {}
+    cleaned: dict[str, Any] = {}
+    for k, v in raw_override.items():
+        ks = str(k)
+        if ks in _PALETTE_COLOR_KEYS:
+            if _is_valid_hex_color(v):
+                cleaned[ks] = str(v).strip()
+            elif warnings is not None:
+                warnings.append(f"theme_override.{ks}={v!r} 不是合法 Hex 颜色（如 #1A4D3E），已忽略。")
+        elif ks == "day_colors":
+            if isinstance(v, list) and v:
+                valid_cols = [str(c).strip() for c in v if _is_valid_hex_color(c)]
+                if valid_cols:
+                    cleaned["day_colors"] = valid_cols
+                if len(valid_cols) != len(v) and warnings is not None:
+                    warnings.append("theme_override.day_colors 含无效颜色值，已跳过无效项。")
+            elif warnings is not None:
+                warnings.append("theme_override.day_colors 必须为非空 Hex 颜色数组，已忽略。")
+        elif ks == "label":
+            if isinstance(v, str) and v.strip():
+                cleaned["label"] = v.strip()
+        elif warnings is not None:
+            warnings.append(f"theme_override 含未识别字段 {ks!r}，已忽略。")
+    return cleaned
+
+
+def load_palettes(
+    workspace_root: Path | None = None,
+    *,
+    warnings: list[str] | None = None,
+) -> dict[str, Any]:
+    """Load built-in palettes from ``assets/theme-palettes.json`` merged with optional local overrides."""
+    base = json.loads(PALETTES_FILE.read_text(encoding="utf-8"))
+    palettes = {pid: dict(spec) for pid, spec in (base.get("palettes") or {}).items() if isinstance(spec, dict)}
+    default_id = str(base.get("default") or "editorial")
+    fallback_spec = dict(palettes.get(default_id) or next(iter(palettes.values()), {}))
+
+    root = Path(workspace_root) if workspace_root is not None else PROJECT_ROOT
+    local_file = root / LOCAL_PALETTES_FILENAME
+    if local_file.is_file():
+        try:
+            raw_local = json.loads(local_file.read_text(encoding="utf-8-sig"))
+        except Exception as exc:
+            if warnings is not None:
+                warnings.append(f"本地主题扩展 {LOCAL_PALETTES_FILENAME} 解析失败（已回退内置主题）：{exc}")
+            raw_local = None
+        if isinstance(raw_local, dict):
+            raw_map = raw_local.get("palettes") if isinstance(raw_local.get("palettes"), dict) else raw_local
+            for raw_pid, raw_spec in raw_map.items():
+                pid = str(raw_pid or "").strip()
+                if not pid or pid == "default" or not isinstance(raw_spec, dict):
+                    continue
+                merged = dict(palettes.get(pid) or fallback_spec)
+                ov_warns: list[str] = []
+                safe_fields = sanitize_theme_override(
+                    {k: v for k, v in raw_spec.items() if k != "keywords"},
+                    warnings=ov_warns,
+                )
+                if ov_warns and warnings is not None:
+                    for w in ov_warns:
+                        warnings.append(f"{LOCAL_PALETTES_FILENAME}[{pid}]: {w}")
+                merged.update(safe_fields)
+                if isinstance(raw_spec.get("keywords"), list):
+                    kws = [str(kw).strip() for kw in raw_spec["keywords"] if isinstance(kw, str) and kw.strip()]
+                    if kws:
+                        merged["keywords"] = kws
+                merged["_custom"] = True
+                palettes[pid] = merged
+            loc_def = raw_local.get("default")
+            if isinstance(loc_def, str) and loc_def.strip() in palettes:
+                default_id = loc_def.strip()
+        elif raw_local is not None and warnings is not None:
+            warnings.append(f"本地主题扩展 {LOCAL_PALETTES_FILENAME} 根节点须为对象（已回退内置主题）。")
+
+    return {"default": default_id, "palettes": palettes}
+
+
+def resolve_palette(trip: dict[str, Any], *, workspace_root: Path | None = None) -> dict[str, Any]:
+    data = load_palettes(workspace_root=workspace_root)
     palettes = data["palettes"]
     requested = str(trip.get("theme") or "").strip().casefold()
-    for pid, spec in palettes.items():
-        if pid.casefold() == requested:
-            return {**spec, "id": pid}
+    chosen: dict[str, Any] | None = None
+    if requested:
+        for pid, spec in palettes.items():
+            if pid.casefold() == requested:
+                chosen = {**spec, "id": pid}
+                break
 
-    haystack = " ".join(
-        str(x or "")
-        for x in (
-            trip.get("title"),
-            trip.get("subtitle"),
-            trip.get("destination"),
-            trip.get("region"),
-            *(d.get("city") for d in trip.get("days") or [] if isinstance(d, dict)),
-            *(d.get("local") for d in trip.get("days") or [] if isinstance(d, dict)),
-        )
-    ).lower()
-    for pid, spec in palettes.items():
-        if any(kw.lower() in haystack for kw in spec.get("keywords", [])):
-            chosen = dict(spec)
-            chosen["id"] = pid
-            return chosen
-    default_id = data.get("default", "editorial")
-    chosen = dict(palettes[default_id])
-    chosen["id"] = default_id
+    if chosen is None:
+        haystack = " ".join(
+            str(x or "")
+            for x in (
+                trip.get("title"),
+                trip.get("subtitle"),
+                trip.get("destination"),
+                trip.get("region"),
+                *(d.get("city") for d in trip.get("days") or [] if isinstance(d, dict)),
+                *(d.get("local") for d in trip.get("days") or [] if isinstance(d, dict)),
+            )
+        ).lower()
+        for pid, spec in palettes.items():
+            if any(kw.lower() in haystack for kw in spec.get("keywords", [])):
+                chosen = dict(spec)
+                chosen["id"] = pid
+                break
+    if chosen is None:
+        default_id = data.get("default", "editorial")
+        chosen = dict(palettes[default_id])
+        chosen["id"] = default_id
+
+    override = sanitize_theme_override(trip.get("theme_override"))
+    if override:
+        chosen = dict(chosen)
+        chosen.update(override)
+        chosen["_override"] = override
     return chosen
 
 
@@ -338,13 +451,14 @@ def load_basemap_json(trip_dir: Path, ref: str) -> Any:
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
-def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) -> tuple[dict[str, Any], dict[str, Any], Path]:
-    """Load, boundary-check, normalize trip JSON, and build media/asset context."""
-    resolved = assert_trip_file(trip_path, allow_cache=allow_cache)
-    raw_bytes = resolved.read_bytes()
-    raw = json.loads(raw_bytes.decode("utf-8-sig"))
-    trip = normalize_trip(raw)  # deep copy: `raw` (the on-disk source) is never mutated below
-    trip_dir = resolved.parent
+def make_art_loader(
+    trip_dir: Path,
+    *,
+    allow_cache: bool = False,
+    media_quality: str = "original",
+    use_cache: bool = True,
+):
+    """Build a memoized art/image data-URI loader scoped to a specific media_quality tier."""
     images: dict[str, str] = {}
 
     def art(item: dict[str, Any]) -> str:
@@ -354,45 +468,41 @@ def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) 
         if not name:
             return ""
         if name not in images:
+            from handbook_media import encode_art_data_uri
+
             asset_path = assert_trip_asset(trip_dir, str(name))
-            data = asset_path.read_bytes()
-            if data[:8] == b"\x89PNG\r\n\x1a\n":
-                mime = "image/png"
-            elif data.startswith(b"\xff\xd8\xff"):
-                mime = "image/jpeg"
-            elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-                mime = "image/webp"
-            elif data.lstrip().startswith(b"<svg"):
-                mime = "image/svg+xml"
-            else:
-                raise ValueError(f"插画仅支持 PNG、JPEG、WebP 或 SVG：{name}")
-            # P1-05 / R2 P1-02: Fail-closed metadata stripping (EXIF/GPS/XMP/PNG text chunks/comments)
-            if mime in ("image/png", "image/jpeg", "image/webp"):
-                try:
-                    import io as _io
-                    from PIL import Image as _PILImage
-                    with _PILImage.open(_io.BytesIO(data)) as _im:
-                        _im.load()
-                        # Re-encode through pixel data only (never copy exif/icc/pnginfo/tEXt/iTXt/zTXt/xmp/comment)
-                        mode = _im.mode
-                        if mime == "image/jpeg" and mode not in ("RGB", "L"):
-                            _src = _im.convert("RGB")
-                            mode = "RGB"
-                        elif mode == "P":
-                            _src = _im.convert("RGBA" if "transparency" in _im.info else "RGB")
-                            mode = _src.mode
-                        else:
-                            _src = _im
-                        clean = _PILImage.frombytes(mode, _src.size, _src.tobytes())
-                        buf = _io.BytesIO()
-                        fmt = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}[mime]
-                        save_kw = {"quality": 90} if fmt in ("JPEG", "WEBP") else {}
-                        clean.save(buf, format=fmt, **save_kw)
-                        data = buf.getvalue()
-                except Exception as exc:
-                    raise ValueError(f"无法安全剥离图片元数据并重编码：{name} ({exc})") from exc
-            images[name] = f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
+            images[name] = encode_art_data_uri(
+                asset_path,
+                trip_dir=trip_dir,
+                allow_cache=allow_cache,
+                media_quality=media_quality,
+                use_cache=use_cache,
+                write_cache=use_cache,
+            )
         return images[name]
+
+    return art
+
+
+def load_trip_with_context(
+    trip_path: str | Path,
+    *,
+    allow_cache: bool = False,
+    media_quality: str = "original",
+    use_cache: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """Load, boundary-check, normalize trip JSON, and build media/asset context."""
+    resolved = assert_trip_file(trip_path, allow_cache=allow_cache)
+    raw_bytes = resolved.read_bytes()
+    raw = json.loads(raw_bytes.decode("utf-8-sig"))
+    trip = normalize_trip(raw)  # deep copy: `raw` (the on-disk source) is never mutated below
+    trip_dir = resolved.parent
+    art = make_art_loader(
+        trip_dir,
+        allow_cache=allow_cache,
+        media_quality=media_quality,
+        use_cache=use_cache,
+    )
 
     # Render-time expansion of `days[].basemap` asset JSON happens on the normalized COPY only;
     # the original relative reference is preserved in `basemap_ref` and the on-disk source
@@ -408,6 +518,8 @@ def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) 
         "stop_art": art,
         "trip_dir": trip_dir,
         "palette": trip["_palette"],
+        "media_quality": media_quality,
+        "use_cache": use_cache,
         # Frozen BEFORE any render-time mutation (basemap expansion, art_tier/revision overrides).
         "source_sha256": hashlib.sha256(raw_bytes).hexdigest(),
         "source_raw": copy.deepcopy(raw),
