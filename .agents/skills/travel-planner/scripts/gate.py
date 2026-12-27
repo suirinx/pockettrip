@@ -1,7 +1,7 @@
 """Tiered SHA-256 review receipt gate, per-day render cache, Build Manifest, and Verify Receipt.
 
 Design goals (Travel Workflow v3.5):
-- Strict 3-role V1 receipt validation (proposal_pdf + overview_png + interactive_map_html).
+- Separate full and HTML-only draft receipts, with SHA-256 validation of each mode’s artifacts.
 - Digest v2 approval snapshot covering route order, dates, hotel/stay area, hard deadlines/bookings,
   budget range, and decision-critical fields of flights[], while excluding volatile quote/ETA/actual-spend
   and visual/typo fields.
@@ -10,10 +10,10 @@ Design goals (Travel Workflow v3.5):
 - Final Build Manifest & Verify Receipt binding exact output SHA-256 with sanitized check codes/counts
   (no absolute paths or navigation URLs in receipts).
 
-v5.0 additions:
-- DIGEST_VERSION=3: the approval snapshot also covers the hard moments that actually drive reminders
+v5.x additions:
+- DIGEST v4 covers optionality and bypass legs as well as the v3 reminder fields
   (bookings[].action_by / deadline / zone / cancelled, flights check-in opens, stay cancel tz, leg mode).
-- One-time, fully-verified v2 -> v3 receipt upgrade (``check_v2_upgrade`` / ``upgrade_v2_receipt``):
+- One-time, fully-verified v2 -> v4 receipt upgrade (``check_v2_upgrade`` / ``upgrade_v2_receipt``):
   old v2 digest + 3 role SHAs + original confirmation + legacy full build_input_digest == original
   manifest + manifest linked to a successful verify receipt. Anything else -> back to V1.
 - Strict ``--option`` membership (unknown option ids never pass).
@@ -271,7 +271,8 @@ def _approval_snapshot(trip: dict[str, Any], *, version: int = DIGEST_VERSION) -
     theme/art/typo, revision string, and data_revision fields.
 
     ``version=2`` reproduces the frozen v4.x snapshot byte-for-byte (used ONLY by the one-time
-    v2 upgrade validator); ``version=3`` (default) additionally covers reminder-driving hard moments.
+    v2 upgrade validator). Version 3 adds reminder fields and version 4 (default) adds effective
+    optionality, bypass legs and the home timezone.
     """
     if version not in (LEGACY_DIGEST_VERSION, V3_DIGEST_VERSION, DIGEST_VERSION):
         raise ValueError(f"unsupported digest version: {version}")
@@ -506,8 +507,18 @@ def day_render_digest(trip: dict[str, Any], day: dict[str, Any], index: int) -> 
     })[:24]
 
 
-def receipt_path(trip_dir: Path, digest: str) -> Path:
-    return trip_dir / REVIEW_DIR_NAME / f"{digest}.json"
+def receipt_path(trip_dir: Path, digest: str, *, draft_mode: str = "full") -> Path:
+    suffix = ".html-only" if draft_mode == "html-only" else ""
+    return trip_dir / REVIEW_DIR_NAME / f"{digest}{suffix}.json"
+
+
+def _draft_path(trip_dir: Path, digest: str, required_roles: tuple[str, ...]) -> Path:
+    """Prefer the requested mode. Older HTML-only drafts used the plain digest filename."""
+    full = receipt_path(trip_dir, digest)
+    html = receipt_path(trip_dir, digest, draft_mode="html-only")
+    if required_roles == HTML_ONLY_DRAFT_ROLES and html.exists():
+        return html
+    return full
 
 
 def build_manifest_path(trip_dir: Path, variant: str = "full") -> Path:
@@ -667,6 +678,28 @@ def _read_review_json(path: Path) -> tuple[dict[str, Any] | None, str]:
     return data, ""
 
 
+def other_draft_uses_map(trip_dir: Path, trip: dict[str, Any], map_path: Path, *, html_only: bool) -> bool:
+    """Check map ownership across ALL receipts of the other draft mode (including reviewed option receipts)."""
+    rev_dir = Path(trip_dir) / REVIEW_DIR_NAME
+    if not rev_dir.is_dir():
+        return False
+    for cand in sorted(rev_dir.glob("*.json")):
+        name = cand.name.lower()
+        if name.startswith(("build-manifest", "verify-receipt")):
+            continue
+        receipt, _ = _read_review_json(cand)
+        if not receipt or receipt.get("kind") not in (None, "draft_receipt"):
+            continue
+        rec_is_html_only = receipt.get("draft_mode") == "html-only"
+        if rec_is_html_only == html_only:
+            continue
+        artifacts = receipt.get("roles")
+        entry = artifacts.get("interactive_map_html") if isinstance(artifacts, dict) else None
+        if isinstance(entry, dict) and _resolve_receipt_member(trip_dir, entry.get("path")) == map_path:
+            return True
+    return False
+
+
 def record_draft_receipt(
     trip_dir: Path,
     trip: dict[str, Any],
@@ -695,7 +728,13 @@ def record_draft_receipt(
         "options": _options_snapshot(trip),
         "confirmation": None,
     }
-    target = receipt_path(trip_dir, digest)
+    target = receipt_path(trip_dir, digest, draft_mode=draft_mode)
+    if draft_mode == "full" and target.is_file():
+        # Preserve pre-split HTML-only approvals when the first full draft is written.
+        html_path = receipt_path(trip_dir, digest, draft_mode="html-only")
+        previous, _ = _read_review_json(target)
+        if previous and previous.get("draft_mode") == "html-only" and not html_path.exists():
+            _atomic_write_json(html_path, previous, trip_dir=trip_dir)
     _atomic_write_json(target, payload, trip_dir=trip_dir)
     return target
 
@@ -757,8 +796,10 @@ def _find_matching_option_receipt(
             continue
         if data.get("kind") in ("build_manifest", "verify_receipt"):
             continue
-        # P1-01: receipt's internal plan_digest must match its filename stem
-        if str(data.get("plan_digest") or "") != cand_path.stem:
+        if (data.get("draft_mode") == "html-only") != (required_roles == HTML_ONLY_DRAFT_ROLES):
+            continue
+        # The internal digest must match the filename, including for split HTML-only receipts.
+        if str(data.get("plan_digest") or "") != cand_path.stem.removesuffix(".html-only"):
             continue
         reviewed_opts = data.get("options") or []
         for opt in reviewed_opts:
@@ -785,7 +826,7 @@ def _find_matching_option_receipt(
 
 
 # ------------------------------------------------------------------------------------------
-# One-time v2 -> v3 receipt upgrade (contracts “东京收据升级建议”; no per-trip special cases)
+# One-time v2 -> v4 receipt upgrade (contracts “东京收据升级建议”; no per-trip special cases)
 # ------------------------------------------------------------------------------------------
 
 def check_v2_upgrade(
@@ -795,10 +836,10 @@ def check_v2_upgrade(
     required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
     selected_option: str = "",
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """Pure (read-only) validator for inheriting a v2 confirmation into a new v3 receipt.
+    """Pure (read-only) validator for inheriting a v2 confirmation into a new v4 receipt.
 
     ``trip`` must be the trip as ``final`` renders it (``load_trip_with_context`` output with the
-    same ``--art-tier`` override). Returns ``(ok, reason, v3_payload)``; nothing is written.
+    same ``--art-tier`` override). Returns ``(ok, reason, v4_payload)``; nothing is written.
     All of the following must hold, otherwise the caller falls back to V1:
       1. a ``digest_version=2`` receipt exists for the legacy v2 digest of the current trip, its three
          role files (方案PDF / 总路线图PNG / 互动地图HTML) match their SHA-256, and it carries a valid
@@ -808,8 +849,24 @@ def check_v2_upgrade(
          manifest SHA-256 + plan digest + audited HTML SHA all agree).
     """
     trip_dir = Path(trip_dir)
-    v2_digest = legacy_plan_digest_v2(trip)
+    cands = _legacy_trip_candidates(trip)
+    m_path = build_manifest_path(trip_dir, "full")
+    peek_manifest, _ = _read_review_json(m_path)
+    peek_plan_dig = str(peek_manifest.get("plan_digest") or "") if isinstance(peek_manifest, dict) else ""
+    v2_digest = legacy_plan_digest_v2(cands[0])
     old_path = receipt_path(trip_dir, v2_digest)
+    picked_match = False
+    for cand in cands:
+        cand_dig = legacy_plan_digest_v2(cand)
+        cand_path = receipt_path(trip_dir, cand_dig)
+        if cand_path.exists():
+            if peek_plan_dig and cand_dig == peek_plan_dig:
+                v2_digest, old_path = cand_dig, cand_path
+                picked_match = True
+                break
+            if not picked_match:
+                v2_digest, old_path = cand_dig, cand_path
+                picked_match = True
     old, err = _read_review_json(old_path)
     if old is None:
         return False, ("没有与当前行程匹配的 v2 审阅记录" if err == "missing" else err), None
@@ -870,8 +927,9 @@ def check_v2_upgrade(
         return False, "原构建清单缺少 source 源数据绑定记录，必须重新审阅确认", None
     if check_source_against_manifest(trip_dir, manifest):
         return False, "原构建清单记录的源数据摘要与当前行程不一致（定稿后行程已被修改）", None
-    legacy_build = legacy_build_input_digest_v2(trip)
-    if not manifest.get("build_input_digest") or str(manifest.get("build_input_digest")) != legacy_build:
+    valid_legacy_builds = {legacy_build_input_digest_v2(c) for c in cands}
+    legacy_build = str(manifest.get("build_input_digest") or "")
+    if not legacy_build or legacy_build not in valid_legacy_builds:
         return False, "当前行程按旧版规则计算的完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
     manifest_sha = file_sha256(m_path)
 
@@ -964,9 +1022,9 @@ def upgrade_v2_receipt(
     selected_option: str = "",
     dry_run: bool = False,
 ) -> tuple[bool, str, Path | None]:
-    """Run ``check_v2_upgrade`` and, unless ``dry_run``, write the NEW v3 receipt (old file untouched).
+    """Run ``check_v2_upgrade`` and, unless ``dry_run``, write the NEW v4 receipt (old file untouched).
 
-    Never overwrites an existing v3 receipt at the target path.
+    Never overwrites an existing v4 receipt at the target path.
     """
     ok, reason, payload = check_v2_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=selected_option)
     if not ok or payload is None:
@@ -989,8 +1047,24 @@ def check_v3_upgrade(
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Pure (read-only) validator for inheriting a verified v3 confirmation into a new v4 receipt."""
     trip_dir = Path(trip_dir)
-    v3_digest = legacy_plan_digest_v3(trip)
+    cands = _legacy_trip_candidates(trip)
+    m_path = build_manifest_path(trip_dir, "full")
+    peek_manifest, _ = _read_review_json(m_path)
+    peek_plan_dig = str(peek_manifest.get("plan_digest") or "") if isinstance(peek_manifest, dict) else ""
+    v3_digest = legacy_plan_digest_v3(cands[0])
     old_path = receipt_path(trip_dir, v3_digest)
+    picked_match = False
+    for cand in cands:
+        cand_dig = legacy_plan_digest_v3(cand)
+        cand_path = receipt_path(trip_dir, cand_dig)
+        if cand_path.exists():
+            if peek_plan_dig and cand_dig == peek_plan_dig:
+                v3_digest, old_path = cand_dig, cand_path
+                picked_match = True
+                break
+            if not picked_match:
+                v3_digest, old_path = cand_dig, cand_path
+                picked_match = True
     old, err = _read_review_json(old_path)
     if old is None:
         return False, ("没有与当前行程匹配的 v3 审阅记录" if err == "missing" else err), None
@@ -1031,8 +1105,9 @@ def check_v3_upgrade(
         return False, "原 v3 构建清单缺少 source 源数据绑定记录，必须重新审阅确认", None
     if check_source_against_manifest(trip_dir, manifest):
         return False, "原构建清单记录的源数据摘要与当前行程不一致（定稿后行程已被修改）", None
-    legacy_build = legacy_build_input_digest_v2(trip)
-    if not manifest.get("build_input_digest") or str(manifest.get("build_input_digest")) != legacy_build:
+    valid_legacy_builds = {legacy_build_input_digest_v2(c) for c in cands}
+    legacy_build = str(manifest.get("build_input_digest") or "")
+    if not legacy_build or legacy_build not in valid_legacy_builds:
         return False, "当前行程完整构建输入摘要与原构建清单不一致（定稿后行程已被修改）", None
     manifest_sha = file_sha256(m_path)
 
@@ -1145,16 +1220,15 @@ def verify_draft_receipt(
     selected_option: str = "",
     allow_v2_upgrade: bool = True,
 ) -> tuple[bool, str, dict[str, Any] | None]:
-    """Verify an intact V1 draft receipt (all 3 required roles + digest_version=3) for the current plan.
+    """Validate a DIGEST v4 receipt against the requested full or HTML-only roles.
 
-    Switching to an unchanged reviewed V1 option preserves approval. A selected option that is not a
-    member of BOTH the current trip.options and the reviewed receipt fails. When no v3 receipt exists,
-    a v2 receipt is inherited only through the fully-verified one-time upgrade (``allow_v2_upgrade``).
+    Unchanged reviewed options remain eligible. Legacy v2/v3 confirmations are inherited
+    only through the verified upgrade path when enabled.
     """
     trip_dir = Path(trip_dir)
     digest = plan_digest(trip)
     eff_opt = _effective_option(trip, selected_option)
-    path = receipt_path(trip_dir, digest)
+    path = _draft_path(trip_dir, digest, required_roles)
 
     if path.exists():
         data, err = _read_review_json(path)
@@ -1191,7 +1265,7 @@ def verify_draft_receipt(
             return verify_draft_receipt(
                 trip_dir, trip, required_roles=required_roles, selected_option=selected_option, allow_v2_upgrade=False
             )
-        if receipt_path(trip_dir, legacy_plan_digest_v3(trip)).exists():
+        if any(receipt_path(trip_dir, legacy_plan_digest_v3(c)).exists() for c in _legacy_trip_candidates(trip)):
             upgrade_reason = f"旧版 v3 审阅记录无法继承确认（{up3_reason}），已回到 V1；"
         else:
             ok_up, up_reason, up_path = upgrade_v2_receipt(
@@ -1201,7 +1275,7 @@ def verify_draft_receipt(
                 return verify_draft_receipt(
                     trip_dir, trip, required_roles=required_roles, selected_option=selected_option, allow_v2_upgrade=False
                 )
-            if receipt_path(trip_dir, legacy_plan_digest_v2(trip)).exists():
+            if any(receipt_path(trip_dir, legacy_plan_digest_v2(c)).exists() for c in _legacy_trip_candidates(trip)):
                 upgrade_reason = f"旧版 v2 审阅记录无法继承确认（{up_reason}），已回到 V1；"
 
     return (
@@ -1210,6 +1284,63 @@ def verify_draft_receipt(
         + "当前行程关键决策内容（日期/站序/住宿/航班/硬时刻/预约提醒/预算）没有对应的 V1 初稿审阅记录，请先运行 draft 生成 V1 初稿供确认。",
         None,
     )
+
+
+def check_legacy_upgrade_eligibility(
+    trip_dir: Path,
+    trip: dict[str, Any],
+    *,
+    required_roles: tuple[str, ...] = DEFAULT_REQUIRED_ROLES,
+    selected_option: str = "",
+) -> tuple[bool, str, int | None]:
+    """Read-only upgrade eligibility check matching exact ``verify_draft_receipt`` receipt precedence."""
+    trip_dir = Path(trip_dir)
+    digest = plan_digest(trip)
+    # 1. Existing current-v4 receipt takes precedence; if it failed check_draft_receipt, NEVER skip past it.
+    if receipt_path(trip_dir, digest).exists():
+        return False, "存在当前 v4 初稿审阅记录但未通过校验，需先修复或重新生成初稿", None
+    eff_opt = _effective_option(trip, selected_option)
+    if eff_opt and _match_option(_options_snapshot(trip), eff_opt) is None:
+        return False, f"所选备选方案「{eff_opt}」不存在于当前行程 options 中", None
+    ok_opt, msg_opt, _ = _find_matching_option_receipt(trip_dir, trip, digest, required_roles, eff_opt)
+    if ok_opt:
+        return False, "", None
+    if msg_opt:
+        return False, msg_opt, None
+    # 2. v3 upgrade check; if any matching v3 receipt exists and fails, NEVER skip past it to v2.
+    ok_up3, up3_reason, _ = check_v3_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=eff_opt)
+    if ok_up3:
+        return True, "OK", V3_DIGEST_VERSION
+    if any(receipt_path(trip_dir, legacy_plan_digest_v3(c)).exists() for c in _legacy_trip_candidates(trip)):
+        return False, up3_reason, None
+    # 3. v2 upgrade check.
+    ok_up2, up2_reason, _ = check_v2_upgrade(trip_dir, trip, required_roles=required_roles, selected_option=eff_opt)
+    if ok_up2:
+        return True, "OK", LEGACY_DIGEST_VERSION
+    return False, up2_reason, None
+
+
+def check_draft_receipt(
+    trip_dir: Path,
+    trip: dict[str, Any],
+    *,
+    html_only: bool = False,
+    selected_option: str = "",
+    allow_upgrade: bool = False,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    """Prefer matching V1 artifacts, then the other mode, before attempting a legacy upgrade."""
+    modes = (DEFAULT_REQUIRED_ROLES, HTML_ONLY_DRAFT_ROLES)
+    first_reason = ""
+    for roles in (reversed(modes) if html_only else modes):
+        ok, reason, receipt = verify_draft_receipt(
+            trip_dir, trip, required_roles=roles, selected_option=selected_option, allow_v2_upgrade=False
+        )
+        if ok:
+            return True, reason, receipt
+        first_reason = first_reason or reason
+    if allow_upgrade:
+        return verify_draft_receipt(trip_dir, trip, selected_option=selected_option)
+    return False, first_reason, None
 
 
 def record_confirmation(
@@ -1225,13 +1356,15 @@ def record_confirmation(
     Raises ``ValueError`` when ``selected_option`` is not a reviewed member of the receipt.
     """
     digest = plan_digest(trip)
-    path = receipt_path(trip_dir, digest)
+    path = _draft_path(trip_dir, digest, required_roles)
     if not path.is_file():
         ok_opt, _, data_opt = _find_matching_option_receipt(
             trip_dir, trip, digest, required_roles, selected_option.strip()
         )
         if ok_opt and isinstance(data_opt, dict) and data_opt.get("plan_digest"):
-            path = receipt_path(trip_dir, str(data_opt["plan_digest"]))
+            path = _draft_path(trip_dir, str(data_opt["plan_digest"]), required_roles)
+        elif required_roles == DEFAULT_REQUIRED_ROLES:
+            path = _draft_path(trip_dir, digest, HTML_ONLY_DRAFT_ROLES)
     if path.is_file():
         data, err = _read_review_json(path)
         if data is None:
@@ -1456,6 +1589,82 @@ def record_build_manifest(
     return target
 
 
+def _v3_scalar_compat_trip(trip: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a shallow v3-compatible view restoring pre-coercion numeric city/stop names if any exist."""
+    days = trip.get("days")
+    if not isinstance(days, list):
+        return None
+    changed = False
+    new_days: list[Any] = []
+    for day in days:
+        if not isinstance(day, dict):
+            new_days.append(day)
+            continue
+        d_copy = dict(day)
+        raw_city = getattr(day, "_raw_city", None)
+        if raw_city is not None and d_copy.get("city") != raw_city:
+            d_copy["city"] = raw_city
+            changed = True
+        stops = day.get("stops")
+        if isinstance(stops, list):
+            new_stops: list[Any] = []
+            for stop in stops:
+                if not isinstance(stop, dict):
+                    new_stops.append(stop)
+                    continue
+                raw_name = getattr(stop, "_raw_name", None)
+                if raw_name is not None and stop.get("name") != raw_name:
+                    s_copy = dict(stop)
+                    s_copy["name"] = raw_name
+                    new_stops.append(s_copy)
+                    changed = True
+                else:
+                    new_stops.append(stop)
+            d_copy["stops"] = new_stops
+        new_days.append(d_copy)
+    if not changed:
+        return None
+    out = dict(trip)
+    out["days"] = new_days
+    return out
+
+
+def _legacy_trip_candidates(trip: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return candidate trip views for historical v2/v3 receipt and build-digest matching."""
+    cands: list[dict[str, Any]] = [trip]
+    compat = _v3_scalar_compat_trip(trip)
+    if compat is not None:
+        cands.append(compat)
+    if "_palette" not in trip:
+        try:
+            from schema_model import normalize_trip
+
+            norm = normalize_trip(trip)
+            cands.append(norm)
+            compat_norm = _v3_scalar_compat_trip(norm)
+            if compat_norm is not None:
+                cands.append(compat_norm)
+        except Exception:
+            pass
+    return cands
+
+
+def _valid_plan_digests(trip: dict[str, Any], version: int) -> set[str]:
+    if version == LEGACY_DIGEST_VERSION:
+        return {legacy_plan_digest_v2(c) for c in _legacy_trip_candidates(trip)}
+    if version == V3_DIGEST_VERSION:
+        return {legacy_plan_digest_v3(c) for c in _legacy_trip_candidates(trip)}
+    valid = {plan_digest(trip)}
+    if "_palette" not in trip:
+        try:
+            from schema_model import normalize_trip
+
+            valid.add(plan_digest(normalize_trip(trip)))
+        except Exception:
+            pass
+    return valid
+
+
 def verify_build_manifest_match(
     manifest_path: Path,
     html_path: Path,
@@ -1491,10 +1700,16 @@ def verify_build_manifest_match(
         return False, "构建清单缺少 files 记录，请重新执行 final 定稿。", None
     if manifest.get("kind") != "build_manifest":
         return False, "构建清单 kind 字段无效（不是 build_manifest），请重新执行 final 定稿。", None
-    if manifest.get("digest_version") != expected_digest_version:
+    m_ver = manifest.get("digest_version")
+    ver_matches = (
+        m_ver in (None, LEGACY_DIGEST_VERSION)
+        if expected_digest_version == LEGACY_DIGEST_VERSION
+        else m_ver == expected_digest_version
+    )
+    if not ver_matches:
         return (
             False,
-            f"构建清单摘要版本为 v{manifest.get('digest_version')!r}，与当前要求的 v{expected_digest_version} 不一致，请先升级确认并重新执行 final 定稿。",
+            f"构建清单摘要版本为 v{m_ver!r}，与当前要求的 v{expected_digest_version} 不一致，请先升级确认并重新执行 final 定稿。",
             None,
         )
     if expected_variant and str(manifest.get("variant") or "") != expected_variant:
@@ -1554,14 +1769,7 @@ def verify_build_manifest_match(
             except Exception:
                 trip_obj = None
     if isinstance(trip_obj, dict):
-        valid_digests = {plan_digest(trip_obj)}
-        if "_palette" not in trip_obj:
-            try:
-                from schema_model import normalize_trip as _norm_trip
-
-                valid_digests.add(plan_digest(_norm_trip(trip_obj)))
-            except Exception:
-                pass
+        valid_digests = _valid_plan_digests(trip_obj, expected_digest_version)
         recorded_pd = str(manifest.get("plan_digest") or "")
         if not recorded_pd or recorded_pd not in valid_digests:
             return (
@@ -2155,6 +2363,7 @@ def verify_persisted_verify_receipt(
     verify_path: Path,
     *,
     expected_variant: str = "full",
+    expected_digest_version: int = DIGEST_VERSION,
 ) -> tuple[bool, str, dict[str, Any] | None]:
     """Strictly validate a persisted Verify Receipt on disk against manifest, HTML, trip identity, and required check codes."""
     resolved_trip = Path(trip_dir).resolve()
@@ -2186,14 +2395,7 @@ def verify_persisted_verify_receipt(
     if str(vdata.get("html_sha256") or "") != h_sha or str(vdata.get("html_rel") or "").replace("\\", "/") != rel_html:
         return False, "验收收据与当前定稿 HTML SHA-256 或路径不一致", vdata
 
-    valid_digests = {plan_digest(trip)}
-    if "_palette" not in trip:
-        try:
-            from schema_model import normalize_trip as _norm_trip
-
-            valid_digests.add(plan_digest(_norm_trip(trip)))
-        except Exception:
-            pass
+    valid_digests = _valid_plan_digests(trip, expected_digest_version)
     v_dig = str(vdata.get("plan_digest") or "")
     if not v_dig or v_dig not in valid_digests:
         return False, "验收收据 plan_digest 与当前行程不一致", vdata
@@ -2219,7 +2421,12 @@ def verify_persisted_verify_receipt(
 
     exp_meal, exp_done_grp = _trip_verify_applicability(trip)
     missing: list[str] = []
-    for req_code in REQUIRED_VERIFY_CHECK_CODES:
+    required = (
+        V3_REQUIRED_VERIFY_CHECK_CODES
+        if expected_digest_version in (LEGACY_DIGEST_VERSION, V3_DIGEST_VERSION)
+        else REQUIRED_VERIFY_CHECK_CODES
+    )
+    for req_code in required:
         val = str(check_codes.get(req_code) or "").upper()
         if val == "PASS":
             continue

@@ -14,8 +14,9 @@ from typing import Any
 from atlas_data import normalize_mode
 from geo_nav import haversine_km
 from route_legs import effective_day_legs
+import schema_model
 from schema_model import day_weekday_index, parse_day_date
-from stop_policy import is_cancelled_status, is_optional_stop
+from stop_policy import is_cancelled_status, is_optional_stop, stop_booking_refs
 from time_calc import (
     compute_leg_deadline,
     evaluate_flight,
@@ -25,6 +26,7 @@ from time_calc import (
     parse_iso_date,
     parse_local_datetime,
     parse_timezone,
+    resolve_booking_deadline_raw,
     resolve_stop_window,
 )
 
@@ -99,14 +101,6 @@ def _turn_angle_deg(a: tuple[float, float], b: tuple[float, float], c: tuple[flo
 _VALID_LANGS = frozenset({"zh", "en", "zh-cn", "zh-hans", "en-us", "en-gb"})
 _VALID_OUTPUT_LAYOUTS = frozenset({"zh", "portable"})
 _VALID_NAV_PROVIDERS = frozenset({"amap", "google", "apple"})
-_VALID_THEMES = frozenset({
-    "editorial",
-    "tokyo-autumn",
-    "kyoto-moss",
-    "coastal-azure",
-    "europe-stone",
-    "china-ink",
-})
 _VALID_ART_TIERS = frozenset({"fast", "curated", "deluxe"})
 _KNOWN_TOP_KEYS = frozenset({
     "schema_version", "trip_id", "legacy_trip_ids", "legacy_key_map", "data_revision",
@@ -123,7 +117,7 @@ def _validate_top_level_enums_and_typos(trip: dict[str, Any], report: Validation
     lang_raw = trip.get("lang")
     if lang_raw is not None and str(lang_raw).strip() != "":
         if not isinstance(lang_raw, str) or lang_raw.strip().lower() not in _VALID_LANGS:
-            report.add_error(
+            report.add_warn(
                 "INVALID_LANG",
                 "trip.lang",
                 f"不支持的界面语言 lang={lang_raw!r}，仅支持 'zh' 或 'en'。",
@@ -131,7 +125,7 @@ def _validate_top_level_enums_and_typos(trip: dict[str, Any], report: Validation
     layout_raw = trip.get("output_layout")
     if layout_raw is not None and str(layout_raw).strip() != "":
         if not isinstance(layout_raw, str) or layout_raw.strip().lower() not in _VALID_OUTPUT_LAYOUTS:
-            report.add_error(
+            report.add_warn(
                 "INVALID_OUTPUT_LAYOUT",
                 "trip.output_layout",
                 f"不支持的输出布局 output_layout={layout_raw!r}，仅支持 'zh' 或 'portable'。",
@@ -139,23 +133,24 @@ def _validate_top_level_enums_and_typos(trip: dict[str, Any], report: Validation
     nav_raw = trip.get("nav_provider")
     if nav_raw is not None and str(nav_raw).strip() != "":
         if not isinstance(nav_raw, str) or nav_raw.strip().lower() not in _VALID_NAV_PROVIDERS:
-            report.add_error(
+            report.add_warn(
                 "INVALID_NAV_PROVIDER",
                 "trip.nav_provider",
                 f"不支持的导航服务 nav_provider={nav_raw!r}，仅支持 'amap'、'google' 或 'apple'。",
             )
     theme_raw = trip.get("theme")
     if theme_raw is not None and str(theme_raw).strip() != "":
-        if not isinstance(theme_raw, str) or theme_raw.strip() not in _VALID_THEMES:
-            report.add_error(
+        themes = schema_model.load_palettes()["palettes"]
+        if not isinstance(theme_raw, str) or theme_raw.strip().casefold() not in {key.casefold() for key in themes}:
+            report.add_warn(
                 "INVALID_THEME",
                 "trip.theme",
-                f"不支持的主题 theme={theme_raw!r}，允许值：{', '.join(sorted(_VALID_THEMES))}。",
+                f"未识别的主题 theme={theme_raw!r}，将自动选择配色。可用主题：{', '.join(sorted(themes))}。",
             )
     tier_raw = trip.get("art_tier")
     if tier_raw is not None and str(tier_raw).strip() != "":
         if not isinstance(tier_raw, str) or tier_raw.strip() not in _VALID_ART_TIERS:
-            report.add_error(
+            report.add_warn(
                 "INVALID_ART_TIER",
                 "trip.art_tier",
                 f"不支持的配图档位 art_tier={tier_raw!r}，允许值：fast / curated / deluxe。",
@@ -225,8 +220,8 @@ def validate_trip(
 
     home_zone = trip.get("home_zone")
     if home_zone not in (None, ""):
-        if not isinstance(home_zone, str) or parse_timezone(home_zone, allow_iata=False, allow_offset=False) is None:
-            report.add_error("INVALID_TIMEZONE", "trip.home_zone", f"无效的出发地 IANA 时区：{home_zone!r}。")
+        if not isinstance(home_zone, str) or parse_timezone(home_zone, allow_iata=True, allow_offset=True) is None:
+            report.add_error("INVALID_TIMEZONE", "trip.home_zone", f"无效的出发地时区：{home_zone!r}。")
 
     days = trip.get("days")
     if not isinstance(days, list) or not days:
@@ -249,7 +244,9 @@ def validate_trip(
                 report.add_error("DUPLICATE_DAY_ID", f"{d_loc}.day_id", f"重复的 day_id：{did}。")
             seen_day_ids.add(did)
         raw_city = day.get("city")
-        if not isinstance(raw_city, str) or not raw_city.strip():
+        if isinstance(raw_city, (int, float)) and not isinstance(raw_city, bool):
+            report.add_warn("INVALID_CITY", f"{d_loc}.city", f"城市名 city={raw_city!r} 将按文本处理，建议使用字符串。")
+        elif not isinstance(raw_city, str) or not raw_city.strip():
             if raw_city is not None and not isinstance(raw_city, str):
                 report.add_error("INVALID_CITY", f"{d_loc}.city", f"城市名 city 必须是字符串（当前：{type(raw_city).__name__}）。")
             else:
@@ -257,8 +254,8 @@ def validate_trip(
 
         day_zone = day.get("zone")
         if day_zone not in (None, ""):
-            if not isinstance(day_zone, str) or parse_timezone(day_zone, allow_iata=False, allow_offset=False) is None:
-                report.add_error("INVALID_TIMEZONE", f"{d_loc}.zone", f"无效的每日 IANA 时区：{day_zone!r}。")
+            if not isinstance(day_zone, str) or parse_timezone(day_zone, allow_iata=True, allow_offset=True) is None:
+                report.add_error("INVALID_TIMEZONE", f"{d_loc}.zone", f"无效的每日时区：{day_zone!r}。")
 
         parsed = parse_day_date(day.get("date"))
         if parsed and prev_date and parsed < prev_date and not day.get("zone_note"):
@@ -287,7 +284,9 @@ def validate_trip(
                 report.add_error("MISSING_STOP_NAME", s_loc, "站点缺少 name。")
                 continue
             raw_stop_name = stop.get("name")
-            if not isinstance(raw_stop_name, str) or not raw_stop_name.strip():
+            if isinstance(raw_stop_name, (int, float)) and not isinstance(raw_stop_name, bool):
+                report.add_warn("INVALID_STOP_NAME", f"{s_loc}.name", f"站点名称 name={raw_stop_name!r} 将按文本处理，建议使用字符串。")
+            elif not isinstance(raw_stop_name, str) or not raw_stop_name.strip():
                 if raw_stop_name is not None and not isinstance(raw_stop_name, str):
                     report.add_error("INVALID_STOP_NAME", f"{s_loc}.name", f"站点名称 name 必须是字符串（当前：{type(raw_stop_name).__name__}）。")
                 else:
@@ -295,12 +294,12 @@ def validate_trip(
                 continue
             stop_zone = stop.get("zone")
             if stop_zone not in (None, ""):
-                if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=False, allow_offset=False) is None:
-                    report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{stop['name']}」的 IANA 时区无效：{stop_zone!r}。")
+                if not isinstance(stop_zone, str) or parse_timezone(stop_zone, allow_iata=True, allow_offset=True) is None:
+                    report.add_error("INVALID_TIMEZONE", f"{s_loc}.zone", f"站点「{stop['name']}」的时区无效：{stop_zone!r}。")
             stop_nav = stop.get("nav_provider")
             if stop_nav is not None and str(stop_nav).strip() != "":
                 if not isinstance(stop_nav, str) or stop_nav.strip().lower() not in _VALID_NAV_PROVIDERS:
-                    report.add_error(
+                    report.add_warn(
                         "INVALID_NAV_PROVIDER",
                         f"{s_loc}.nav_provider",
                         f"不支持的站点导航服务 nav_provider={stop_nav!r}，仅支持 'amap'、'google' 或 'apple'。",
@@ -328,7 +327,7 @@ def validate_trip(
                 else:
                     mapped_stops += 1
                     if not _is_optional_stop(stop) and not stop.get("inset"):
-                        main_coords.append((s_idx, stop["name"], float(lat), float(lon), stop))
+                        main_coords.append((s_idx, str(raw_stop_name), float(lat), float(lon), stop))
 
             # Time sanity check on main stops (unified clock + DST + min_dwell_min)
             min_dwell = stop.get("min_dwell_min")
@@ -424,7 +423,7 @@ def validate_trip(
                 report.add_warn("PENDING_VERIFICATION", s_loc, f"站点「{stop['name']}」含待核实项：{status}。")
 
             # Bilingual signage & concise stop name checks
-            s_name = str(stop.get("name") or "").strip()
+            s_name = str(raw_stop_name).strip()
             s_short = str(stop.get("short_name") or "").strip()
             s_local = str(stop.get("local") or "").strip()
             has_cjk_name = bool(re.search(r"[\u3400-\u9fff]", s_name))
@@ -718,11 +717,11 @@ def validate_trip(
                 report.add_error("BROKEN_STAY_REF", f"days[{d_idx}].stay_id", f"stay_id={day['stay_id']} 未在 stays[] 中定义。")
             for s_idx, stop in enumerate(day.get("stops") or [], 1):
                 if isinstance(stop, dict):
-                    from stop_policy import stop_booking_refs
-
+                    required_ids = stop_booking_refs({"booking_ids": stop.get("booking_ids")})
                     for bid in stop_booking_refs(stop):
                         if bid not in bookings_by_id:
-                            report.add_error("BROKEN_BOOKING_REF", f"days[{d_idx}].stops[{s_idx}].booking_ids", f"booking_id={bid} 未在 bookings[] 中定义。")
+                            key, issue = ("booking_ids", report.add_error) if bid in required_ids else ("booking_id", report.add_warn)
+                            issue("BROKEN_BOOKING_REF", f"days[{d_idx}].stops[{s_idx}].{key}", f"booking_id={bid} 未在 bookings[] 中定义。")
 
     # Validate optional flights[] (valid IATA / tz / times / DST)
     seen_flight_ids: set[str] = set()
@@ -1020,12 +1019,12 @@ def _validate_v5_fields(trip: dict[str, Any], report: ValidationReport, *, trip_
         if mismatched:
             report.add_warn("PASS_CURRENCY_MISMATCH", loc, f"通票覆盖的 {mismatched} 段路段币种与通票不一致，跨币种不断言回本。")
 
-    # Active bookings: reject unparseable action_by / deadline strings instead of silently dropping reminders
+    # Free-form deadline notes are allowed, but cannot trigger an automatic reminder.
     home_zone = str(trip.get("home_zone") or "Asia/Shanghai").strip() or "Asia/Shanghai"
     for b_idx, bk in enumerate(trip.get("bookings") or [], 1):
         if not isinstance(bk, dict) or is_cancelled_status(bk.get("status")):
             continue
-        raw_ab = str(bk.get("action_by") or bk.get("deadline") or "").strip()
+        deadline_key, deadline_value, raw_ab = resolve_booking_deadline_raw(bk)
         if not raw_ab or is_tbd_date(raw_ab):
             continue
         parsed_ab = parse_booking_deadline(
@@ -1033,11 +1032,12 @@ def _validate_v5_fields(trip: dict[str, Any], report: ValidationReport, *, trip_
             zone=bk.get("zone") or bk.get("tz"),
             fallback_zone=home_zone,
         )
-        if parsed_ab["kind"] == "invalid":
-            report.add_error(
+        if parsed_ab["kind"] in ("invalid", "none"):
+            issue = report.add_error if parsed_ab["kind"] == "invalid" and not isinstance(deadline_value, str) else report.add_warn
+            issue(
                 "INVALID_BOOKING_DEADLINE",
-                f"trip.bookings[{b_idx}].action_by",
-                f"有效预订「{bk.get('name') or bk.get('id') or f'bk-{b_idx}'}」的截止时间无法解析：{raw_ab!r}。",
+                f"trip.bookings[{b_idx}].{deadline_key}",
+                f"有效预订「{bk.get('name') or bk.get('id') or f'bk-{b_idx}'}」的截止时间无法解析，无法自动提醒：{raw_ab!r}。",
             )
 
     # Flights: structured cabin baggage + manage-URL query hygiene + airport stop deadline consistency
@@ -1091,7 +1091,7 @@ def _validate_v5_fields(trip: dict[str, Any], report: ValidationReport, *, trip_
                 continue
             stop_fid = str(stop.get("flight_id") or "").strip()
             if stop_fid and stop_fid not in all_flight_ids:
-                report.add_error(
+                report.add_warn(
                     "BROKEN_STOP_FLIGHT_REF",
                     f"days[{d_idx}].stops[{s_idx}].flight_id",
                     f"flight_id={stop_fid} 未在 flights[] 中定义。",
@@ -1163,7 +1163,7 @@ def _validate_v5_fields(trip: dict[str, Any], report: ValidationReport, *, trip_
                 if after_dep:
                     dl_disp = f"{m_dl.group(1)}+{day_off}" if day_off else m_dl.group(1)
                     dep_disp = f"{f_rec['dep_date']} {f_rec['dep_hm']}".strip() if (f_rec["dep_date"] and f_rec["dep_date"] != d_date_str) else f_rec["dep_hm"]
-                    report.add_error(
+                    report.add_warn(
                         "DEADLINE_AFTER_FLIGHT_DEP",
                         f"days[{d_idx}].stops[{s_idx}].deadline",
                         f"机场站点「{stop.get('name', '')}」截止时刻（{dl_disp}）晚于航班 {f_rec['fno']}（{f_rec['dep_iata']}）起飞时刻（{dep_disp}）。",

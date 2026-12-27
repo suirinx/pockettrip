@@ -19,45 +19,19 @@ const WORKSPACE_ROOT =
 // PROJECT_ROOT aliases the active data workspace (POCKETTRIP_HOME when set, else APP_ROOT)
 const PROJECT_ROOT = WORKSPACE_ROOT;
 
-function _normCase(p) {
-  return process.platform === "win32" ? p.toLowerCase() : p;
-}
-
-function _isWithin(child, parent) {
-  const rel = path.relative(_normCase(parent), _normCase(child));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
 function _trustedUserRendererNodeModules() {
   let base;
   if (process.platform === "win32") {
     const raw = (process.env.LOCALAPPDATA || "").trim();
-    base = raw && path.isAbsolute(raw) ? raw : path.join(os.homedir(), "AppData", "Local");
+    base = raw ? path.resolve(raw) : path.join(os.homedir(), "AppData", "Local");
   } else {
     const xdg = (process.env.XDG_CACHE_HOME || "").trim();
-    base = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".cache");
+    base = xdg ? path.resolve(xdg) : path.join(os.homedir(), ".cache");
   }
-  let realBase;
+  const nm = path.join(base, "pockettrip", "renderer", "node_modules");
   try {
-    realBase = fs.realpathSync(base);
-  } catch {
-    return null;
-  }
-  let cur = base;
-  for (const seg of ["pockettrip", "renderer", "node_modules"]) {
-    cur = path.join(cur, seg);
-    let st;
-    try {
-      st = fs.lstatSync(cur);
-    } catch {
-      return null;
-    }
-    if (st.isSymbolicLink() || !st.isDirectory()) return null;
-  }
-  try {
-    const realNm = fs.realpathSync(cur);
-    if (!_isWithin(realNm, realBase)) return null;
-    return realNm;
+    if (!fs.statSync(nm).isDirectory()) return null;
+    return fs.realpathSync(nm);
   } catch {
     return null;
   }
@@ -66,24 +40,21 @@ function _trustedUserRendererNodeModules() {
 function trustedUserRendererDir() {
   if (process.platform === "win32") {
     const raw = (process.env.LOCALAPPDATA || "").trim();
-    const base = raw && path.isAbsolute(raw) ? raw : path.join(os.homedir(), "AppData", "Local");
+    const base = raw ? path.resolve(raw) : path.join(os.homedir(), "AppData", "Local");
     return path.join(base, "pockettrip", "renderer");
   }
   const xdg = (process.env.XDG_CACHE_HOME || "").trim();
-  const base = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".cache");
+  const base = xdg ? path.resolve(xdg) : path.join(os.homedir(), ".cache");
   return path.join(base, "pockettrip", "renderer");
 }
 
 function _resolveDirectFromNodeModules(root, moduleName) {
   if (!root || typeof root !== "string") return null;
   const trimmed = root.trim();
-  if (!trimmed || !path.isAbsolute(trimmed)) return null;
+  if (!trimmed) return null;
   const resolvedRoot = path.resolve(trimmed);
-  let realRoot;
   try {
-    const stRoot = fs.lstatSync(resolvedRoot);
-    if (stRoot.isSymbolicLink()) return null;
-    realRoot = fs.realpathSync(resolvedRoot);
+    if (!fs.statSync(resolvedRoot).isDirectory()) return null;
   } catch {
     return null;
   }
@@ -92,27 +63,19 @@ function _resolveDirectFromNodeModules(root, moduleName) {
       ? [resolvedRoot]
       : [path.join(resolvedRoot, "node_modules"), resolvedRoot];
   for (const nmDir of dirs) {
-    if (nmDir !== resolvedRoot) {
-      try {
-        const stNm = fs.lstatSync(nmDir);
-        if (stNm.isSymbolicLink() || !stNm.isDirectory()) continue;
-        if (!_isWithin(fs.realpathSync(nmDir), realRoot)) continue;
-      } catch {
-        continue;
-      }
+    try {
+      if (!fs.statSync(nmDir).isDirectory()) continue;
+    } catch {
+      continue;
     }
     const pkgDir = path.join(nmDir, moduleName);
     if (!fs.existsSync(path.join(pkgDir, "package.json")) && !fs.existsSync(path.join(pkgDir, "index.js"))) {
       continue;
     }
     try {
-      const stPkg = fs.lstatSync(pkgDir);
-      if (stPkg.isSymbolicLink()) continue;
-      const realPkg = fs.realpathSync(pkgDir);
-      if (!_isWithin(realPkg, realRoot)) continue;
-      return realPkg;
+      return fs.realpathSync(pkgDir);
     } catch {
-      continue;
+      return pkgDir;
     }
   }
   return null;
@@ -152,7 +115,7 @@ function browserLocation(chromium) {
   }
   const candidates = [];
   for (const envVar of [process.env.POCKETTRIP_CHROMIUM, process.env.TRAVEL_CHROMIUM, process.env.CHROME_PATH]) {
-    if (envVar && path.isAbsolute(envVar)) candidates.push(envVar);
+    if (envVar && String(envVar).trim()) candidates.push(path.resolve(String(envVar).trim()));
   }
   if (process.platform === "win32") {
     const pf = process.env.ProgramFiles;
@@ -170,11 +133,11 @@ function browserLocation(chromium) {
   } else {
     candidates.push("/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium");
   }
-  if (bundled && path.isAbsolute(bundled)) candidates.push(bundled);
-  const found = candidates.find((p) => p && path.isAbsolute(p) && fs.existsSync(p));
+  if (bundled && String(bundled).trim()) candidates.push(path.resolve(String(bundled).trim()));
+  const found = candidates.find((p) => p && fs.existsSync(p));
   if (!found) {
     throw new Error(
-      "未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 POCKETTRIP_CHROMIUM 环境变量指向浏览器绝对路径。"
+      "未检测到本机 Chrome/Edge/Chromium 浏览器，请设置 POCKETTRIP_CHROMIUM 环境变量指向浏览器路径。"
     );
   }
   return found;

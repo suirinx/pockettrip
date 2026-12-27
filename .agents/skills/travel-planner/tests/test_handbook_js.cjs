@@ -1270,8 +1270,9 @@ test("v5.2 optimizations: EN meal labels, EN ledger validation errors, search fi
     tripId: "trp_en_opt",
     baseCurrency: "USD",
   });
-  assert.equal(parsedBad.ok, false);
-  assert.equal(parsedBad.code, "malformed_progress_section");
+  assert.equal(parsedBad.ok, true);
+  assert.equal(parsedBad.fieldNotesMalformed, true);
+  assert.equal(parsedBad.fieldNotes.length, 0);
 
   // 5) Round-1 review regressions: EN Web Locks degradedReason has 0 CJK, commitProgressRestoreLocked validates & persists fieldNotes, app.js has 0 undeclared safeStorage refs
   const degEn = await ledger.commitLedgerMutation(
@@ -1336,4 +1337,1415 @@ test("v5.2 optimizations: EN meal labels, EN ledger validation errors, search fi
       }),
     (err) => err && !/[\u4e00-\u9fff]/.test(String(err.message || ""))
   );
+});
+
+test("v1.0.1 FIX-1: third-currency refund inherits original expense FX and supports manual settlement override", () => {
+  // CNY base + JPY local (0.05) + imported USD 100 expense at FX 7 (= 700 CNY)
+  const usdExpense = {
+    event_id: "exp-usd-1",
+    kind: "expense",
+    amount_minor: 10000,
+    currency: "USD",
+    fx_to_base: "7",
+    base_currency: "CNY",
+    base_amount_minor: 70000,
+    category: "住宿",
+  };
+  const qDefault = ledger.resolveRefundQuote(usdExpense, 10000, "CNY", ledger.DEFAULT_MINOR, "0.05", null);
+  assert.equal(qDefault.ok, true);
+  assert.equal(qDefault.currency, "USD");
+  assert.equal(qDefault.fx_to_base, "7");
+  assert.equal(qDefault.base_amount_minor, 70000);
+  assert.equal(qDefault.fx_diff_minor, 0);
+
+  // Manual bank settlement override: actual credited 690.00 CNY -> implied FX 6.9, diff = -10.00 CNY
+  const qOverride = ledger.resolveRefundQuote(usdExpense, 10000, "CNY", ledger.DEFAULT_MINOR, "0.05", 69000);
+  assert.equal(qOverride.ok, true);
+  assert.equal(qOverride.fx_to_base, "6.9");
+  assert.equal(qOverride.base_amount_minor, 69000);
+  assert.equal(qOverride.fx_diff_minor, -1000);
+  assert.equal(ledger.convMinor(10000, "USD", qOverride.fx_to_base, "CNY", ledger.DEFAULT_MINOR), 69000);
+});
+
+test("v1.0.1 FIX-2: legacy raw trip_id matches public token for Trip Pack import and non-destructive localStorage read", async () => {
+  // Bit-exact parity with Python stop_policy.safe_public_trip_token
+  assert.equal(ledger.safePublicTripToken("CUSTOM-2027"), "trip-3b59d4dd384e");
+  assert.equal(ledger.safePublicTripToken("tokyo"), "trip-80620e555462");
+  assert.equal(ledger.safePublicTripToken("trip-demo"), "trip-demo");
+  assert.equal(ledger.isAllowedTripId("CUSTOM-2027", "trip-3b59d4dd384e", []), true);
+  assert.equal(ledger.isAllowedTripId("tokyo", "trip-80620e555462", []), true);
+  assert.equal(ledger.isAllowedTripId("other-trip", "trip-3b59d4dd384e", []), false);
+
+  // Old Trip Pack carrying raw CUSTOM-2027 imports cleanly against tokenized trip-3b59d4dd384e
+  const oldPack = JSON.stringify({
+    schema: "trip-pack/v1",
+    trip_id: "CUSTOM-2027",
+    base_currency: "CNY",
+    ledger: { schema: "solo-ledger-draft/v1", trip_id: "CUSTOM-2027", base_currency: "CNY", events: [] },
+    checkins: [],
+  });
+  const parsed = tripPack.parseImportPayload(oldPack, {
+    tripId: "trip-3b59d4dd384e",
+    legacyTripIds: [],
+    baseCurrency: "CNY",
+    isAllowedTripId: ledger.isAllowedTripId,
+  });
+  assert.equal(parsed.ok, true);
+
+  // Non-destructive localStorage fallback: old key stays untouched even after reading & adding a new event
+  const oldKey = "travel:CUSTOM-2027:solo-ledger:v1";
+  const newKey = "travel:trip-3b59d4dd384e:solo-ledger:v1";
+  const oldRaw = JSON.stringify({
+    schema: "solo-ledger-draft/v1",
+    trip_id: "CUSTOM-2027",
+    base_currency: "CNY",
+    events: [
+      {
+        event_id: "m-old-1",
+        ts: "2027-04-10T01:00:00Z",
+        kind: "expense",
+        amount_minor: 500,
+        currency: "CNY",
+        fx_to_base: "1",
+        base_currency: "CNY",
+        base_amount_minor: 500,
+        category: "餐饮",
+      },
+    ],
+    deleted_ids: [],
+  });
+  const mem = makeMemStorage({ [oldKey]: oldRaw });
+  const cfg = { tripId: "trip-3b59d4dd384e", baseCurrency: "CNY" };
+  const loaded = ledger.loadStateFromStorage(mem, newKey, cfg);
+  assert.equal(loaded.events.length, 1);
+  assert.equal(loaded.events[0].event_id, "m-old-1");
+  assert.equal(mem.getItem(oldKey), oldRaw, "old localStorage key must NEVER be deleted or mutated");
+
+  const locks = makeFakeWebLocks();
+  const addRes = await ledger.commitLedgerMutation(
+    mem,
+    newKey,
+    cfg,
+    {
+      type: "add",
+      event: {
+        event_id: "m-new-2",
+        ts: "2027-04-10T02:00:00Z",
+        kind: "expense",
+        amount_minor: 300,
+        currency: "CNY",
+        fx_to_base: "1",
+        base_currency: "CNY",
+        base_amount_minor: 300,
+        category: "交通",
+      },
+    },
+    { locks }
+  );
+  assert.equal(addRes.ok, true);
+  assert.equal(addRes.state.events.length, 2);
+  assert.equal(mem.getItem(oldKey), oldRaw, "old localStorage key must remain intact after commit to new key");
+});
+
+test("v1.0.1 FIX-3 & FIX-4: imap composite day:stop_id prevents cross-day collision and renders optional dashed bypass lines", async () => {
+  const imapMod = require(path.join(JS_DIR, "imap.js"));
+  const markers = [];
+  const polylines = [];
+  let pannedTo = null;
+  const fakeLayer = {
+    clearLayers() {
+      markers.length = 0;
+      polylines.length = 0;
+    },
+    addTo() { return this; },
+  };
+  const fakeMap = {
+    on() {},
+    createPane() { return { style: {} }; },
+    addLayer() {},
+    panTo(ll) { pannedTo = ll; },
+    fitBounds() {},
+    invalidateSize() {},
+    hasLayer() { return false; },
+    removeLayer() {},
+  };
+  global.L = {
+    map() { return fakeMap; },
+    layerGroup() { return fakeLayer; },
+    divIcon(opts) { return opts; },
+    marker(ll) {
+      const m = {
+        ll,
+        handlers: {},
+        opened: false,
+        bindPopup() { return this; },
+        addTo() { markers.push(this); return this; },
+        on(ev, fn) { this.handlers[ev] = fn; return this; },
+        getLatLng() { return this.ll; },
+        openPopup() { this.opened = true; },
+      };
+      return m;
+    },
+    polyline(pts, opts) {
+      const pl = { pts, opts, addTo() { polylines.push(this); return this; } };
+      return pl;
+    },
+    tileLayer() { return { on() { return this; }, addTo() { return this; } }; },
+    imageOverlay() { return { on() { return this; }, addTo() { return this; } }; },
+    control: {
+      layers() { return { addTo() { return this; } }; },
+      scale() { return { addTo() { return this; } }; },
+    },
+  };
+  const pillsEl = { innerHTML: "" };
+  const listEl = { innerHTML: "" };
+  const sumEl = { textContent: "" };
+  const canvasEl = { innerHTML: "" };
+  const prevDoc = global.document;
+  const prevWin = global.window;
+  global.window = { L: global.L, addEventListener() {} };
+  global.document = {
+    getElementById(id) {
+      if (id === "imap-canvas") return canvasEl;
+      if (id === "imap-day-pills") return pillsEl;
+      if (id === "imap-stop-list") return listEl;
+      if (id === "imap-summary") return sumEl;
+      return null;
+    },
+    querySelectorAll() { return []; },
+  };
+  try {
+    const ctrl = imapMod.createImapController({
+      appLang: "en",
+      appData: {
+        imap: {
+          days: [
+            {
+              day_index: 1,
+              color: "#C04830",
+              stops: [
+                { index: 1, stop_id: "s1", name: "Day1 Main", time: "09:00", lat: 36, lon: 140, optional: false, nav: { primary_label: "Google Maps", secondary_label: "Apple Maps", from_me_url: "#", primary_url: "#", secondary_url: "#" } },
+                { index: 2, stop_id: "s2", name: "Day1 Opt", time: "10:00", lat: 36.1, lon: 140.1, optional: true, link_from: "1", rejoin: 3, nav: { primary_label: "Google Maps", secondary_label: "Apple Maps", from_me_url: "#", primary_url: "#", secondary_url: "#" } },
+                { index: 3, stop_id: "s3", name: "Day1 End", time: "11:00", lat: 36.2, lon: 140.2, optional: false, nav: { primary_label: "Google Maps", secondary_label: "Apple Maps", from_me_url: "#", primary_url: "#", secondary_url: "#" } },
+              ],
+            },
+            {
+              day_index: 2,
+              color: "#2A5A78",
+              stops: [
+                { index: 1, stop_id: "s1", name: "Day2 Main", time: "09:00", lat: 37, lon: 141, optional: false, nav: { primary_label: "Google Maps", secondary_label: "Apple Maps", from_me_url: "#", primary_url: "#", secondary_url: "#" } },
+              ],
+            },
+          ],
+        },
+      },
+      i18nMod: i18n,
+      t: i18n.createTranslator("en"),
+      esc: (s) => String(s || ""),
+      resolveMedia: () => "",
+      adaptMobileMapLinks: () => {},
+      mapLinkHref: (u) => u,
+      mapLinkTarget: "",
+      prefersReducedMotion: () => true,
+      showToast: () => {},
+    });
+    ctrl.initImapIfNeeded();
+    // Both Day 1 s1 and Day 2 s1 must remain independently addressable
+    ctrl.selectImapStop("1:s1", true);
+    assert.deepEqual(pannedTo, [36, 140]);
+    ctrl.selectImapStop("2:s1", true);
+    assert.deepEqual(pannedTo, [37, 141]);
+    // Optional stop s2 with link_from="1" (string) and rejoin=3 (number) must draw 2 dashed bypass polylines
+    const dashed = polylines.filter((p) => p.opts && p.opts.dashArray);
+    assert.equal(dashed.length, 2);
+    await new Promise((r) => setTimeout(r, 110));
+  } finally {
+    delete global.L;
+    global.document = prevDoc;
+    if (prevWin === undefined) delete global.window;
+    else global.window = prevWin;
+  }
+});
+
+test("v1.0.1 G4: playwright_env accepts relative POCKETTRIP_NODE_MODULES and symlinked/junctioned package dirs", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "pt-pw-rel-"));
+  const realPkg = path.join(tmpBase, "store", "playwright-core");
+  const linkedNm = path.join(tmpBase, "linked-nm");
+  fs.mkdirSync(realPkg, { recursive: true });
+  fs.mkdirSync(linkedNm, { recursive: true });
+  fs.writeFileSync(path.join(realPkg, "package.json"), JSON.stringify({ name: "playwright-core", main: "index.js" }));
+  fs.writeFileSync(path.join(realPkg, "index.js"), "module.exports = { chromium: { __mock: true } };");
+  const linkTarget = path.join(linkedNm, "playwright-core");
+  fs.symlinkSync(realPkg, linkTarget, process.platform === "win32" ? "junction" : "dir");
+  const prevEnv = process.env.POCKETTRIP_NODE_MODULES;
+  const envModPath = path.resolve(__dirname, "..", "scripts", "playwright_env.cjs");
+  try {
+    process.env.POCKETTRIP_NODE_MODULES = path.relative(process.cwd(), linkedNm);
+    delete require.cache[require.resolve(envModPath)];
+    const pwEnv = require(envModPath);
+    const ch = pwEnv.playwrightRuntime();
+    assert.equal(ch.__mock, true);
+  } finally {
+    if (prevEnv === undefined) delete process.env.POCKETTRIP_NODE_MODULES;
+    else process.env.POCKETTRIP_NODE_MODULES = prevEnv;
+    delete require.cache[require.resolve(envModPath)];
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  }
+});
+
+test("v1.0.1 FIX-6: field_notes preserves multi-line >160-char notes and stop_name snapshot", async () => {
+  const longNote = "Line 1: Buy tickets at counter B.\n" + "A".repeat(220) + "\nLine 3: Exit west.";
+  const mem = makeMemStorage();
+  const cfg = { tripId: "trp_notes", baseCurrency: "USD" };
+  const state = ledger.loadStateFromStorage(mem, "travel:trp_notes:solo-ledger:v1", cfg);
+  const pack = ledger.buildTripPack({
+    tripId: "trp_notes",
+    dataRevision: 1,
+    baseCurrency: "USD",
+    ledgerState: state,
+    fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", stop_name: "Sensoji Temple", note: longNote }],
+  });
+  assert.equal(pack.field_notes.length, 1);
+  assert.equal(pack.field_notes[0].note, longNote);
+  assert.equal(pack.field_notes[0].stop_name, "Sensoji Temple");
+  assert.ok(pack.field_notes[0].note.length > 200);
+});
+
+test("v1.0.1 review fixes: adaptive VND implied FX, 3rd-currency missing FX guard, colon IDs, corrupt legacy propagation, deleted_ids tombstones & stop_name preservation", async () => {
+  // 1) Adaptive implied FX precision: 200,000,000 VND -> 5,560,001 CNY fen must round-trip EXACTLY (zero 1-cent drift!)
+  const vndExp = {
+    event_id: "exp-vnd-1",
+    kind: "expense",
+    amount_minor: 200000000,
+    currency: "VND",
+    fx_to_base: "0.000278",
+    base_currency: "CNY",
+    base_amount_minor: 5560000,
+    category: "住宿",
+  };
+  const qVnd = ledger.resolveRefundQuote(vndExp, 200000000, "CNY", ledger.DEFAULT_MINOR, "0.05", 5560001, "JPY");
+  assert.equal(qVnd.ok, true);
+  assert.equal(qVnd.base_amount_minor, 5560001);
+  assert.equal(ledger.convMinor(200000000, "VND", qVnd.fx_to_base, "CNY", ledger.DEFAULT_MINOR), 5560001);
+
+  // 2) Third-currency expense WITHOUT fx_to_base MUST NOT inherit JPY destination fallbackFx
+  const usdNoFx = {
+    event_id: "exp-usd-nofx",
+    kind: "expense",
+    amount_minor: 10000,
+    currency: "USD",
+    fx_to_base: "",
+    base_currency: "CNY",
+    category: "购物",
+  };
+  const qMiss = ledger.resolveRefundQuote(usdNoFx, 10000, "CNY", ledger.DEFAULT_MINOR, "0.05", null, "JPY");
+  assert.equal(qMiss.ok, false);
+  assert.equal(qMiss.errorCode, "missing_fx");
+  // Supplying manual actual credited CNY succeeds cleanly even when target lacked fx_to_base
+  const qManual = ledger.resolveRefundQuote(usdNoFx, 10000, "CNY", ledger.DEFAULT_MINOR, "0.05", 71000, "JPY");
+  assert.equal(qManual.ok, true);
+  assert.equal(qManual.base_amount_minor, 71000);
+
+  // 3) Colon-containing legacy trip_id discovery & empty-string token parity
+  assert.equal(ledger.safePublicTripToken(""), "trip-9390b48c");
+  const colonPub = ledger.safePublicTripToken("US:2027");
+  const colonMem = makeMemStorage({
+    "travel:US:2027:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "US:2027",
+      base_currency: "CNY",
+      events: [],
+      deleted_ids: ["ev-undone-1"],
+    }),
+    "travel:US:2027:solo-ledger:v1:fx": JSON.stringify({ rate: "7.2", updated_at: "2027-01-01" }),
+  });
+  assert.deepEqual(ledger.findMatchingLegacyTripIds(colonMem, colonPub, []), ["US:2027"]);
+
+  // 4) Tombstone preservation across migration (undone event in alias MUST NOT resurrect!) + FX reset stays reset
+  const aliasPub = "trip-alias-1";
+  colonMem.setItem(
+    `travel:${aliasPub}:solo-ledger:v1`,
+    JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: aliasPub,
+      base_currency: "CNY",
+      events: [
+        {
+          event_id: "ev-undone-1",
+          ts: "2027-01-01T00:00:00Z",
+          kind: "expense",
+          amount_minor: 500,
+          currency: "CNY",
+          fx_to_base: "1",
+          base_currency: "CNY",
+          base_amount_minor: 500,
+          category: "餐饮",
+        },
+      ],
+      deleted_ids: [],
+    })
+  );
+  const canonKey = `travel:${colonPub}:solo-ledger:v1`;
+  const migRes = ledger.migrateLedgerKeys(colonMem, {
+    tripId: colonPub,
+    storageKey: canonKey,
+    baseCurrency: "CNY",
+    legacyTripIds: [aliasPub],
+  });
+  assert.equal(migRes.migrated, true);
+  assert.equal(migRes.fxMigrated, true);
+  const migratedState = JSON.parse(colonMem.getItem(canonKey));
+  assert.equal(migratedState.events.length, 0, "tombstoned event must NOT resurrect during alias migration");
+  assert.ok(migratedState.deleted_ids.includes("ev-undone-1"));
+  // Simulate user clicking Reset FX -> re-running migration must NOT resurrect old FX
+  colonMem.removeItem(canonKey + ":fx");
+  const migRes2 = ledger.migrateLedgerKeys(colonMem, {
+    tripId: colonPub,
+    storageKey: canonKey,
+    baseCurrency: "CNY",
+    legacyTripIds: [aliasPub],
+  });
+  assert.equal(migRes2.fxMigrated, false);
+  assert.equal(colonMem.getItem(canonKey + ":fx"), null);
+
+  // 5) Corrupt legacy ledger propagates corrupt status & sourceKey instead of returning empty ledger
+  const corruptPub = ledger.safePublicTripToken("BROKEN-2027");
+  const corruptMem = makeMemStorage({ "travel:BROKEN-2027:solo-ledger:v1": "{not-valid-json" });
+  const loadedCorrupt = ledger.loadStateFromStorage(corruptMem, `travel:${corruptPub}:solo-ledger:v1`, {
+    tripId: corruptPub,
+    baseCurrency: "CNY",
+  });
+  assert.equal(loadedCorrupt._corrupt, true);
+  assert.equal(loadedCorrupt._corruptCode, "corrupt_json");
+  assert.equal(loadedCorrupt._corruptSourceKey, "travel:BROKEN-2027:solo-ledger:v1");
+  assert.equal(loadedCorrupt._corruptRaw, "{not-valid-json");
+
+  // 6) trip_pack preserves stop_name & data_revision on restored field_notes and counts malformed section + non-string notes
+  const tpMem = makeMemStorage();
+  const locks = makeFakeWebLocks();
+  const parsedBadSection = tripPack.parseImportPayload(
+    JSON.stringify({
+      schema: "trip-pack/v1",
+      trip_id: "trp_tp",
+      base_currency: "CNY",
+      data_revision: 1,
+      ledger: null,
+      field_notes: { bad: true },
+    }),
+    { tripId: "trp_tp", baseCurrency: "CNY" }
+  );
+  const resBad = await tripPack.commitProgressRestoreLocked(
+    tpMem,
+    { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "f", fieldNotesKey: "n", lockName: "lk-bad" },
+    parsedBadSection,
+    { locks, currentMaps: {} }
+  );
+  assert.equal(resBad.invalid.fieldNotes, 1);
+
+  const resMeta = await tripPack.commitProgressRestoreLocked(
+    tpMem,
+    { doneKey: "d2", mealChoiceKey: "m2", shopKey: "s2", flownKey: "f2", fieldNotesKey: "n2", lockName: "lk-meta" },
+    {
+      dataRevision: 1,
+      fieldNotes: [
+        { day_id: "d1", stop_id: "d1-s01", stop_name: "Museum", note: "Old note" },
+        { day_id: "d1", stop_id: "d1-s02", note: 12345 },
+      ],
+    },
+    { locks, currentMaps: {} }
+  );
+  assert.equal(resMeta.applied.fieldNotes, 1);
+  assert.equal(resMeta.invalid.fieldNotes, 1);
+  assert.deepEqual(resMeta.fieldNotesSaved["d1:stop:d1-s01"], {
+    note: "Old note",
+    stop_name: "Museum",
+    data_revision: 1,
+  });
+});
+
+test("v1.0.1 round-2 review fixes: migration lossless & restore-safe, corrupt primary precedence, suffix IDs, record-level data_revision, imap exact card match", async () => {
+  // 1) Unicode whitespace parity on safePublicTripToken (\ufeff NOT stripped, \x85 & \x1c-\x1f stripped)
+  assert.notEqual(ledger.safePublicTripToken("\ufeffUS:2027"), ledger.safePublicTripToken("US:2027"));
+  assert.equal(ledger.safePublicTripToken("\x85US:2027"), ledger.safePublicTripToken("US:2027"));
+  assert.equal(ledger.safePublicTripToken("\x1fUS:2027\x1c"), ledger.safePublicTripToken("US:2027"));
+
+  // 2) Suffix-ending raw trip IDs (e.g. CUSTOM-2027-shop) discovered cleanly in findMatchingLegacyTripIds
+  const shopSuffixPub = ledger.safePublicTripToken("CUSTOM-2027-shop");
+  const shopSuffixMem = makeMemStorage({
+    "travel-chk-CUSTOM-2027-shop": JSON.stringify({ "pack-1": true }),
+    "travel-chk-CUSTOM-2027-shop-stops": JSON.stringify({ "d1:stop:d1-s01": { state: "visited" } }),
+  });
+  assert.deepEqual(ledger.findMatchingLegacyTripIds(shopSuffixMem, shopSuffixPub, []), ["CUSTOM-2027-shop"]);
+
+  // 3) Lossless primary migration (preserves legacy 3rd-currency event without fx_to_base)
+  //    + allowRestoreDeleted survives subsequent migrations + alias tombstone NEVER deletes active primary event
+  const migPub = ledger.safePublicTripToken("MIXED-FX-2027");
+  const aliasId = "trip-alias-99";
+  const canonKey = `travel:${migPub}:solo-ledger:v1`;
+  const migMem = makeMemStorage({
+    "travel:MIXED-FX-2027:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "MIXED-FX-2027",
+      base_currency: "CNY",
+      events: [
+        { event_id: "ev-cny-1", ts: "2027-01-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+        { event_id: "ev-usd-nofx", ts: "2027-01-01T02:00:00Z", kind: "expense", amount_minor: 5000, currency: "USD", fx_to_base: "", base_currency: "CNY", category: "购物" },
+      ],
+      deleted_ids: ["ev-undone-old"],
+    }),
+    [`travel:${aliasId}:solo-ledger:v1`]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: aliasId,
+      base_currency: "CNY",
+      events: [
+        { event_id: "ev-undone-old", ts: "2027-01-01T00:00:00Z", kind: "expense", amount_minor: 300, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" },
+        { event_id: "ev-alias-ok", ts: "2027-01-01T03:00:00Z", kind: "expense", amount_minor: 800, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "门票" },
+      ],
+      deleted_ids: ["ev-cny-1"],
+    }),
+  });
+  const migCfg = { tripId: migPub, storageKey: canonKey, baseCurrency: "CNY", legacyTripIds: [aliasId] };
+  const mig1 = ledger.migrateLedgerKeys(migMem, migCfg);
+  assert.equal(mig1.migrated, true);
+  const st1 = ledger.loadStateFromStorage(migMem, canonKey, migCfg);
+  const ids1 = st1.events.map((e) => e.event_id).sort();
+  assert.deepEqual(ids1, ["ev-alias-ok", "ev-cny-1", "ev-usd-nofx"]);
+
+  // Explicitly restore ev-undone-old via allowRestoreDeleted=true -> next migration MUST NOT re-delete it!
+  const restRes = await ledger.commitLedgerMutation(
+    migMem,
+    canonKey,
+    migCfg,
+    {
+      type: "import",
+      allowRestoreDeleted: true,
+      events: [
+        { event_id: "ev-undone-old", ts: "2027-01-01T00:00:00Z", kind: "expense", amount_minor: 300, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" },
+      ],
+    },
+    { locks: makeFakeWebLocks() }
+  );
+  assert.equal(restRes.ok, true);
+  assert.ok(restRes.state.events.some((e) => e.event_id === "ev-undone-old"));
+
+  const mig2 = ledger.migrateLedgerKeys(migMem, migCfg);
+  assert.equal(mig2.migrated, false);
+  const st2 = ledger.loadStateFromStorage(migMem, canonKey, migCfg);
+  assert.ok(st2.events.some((e) => e.event_id === "ev-undone-old"), "restored event must NOT be re-deleted on next migration");
+
+  // 4) Corrupt primary raw-ID takes precedence over healthy alias in BOTH inspectStorageState AND migrateLedgerKeys
+  const cpPub = ledger.safePublicTripToken("CORRUPT-PRIMARY-2027");
+  const cpAlias = "trip-healthy-alias";
+  const cpMem = makeMemStorage({
+    "travel:CORRUPT-PRIMARY-2027:solo-ledger:v1": "{corrupt-primary",
+    [`travel:${cpAlias}:solo-ledger:v1`]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: cpAlias,
+      base_currency: "CNY",
+      events: [],
+      deleted_ids: [],
+    }),
+  });
+  const cpCanon = `travel:${cpPub}:solo-ledger:v1`;
+  const cpCfg = { tripId: cpPub, storageKey: cpCanon, baseCurrency: "CNY", legacyTripIds: [cpAlias] };
+  const cpInspect = ledger.inspectStorageState(cpMem, cpCanon, cpCfg);
+  assert.equal(cpInspect.ok, false);
+  assert.equal(cpInspect.sourceKey, "travel:CORRUPT-PRIMARY-2027:solo-ledger:v1");
+  const cpMig = ledger.migrateLedgerKeys(cpMem, cpCfg);
+  assert.equal(cpMig.blocked, true);
+  assert.equal(cpMig.sourceKey, "travel:CORRUPT-PRIMARY-2027:solo-ledger:v1");
+  assert.equal(cpMem.getItem(cpCanon), null);
+
+  // 5) Checkin & tripPack & buildTripPack preserve record-level stop_name & data_revision
+  const chkRes = checkin.toggleStopDone({}, "d1:stop:d1-s01", "2027-04-10T10:00:00+09:00", {
+    stop_name: "Museum",
+    data_revision: 1,
+  });
+  assert.equal(chkRes.doneMap["d1:stop:d1-s01"].stop_name, "Museum");
+  assert.equal(chkRes.doneMap["d1:stop:d1-s01"].data_revision, 1);
+
+  const tpMem2 = makeMemStorage();
+  const restPack = await tripPack.commitProgressRestoreLocked(
+    tpMem2,
+    { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "f", fieldNotesKey: "n", lockName: "lk-rev" },
+    {
+      dataRevision: 1,
+      checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "Museum" }],
+      fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Old note", stop_name: "Museum" }],
+    },
+    { locks: makeFakeWebLocks(), currentMaps: {} }
+  );
+  assert.equal(restPack.doneMap["d1:stop:d1-s01"].stop_name, "Museum");
+  assert.equal(restPack.doneMap["d1:stop:d1-s01"].data_revision, 1);
+
+  const builtPack = ledger.buildTripPack({
+    tripId: "trp_rev",
+    dataRevision: 2,
+    baseCurrency: "CNY",
+    ledgerState: ledger.freshState({ tripId: "trp_rev", baseCurrency: "CNY" }),
+    checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "Museum", data_revision: 1 }],
+    fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Old note", stop_name: "Museum", data_revision: 1 }],
+  });
+  assert.equal(builtPack.data_revision, 2);
+  assert.equal(builtPack.checkins[0].data_revision, 1);
+  assert.equal(builtPack.checkins[0].stop_name, "Museum");
+  assert.equal(builtPack.field_notes[0].data_revision, 1);
+  assert.equal(builtPack.field_notes[0].stop_name, "Museum");
+
+  // 6) imap.selectImapStop checks exact card match BEFORE raw fallback and never uses suffix matching
+  const imapMod = require(path.join(JS_DIR, "imap.js"));
+  const openedPopups = [];
+  const fakeCards = [
+    { dataset: { imstop: "1:x", rawStopId: "x" }, classList: { _s: new Set(), toggle(c, on) { if (on) this._s.add(c); else this._s.delete(c); } } },
+    { dataset: { imstop: "2:1:x", rawStopId: "1:x" }, classList: { _s: new Set(), toggle(c, on) { if (on) this._s.add(c); else this._s.delete(c); } } },
+  ];
+  const origDoc = global.document;
+  const origWin = global.window;
+  const origL = global.L;
+  try {
+    const fakeEl = { innerHTML: "", textContent: "", style: {}, addEventListener() {}, clientWidth: 400, clientHeight: 400 };
+    global.document = {
+      getElementById: () => fakeEl,
+      querySelectorAll: (sel) => (sel === ".im-card" ? fakeCards : []),
+    };
+    const layerStub = { addTo() { return this; }, clearLayers() {} };
+    global.L = {
+      map: () => ({
+        createPane: () => ({ style: {} }),
+        hasLayer: () => false,
+        removeLayer() {},
+        on() {},
+        invalidateSize() {},
+        fitBounds() {},
+        panTo() {},
+      }),
+      tileLayer: () => ({ on() {}, addTo() {} }),
+      layerGroup: () => layerStub,
+      divIcon: () => ({}),
+      marker: (_ll) => ({
+        bindPopup() { return this; },
+        addTo() { return this; },
+        on() { return this; },
+        getLatLng: () => [0, 0],
+        openPopup() { openedPopups.push("2:1:x"); },
+      }),
+      polyline: () => ({ addTo() {} }),
+    };
+    global.window = { L: global.L };
+    const ctrl = imapMod.createImapController({
+      appData: {
+        imap: {
+          days: [
+            { day_index: 1, color: "#c00", stops: [{ index: 1, stop_id: "x", name: "NoCoord", time: "09:00", lat: null, lon: null, nav: { primary_label: "G", secondary_label: "A", from_me_url: "#", primary_url: "#", secondary_url: "#" } }] },
+            { day_index: 2, color: "#00c", stops: [{ index: 1, stop_id: "1:x", name: "HasCoord", time: "10:00", lat: 35.6, lon: 139.7, nav: { primary_label: "G", secondary_label: "A", from_me_url: "#", primary_url: "#", secondary_url: "#" } }] },
+          ],
+        },
+      },
+      appLang: "en",
+      i18nMod: { localizeProviderLabel: (x) => x },
+      t: (k) => k,
+      esc: (s) => String(s || ""),
+      resolveMedia: () => "",
+      mapLinkHref: (u) => u,
+      mapLinkTarget: "",
+      adaptMobileMapLinks() {},
+      prefersReducedMotion: () => true,
+    });
+    ctrl.initImapIfNeeded();
+    ctrl.selectImapStop("1:x", true);
+    assert.equal(fakeCards[0].classList._s.has("selected"), true);
+    assert.equal(fakeCards[1].classList._s.has("selected"), false);
+    assert.deepEqual(openedPopups, [], "exact card 1:x without coords must NEVER open marker 2:1:x");
+    await new Promise((r) => setTimeout(r, 120));
+  } finally {
+    global.document = origDoc;
+    global.window = origWin;
+    global.L = origL;
+  }
+});
+
+test("v1.0.1 round-3 review fixes: deterministic alias tombstone order, cross-TZ refund topology, prototype-safe event_id, missing-FX recovery/set_fx, cross-rev restore guard & meal cand typo", async () => {
+  // 1) Enumeration-order-independent alias tombstone precedence:
+  //    OLD-RAW still has exp-1, while its newer public token oldPub undid exp-1.
+  //    Regardless of key insertion order in localStorage, exp-1 MUST stay undone!
+  const targetPub = ledger.safePublicTripToken("NEW-TRIP-2027");
+  const oldPub = ledger.safePublicTripToken("OLD-RAW-2027");
+  const canonKey = `travel:${targetPub}:solo-ledger:v1`;
+  const rawPayload = JSON.stringify({
+    schema: "solo-ledger-draft/v1",
+    trip_id: "OLD-RAW-2027",
+    base_currency: "CNY",
+    events: [
+      { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+      { event_id: "exp-keep", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 900, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" },
+    ],
+    deleted_ids: [],
+  });
+  const pubPayload = JSON.stringify({
+    schema: "solo-ledger-draft/v1",
+    trip_id: oldPub,
+    base_currency: "CNY",
+    events: [],
+    deleted_ids: ["exp-1"],
+  });
+  for (const entries of [
+    [[`travel:OLD-RAW-2027:solo-ledger:v1`, rawPayload], [`travel:${oldPub}:solo-ledger:v1`, pubPayload]],
+    [[`travel:${oldPub}:solo-ledger:v1`, pubPayload], [`travel:OLD-RAW-2027:solo-ledger:v1`, rawPayload]],
+  ]) {
+    const mem = makeMemStorage(Object.fromEntries(entries));
+    const cfg = { tripId: targetPub, storageKey: canonKey, baseCurrency: "CNY", legacyTripIds: [oldPub] };
+    ledger.migrateLedgerKeys(mem, cfg);
+    const st = ledger.loadStateFromStorage(mem, canonKey, cfg);
+    assert.deepEqual(st.events.map((e) => e.event_id), ["exp-keep"]);
+    assert.ok(st.deleted_ids.includes("exp-1"));
+  }
+
+  // 2) Cross-timezone expense (+09:00) + refund (Z): refund MUST NEVER sort ahead of its expense!
+  const tzPub = ledger.safePublicTripToken("TZ-TOPO-2027");
+  const tzCanon = `travel:${tzPub}:solo-ledger:v1`;
+  const tzMem = makeMemStorage({
+    "travel:TZ-TOPO-2027:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "TZ-TOPO-2027",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-tz", ts: "2027-05-01T10:30:00+09:00", kind: "expense", amount_minor: 1000, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮" },
+        { event_id: "ref-tz", ts: "2027-05-01T02:00:00Z", kind: "refund", reverses_event_id: "exp-tz", amount_minor: 500, currency: "JPY", fx_to_base: "0.05", base_currency: "CNY", category: "餐饮" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  const tzCfg = { tripId: tzPub, storageKey: tzCanon, baseCurrency: "CNY", legacyTripIds: [] };
+  ledger.migrateLedgerKeys(tzMem, tzCfg);
+  const tzState = ledger.loadStateFromStorage(tzMem, tzCanon, tzCfg);
+  const tzDraft = ledger.exportLedgerDraft(tzState, tzCfg);
+  assert.deepEqual(tzDraft.events.map((e) => e.event_id), ["exp-tz", "ref-tz"]);
+
+  // 3) Prototype property names as event_id ("constructor", "toString") MUST NOT collide with Object.prototype
+  const protoPub = ledger.safePublicTripToken("PROTO-2027");
+  const protoCanon = `travel:${protoPub}:solo-ledger:v1`;
+  const protoMem = makeMemStorage({
+    "travel:PROTO-2027:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "PROTO-2027",
+      base_currency: "CNY",
+      events: [
+        { event_id: "constructor", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 400, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+        { event_id: "toString", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 600, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  const protoCfg = { tripId: protoPub, storageKey: protoCanon, baseCurrency: "CNY", legacyTripIds: [] };
+  ledger.migrateLedgerKeys(protoMem, protoCfg);
+  const protoSt = ledger.loadStateFromStorage(protoMem, protoCanon, protoCfg);
+  assert.deepEqual(protoSt.events.map((e) => e.event_id), ["constructor", "toString"]);
+  const undoProto = ledger.applyLedgerOp(protoSt, { type: "undo", eventId: "constructor" }, protoCfg);
+  assert.equal(undoProto.ok, true);
+  assert.deepEqual(undoProto.state.events.map((e) => e.event_id), ["toString"]);
+
+  // 4) Legacy missing-FX recovery from trustworthy base_amount_minor + explicit set_fx op
+  const fxState = {
+    schema: "solo-ledger-draft/v1",
+    trip_id: "trp_fx",
+    base_currency: "CNY",
+    events: [
+      { event_id: "exp-recoverable", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 10000, currency: "USD", fx_to_base: "", base_currency: "CNY", base_amount_minor: 72000, category: "购物" },
+      { event_id: "exp-unresolved", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 5000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "餐饮" },
+    ],
+    deleted_ids: [],
+  };
+  const expDraft = ledger.exportLedgerDraft(fxState, { tripId: "trp_fx", baseCurrency: "CNY" });
+  assert.equal(expDraft.events[0].fx_to_base, "7.2");
+  assert.equal(ledger.findMissingFxEvents({ events: expDraft.events, base_currency: "CNY" }, "CNY").length, 1);
+  const setFxRes = ledger.applyLedgerOp(fxState, { type: "set_fx", eventId: "exp-unresolved", fx_to_base: "7.8" }, { baseCurrency: "CNY" });
+  assert.equal(setFxRes.ok, true);
+  assert.equal(setFxRes.event.base_amount_minor, 39000);
+
+  // 5) tripPack passes { rec, dataRevision } to resolveStopKey + resolveMealCand upgrades typographic cand_id
+  const tpMem = makeMemStorage({
+    d: JSON.stringify({ "d1:stop:d1-s01": { state: "skipped", stop_name: "Airport", data_revision: 2 } }),
+    n: JSON.stringify({ "d1:stop:d1-s01": { note: "V2 airport note", stop_name: "Airport", data_revision: 2 } }),
+  });
+  const resGuard = await tripPack.commitProgressRestoreLocked(
+    tpMem,
+    { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "f", fieldNotesKey: "n", lockName: "lk-guard" },
+    {
+      dataRevision: 1,
+      checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "Museum" }],
+      mealChoices: [{ day_id: "d1", meal_id: "m1", cand_id: "c'Foo" }],
+      fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Old note", stop_name: "Museum" }],
+    },
+    {
+      locks: makeFakeWebLocks(),
+      currentMaps: {
+        doneStops: { "d1:stop:d1-s01": { state: "skipped", stop_name: "Airport", data_revision: 2 } },
+        fieldNotesSaved: { "d1:stop:d1-s01": { note: "V2 airport note", stop_name: "Airport", data_revision: 2 } },
+      },
+      resolveStopKey: (k, ctx) => (ctx && ctx.dataRevision === 1 && ctx.rec && ctx.rec.stop_name !== "Airport" ? null : k),
+      resolveMealKey: (k) => k,
+      resolveMealCand: (_mk, cid) => (cid === "c'Foo" ? "c\u2019Foo" : cid),
+    }
+  );
+  assert.equal(resGuard.unresolved.checkins.length, 1);
+  assert.equal(resGuard.unresolved.fieldNotes.length, 1);
+  assert.equal(resGuard.doneMap["d1:stop:d1-s01"].state, "skipped", "existing v2 stop state MUST NOT be overwritten");
+  assert.equal(resGuard.fieldNotesSaved["d1:stop:d1-s01"].note, "V2 airport note", "existing v2 note MUST NOT be overwritten");
+  assert.equal(resGuard.mealChoices["d1:meal:m1"], "c\u2019Foo");
+});
+
+test("v1.0.1 round-4 review fixes: chained rename migrated_sources inheritance, cross-alias orphan refund prevention, order-independent read fallback, numeric ID compat, canonical implied FX, set_fx CAS & local/0 snapshot", async () => {
+  // 1) Chained rename: OLD-RAW undid exp-1 -> migrated to oldPub -> restored via allowRestoreDeleted=true -> renamed to newPub
+  const oldPub = ledger.safePublicTripToken("CHAIN-OLD-2027");
+  const newPub = ledger.safePublicTripToken("CHAIN-NEW-2027");
+  const mem1 = makeMemStorage({
+    "travel:CHAIN-OLD-2027:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "CHAIN-OLD-2027",
+      base_currency: "CNY",
+      events: [],
+      deleted_ids: ["exp-1"],
+    }),
+  });
+  const oldCfg = { tripId: oldPub, storageKey: `travel:${oldPub}:solo-ledger:v1`, baseCurrency: "CNY", legacyTripIds: [] };
+  ledger.migrateLedgerKeys(mem1, oldCfg);
+  const restored = await ledger.commitLedgerMutation(
+    mem1,
+    oldCfg.storageKey,
+    oldCfg,
+    {
+      type: "import",
+      allowRestoreDeleted: true,
+      events: [{ event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" }],
+    },
+    { locks: makeFakeWebLocks() }
+  );
+  assert.equal(restored.ok, true);
+  const newCfg = { tripId: newPub, storageKey: `travel:${newPub}:solo-ledger:v1`, baseCurrency: "CNY", legacyTripIds: [oldPub] };
+  ledger.migrateLedgerKeys(mem1, newCfg);
+  const stNew = ledger.loadStateFromStorage(mem1, newCfg.storageKey, newCfg);
+  assert.deepEqual(stNew.events.map((e) => e.event_id), ["exp-1"], "restored event MUST survive chained rename");
+  assert.equal(stNew.deleted_ids.includes("exp-1"), false);
+
+  // 2) Cross-alias-group tombstone MUST NOT leave orphan refund (trip-a has exp+ref, trip-b deletes exp)
+  const orphPub = ledger.safePublicTripToken("ORPHAN-GUARD-2027");
+  const orphMem = makeMemStorage({
+    "travel:trip-a:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trip-a",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+        { event_id: "ref-1", ts: "2027-05-01T02:00:00Z", kind: "refund", reverses_event_id: "exp-1", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+      ],
+      deleted_ids: [],
+    }),
+    "travel:trip-b:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trip-b",
+      base_currency: "CNY",
+      events: [],
+      deleted_ids: ["exp-1"],
+    }),
+  });
+  const orphCfg = { tripId: orphPub, storageKey: `travel:${orphPub}:solo-ledger:v1`, baseCurrency: "CNY", legacyTripIds: ["trip-a", "trip-b"] };
+  ledger.migrateLedgerKeys(orphMem, orphCfg);
+  const orphSt = ledger.loadStateFromStorage(orphMem, orphCfg.storageKey, orphCfg);
+  assert.deepEqual(orphSt.events, [], "orphan refund must NOT survive when its expense is tombstoned by another alias");
+
+  // 3) Read-only fallback (when canonical missing / quota fails) is enumeration-order-independent
+  const roPub = ledger.safePublicTripToken("RO-NEW-2027");
+  const roOldPub = ledger.safePublicTripToken("RO-OLD-2027");
+  const roRaw = JSON.stringify({
+    schema: "solo-ledger-draft/v1",
+    trip_id: "RO-OLD-2027",
+    base_currency: "CNY",
+    events: [
+      { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+      { event_id: "keep-1", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 800, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" },
+    ],
+    deleted_ids: [],
+  });
+  const roPubData = JSON.stringify({
+    schema: "solo-ledger-draft/v1",
+    trip_id: roOldPub,
+    base_currency: "CNY",
+    events: [],
+    deleted_ids: ["exp-1"],
+  });
+  for (const pairs of [
+    [["travel:RO-OLD-2027:solo-ledger:v1", roRaw], [`travel:${roOldPub}:solo-ledger:v1`, roPubData]],
+    [[`travel:${roOldPub}:solo-ledger:v1`, roPubData], ["travel:RO-OLD-2027:solo-ledger:v1", roRaw]],
+  ]) {
+    const roMem = makeMemStorage(Object.fromEntries(pairs));
+    const roRes = ledger.inspectStorageState(roMem, `travel:${roPub}:solo-ledger:v1`, {
+      tripId: roPub,
+      baseCurrency: "CNY",
+      legacyTripIds: [roOldPub],
+    });
+    assert.equal(roRes.ok, true);
+    assert.deepEqual(roRes.state.events.map((e) => e.event_id), ["keep-1"]);
+  }
+
+  // 4) Legacy numeric event_id=123 normalized to string "123": cross-import dedupes cleanly without corrupting storage
+  const numKey = "travel:trp_num:solo-ledger:v1";
+  const numMem = makeMemStorage({
+    [numKey]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_num",
+      base_currency: "CNY",
+      events: [{ event_id: 123, ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" }],
+      deleted_ids: [],
+    }),
+  });
+  const numCfg = { tripId: "trp_num", baseCurrency: "CNY" };
+  const numImp = await ledger.commitLedgerMutation(
+    numMem,
+    numKey,
+    numCfg,
+    {
+      type: "import",
+      events: [{ event_id: "123", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" }],
+    },
+    { locks: makeFakeWebLocks() }
+  );
+  assert.equal(numImp.ok, true);
+  assert.equal(numImp.stats.added, 0);
+  assert.equal(numImp.stats.skipped, 1);
+  assert.equal(ledger.inspectStorageState(numMem, numKey, numCfg).ok, true);
+
+  // 5) Canonical read recovers implied FX from trustworthy base_amount_minor -> refund matches export identically
+  const fxCanonKey = "travel:trp_fxcanon:solo-ledger:v1";
+  const fxCanonMem = makeMemStorage({
+    [fxCanonKey]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_fxcanon",
+      base_currency: "CNY",
+      events: [{ event_id: "exp-jpy", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "JPY", fx_to_base: "", base_currency: "CNY", base_amount_minor: 5000, category: "餐饮" }],
+      deleted_ids: [],
+    }),
+  });
+  const fxCanonState = ledger.loadStateFromStorage(fxCanonMem, fxCanonKey, { tripId: "trp_fxcanon", baseCurrency: "CNY" });
+  assert.equal(fxCanonState.events[0].fx_to_base, "0.05");
+  const refQ = ledger.resolveRefundQuote(fxCanonState.events[0], 1000, "CNY", ledger.DEFAULT_MINOR, "0.04", null, "JPY");
+  assert.equal(refQ.base_amount_minor, 5000, "refund must use recovered 0.05 (5000 fen), NOT default 0.04");
+
+  // 6) Two-tab set_fx CAS guard: Tab B stale dialog cannot overwrite Tab A's committed FX
+  const casKey = "travel:trp_cas:solo-ledger:v1";
+  const casMem = makeMemStorage({
+    [casKey]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_cas",
+      base_currency: "CNY",
+      events: [{ event_id: "exp-eur", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "购物" }],
+      deleted_ids: [],
+    }),
+  });
+  const casCfg = { tripId: "trp_cas", baseCurrency: "CNY" };
+  const casLocks = makeFakeWebLocks();
+  const cas1 = await ledger.commitLedgerMutation(casMem, casKey, casCfg, { type: "set_fx", eventId: "exp-eur", fx_to_base: "7.2", expected_fx_to_base: "" }, { locks: casLocks });
+  assert.equal(cas1.ok, true);
+  const cas2 = await ledger.commitLedgerMutation(casMem, casKey, casCfg, { type: "set_fx", eventId: "exp-eur", fx_to_base: "7.8", expected_fx_to_base: "" }, { locks: casLocks });
+  assert.equal(cas2.ok, false);
+  assert.equal(cas2.conflict, true);
+  assert.equal(cas2.code, "fx_already_set");
+  assert.equal(ledger.loadStateFromStorage(casMem, casKey, casCfg).events[0].fx_to_base, "7.2");
+  const casSame = await ledger.commitLedgerMutation(casMem, casKey, casCfg, { type: "set_fx", eventId: "exp-eur", fx_to_base: "7.2", expected_fx_to_base: "" }, { locks: casLocks });
+  assert.equal(casSame.ok, true);
+
+  // 7) tripPack preserves local & numeric 0 snapshots and rejects ambiguous meal candidate without clobbering
+  const tpSnapMem = makeMemStorage({ m: JSON.stringify({ "d1:meal:m1": "cand-b" }) });
+  const snapRes = await tripPack.commitProgressRestoreLocked(
+    tpSnapMem,
+    { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "f", fieldNotesKey: "n", lockName: "lk-snap" },
+    {
+      dataRevision: 1,
+      checkins: [
+        { day_id: "d1", stop_id: "d1-s01", state: "visited", local: "空港" },
+        { day_id: "d1", stop_id: "d1-s02", state: "visited", stop_name: 0 },
+      ],
+      mealChoices: [{ day_id: "d1", meal_id: "m1", cand_id: "c'Foo" }],
+      fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Note", local: "空港" }],
+    },
+    {
+      locks: makeFakeWebLocks(),
+      currentMaps: { mealChoices: { "d1:meal:m1": "cand-b" } },
+      resolveMealKey: (k) => k,
+      resolveMealCand: () => null,
+    }
+  );
+  assert.equal(snapRes.doneMap["d1:stop:d1-s01"].stop_name, "空港");
+  assert.equal(snapRes.doneMap["d1:stop:d1-s02"].stop_name, "0");
+  assert.equal(snapRes.fieldNotesSaved["d1:stop:d1-s01"].stop_name, "空港");
+  assert.equal(snapRes.unresolved.meals.length, 1);
+  assert.equal(snapRes.mealChoices["d1:meal:m1"], "cand-b", "ambiguous meal cand MUST NOT overwrite existing choice");
+});
+
+test("v1.0.1 round-5 review fixes: dual stop_name+local snapshot, successor FX precedence, existing-canonical quota fallback & numeric set_fx idempotence", async () => {
+  // 1) Checkin & field_note preserve BOTH stop_name AND local across restore & buildTripPack
+  const locMem = makeMemStorage();
+  const locRes = await tripPack.commitProgressRestoreLocked(
+    locMem,
+    { doneKey: "d", mealChoiceKey: "m", shopKey: "s", flownKey: "f", fieldNotesKey: "n", lockName: "lk-loc" },
+    {
+      dataRevision: 1,
+      checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "机场", local: "空港" }],
+      fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Gate 5", stop_name: "机场", local: "空港" }],
+    },
+    { locks: makeFakeWebLocks(), currentMaps: {} }
+  );
+  assert.equal(locRes.doneMap["d1:stop:d1-s01"].stop_name, "机场");
+  assert.equal(locRes.doneMap["d1:stop:d1-s01"].local, "空港");
+  assert.equal(locRes.fieldNotesSaved["d1:stop:d1-s01"].stop_name, "机场");
+  assert.equal(locRes.fieldNotesSaved["d1:stop:d1-s01"].local, "空港");
+  const normLoc = checkin.normalizeCheckinEntry(locRes.doneMap["d1:stop:d1-s01"]);
+  assert.equal(normLoc.local, "空港");
+  const packedLoc = ledger.buildTripPack({
+    tripId: "trp_loc",
+    dataRevision: 2,
+    baseCurrency: "CNY",
+    ledgerState: ledger.freshState({ tripId: "trp_loc", baseCurrency: "CNY" }),
+    checkins: [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "机场", local: "空港", data_revision: 1 }],
+    fieldNotes: [{ day_id: "d1", stop_id: "d1-s01", note: "Gate 5", stop_name: "机场", local: "空港", data_revision: 1 }],
+  });
+  assert.equal(packedLoc.checkins[0].local, "空港");
+  assert.equal(packedLoc.field_notes[0].local, "空港");
+
+  // 2) Successor alias FX enrichment: trip-a lacks FX, trip-b migrated from trip-a & set FX 7.2,
+  //    trip-c lists BOTH trip-b and trip-a -> successor FX 7.2 / 7200 MUST win!
+  const memSucc = makeMemStorage({
+    "travel:trip-a:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trip-a",
+      base_currency: "CNY",
+      events: [{ event_id: "exp-eur-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "购物" }],
+      deleted_ids: [],
+    }),
+    "travel:trip-b:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trip-b",
+      base_currency: "CNY",
+      events: [{ event_id: "exp-eur-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.2", base_currency: "CNY", base_amount_minor: 7200, category: "购物" }],
+      deleted_ids: [],
+      migrated_sources: { "travel:trip-a:solo-ledger:v1": { deleted_ids: [] } },
+    }),
+  });
+  const cfgC = { tripId: "trip-c", storageKey: "travel:trip-c:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trip-b", "trip-a"] };
+  const roC = ledger.inspectStorageState(memSucc, cfgC.storageKey, cfgC);
+  assert.equal(roC.ok, true);
+  assert.equal(roC.state.events[0].fx_to_base, "7.2");
+  assert.equal(roC.state.events[0].base_amount_minor, 7200);
+  ledger.migrateLedgerKeys(memSucc, cfgC);
+  const stC = ledger.loadStateFromStorage(memSucc, cfgC.storageKey, cfgC);
+  assert.equal(stC.events[0].fx_to_base, "7.2");
+  assert.equal(stC.events[0].base_amount_minor, 7200);
+
+  // 3) Existing canonical key + unmigrated alias (quota failed on write): inspectStorageState still returns BOTH events
+  const qMem = makeMemStorage({
+    "travel:trp_qnew:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_qnew",
+      base_currency: "CNY",
+      events: [{ event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" }],
+      deleted_ids: [],
+    }),
+    "travel:trp_qold:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_qold",
+      base_currency: "CNY",
+      events: [{ event_id: "keep-1", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 2000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" }],
+      deleted_ids: [],
+    }),
+  });
+  const qRes = ledger.inspectStorageState(qMem, "travel:trp_qnew:solo-ledger:v1", {
+    tripId: "trp_qnew",
+    baseCurrency: "CNY",
+    legacyTripIds: ["trp_qold"],
+  });
+  assert.equal(qRes.ok, true);
+  assert.deepEqual(qRes.state.events.map((e) => e.event_id), ["exp-1", "keep-1"]);
+
+  // 4) set_fx numeric decimal idempotence: "7.2" == "7.20" succeeds without false conflict
+  const eqState = {
+    schema: "solo-ledger-draft/v1",
+    trip_id: "trp_eq",
+    base_currency: "CNY",
+    events: [{ event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.2", base_currency: "CNY", base_amount_minor: 7200, category: "购物" }],
+    deleted_ids: [],
+  };
+  const eqRes = ledger.applyLedgerOp(
+    eqState,
+    { type: "set_fx", eventId: "exp-1", fx_to_base: "7.20", expected_fx_to_base: "" },
+    { baseCurrency: "CNY" }
+  );
+  assert.equal(eqRes.ok, true);
+  assert.equal(eqRes.alreadySet, true);
+});
+
+test("v1.0.1 round-6 review fixes: flight snapshot/rev restore guard, alt name + zero buildTripPack, primary-corrupt isolation, refund provenance/excluded memory & FX reset chain", async () => {
+  // 1) trip_pack flight restore rejects cross-rev bare ID and mismatched snapshot (never retried via bare array, never clobbers confirmed)
+  const fltMem = makeMemStorage({
+    "travel-chk-t1-flown": JSON.stringify({
+      "flt-01": { flight_id: "flt-01", origin: "HND", destination: "KIX", dep_date: "2027-04-10", flight_no: "NH202" },
+    }),
+  });
+  const resolveFlight = (id, ctx) => {
+    const target = id === "flt-old-tok" ? "flt-01" : id === "flt-01" ? "flt-01" : "";
+    if (!target) return { ok: false, target: "", reason: "missing_flight" };
+    if (ctx && ctx.hasSnapshot && ctx.snapshot) {
+      const ok =
+        ctx.snapshot.origin === "HND" &&
+        ctx.snapshot.destination === "KIX" &&
+        ctx.snapshot.dep_date === "2027-04-10" &&
+        ctx.snapshot.flight_no === "NH202";
+      return { ok, target, reason: ok ? "" : "flight_snapshot_mismatch" };
+    }
+    if (ctx && ctx.packRevision !== 2) return { ok: false, target, reason: "flight_revision_mismatch" };
+    return { ok: true, target, reason: "" };
+  };
+  const badSnapRes = await tripPack.commitProgressRestoreLocked(
+    fltMem,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "travel-chk-t1-flown", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 2,
+      flownFlights: [{ flight_id: "flt-old-tok", origin: "LAX", destination: "JFK", dep_date: "2027-04-10", flight_no: "AA1" }],
+      flownFlightIds: ["flt-old-tok", "flt-01"],
+    },
+    { resolveFlightKey: resolveFlight }
+  );
+  assert.equal(badSnapRes.applied.flown, 0);
+  assert.equal(badSnapRes.flownSaved["flt-01"].origin, "HND");
+
+  const bareCrossRevMem = makeMemStorage();
+  const bareRes = await tripPack.commitProgressRestoreLocked(
+    bareCrossRevMem,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "travel-chk-t2-flown", fieldNotesKey: "k-n" },
+    { dataRevision: 1, flownFlights: [], flownFlightIds: ["flt-01"] },
+    { resolveFlightKey: resolveFlight }
+  );
+  assert.equal(bareRes.applied.flown, 0);
+  assert.equal(bareRes.unresolved.flown.length, 1);
+
+  // 2) Dual stop_name + name + local preservation & buildTripPack numeric 0 / boolean rejection
+  const altRest = tripPack.mergeRestoredCheckins(
+    {},
+    [{ day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: "机场", name: "Airport", local: "空港" }],
+    null,
+    { packDataRevision: 1 }
+  );
+  assert.equal(altRest.doneMap["d1:stop:d1-s01"].stop_name, "机场");
+  assert.equal(altRest.doneMap["d1:stop:d1-s01"].name, "Airport");
+  assert.equal(altRest.doneMap["d1:stop:d1-s01"].local, "空港");
+  const normAlt = checkin.normalizeCheckinEntry(altRest.doneMap["d1:stop:d1-s01"]);
+  assert.equal(normAlt.name, "Airport");
+
+  const numPack = ledger.buildTripPack({
+    tripId: "trp_zero",
+    baseCurrency: "CNY",
+    ledgerState: { schema: "solo-ledger-draft/v1", trip_id: "trp_zero", base_currency: "CNY", events: [], deleted_ids: [] },
+    checkins: [
+      { day_id: "d1", stop_id: "d1-s01", state: "visited", stop_name: 0, local: 0 },
+      { day_id: "d1", stop_id: "d1-s02", state: "visited", stop_name: true, name: "Airport", local: false },
+    ],
+    fieldNotes: [
+      { day_id: "d1", stop_id: "d1-s01", note: "Zero gate", stop_name: 0, local: 0 },
+      { day_id: "d1", stop_id: "d1-s02", note: "Alt name", stop_name: "机场", name: "Airport" },
+    ],
+  });
+  assert.equal(numPack.checkins[0].stop_name, "0");
+  assert.equal(numPack.checkins[1].stop_name, undefined);
+  assert.equal(numPack.checkins[1].name, "Airport");
+  assert.equal(numPack.field_notes[0].stop_name, "0");
+  assert.equal(numPack.field_notes[1].name, "Airport");
+
+  // 3) Healthy canonical + corrupt raw primary + healthy alias: inspectStorageState keeps canonical, reports legacyBlocked, excludes alias
+  const rawPri = "MY-RAW-TRIP-99";
+  const pubPri = ledger.safePublicTripToken(rawPri);
+  const pCorruptMem = makeMemStorage({
+    [`travel:${pubPri}:solo-ledger:v1`]: JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: pubPri,
+      base_currency: "CNY",
+      events: [{ event_id: "can-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 500, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" }],
+      deleted_ids: [],
+    }),
+    [`travel:${rawPri}:solo-ledger:v1`]: "{corrupt-json",
+    "travel:trp_alias99:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_alias99",
+      base_currency: "CNY",
+      events: [{ event_id: "al-1", ts: "2027-05-01T02:00:00Z", kind: "expense", amount_minor: 900, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "交通" }],
+      deleted_ids: [],
+    }),
+  });
+  const pInspect = ledger.inspectStorageState(pCorruptMem, `travel:${pubPri}:solo-ledger:v1`, {
+    tripId: pubPri,
+    baseCurrency: "CNY",
+    legacyTripIds: ["trp_alias99"],
+  });
+  assert.equal(pInspect.ok, true);
+  assert.equal(pInspect.legacyBlocked, true);
+  assert.deepEqual(pInspect.state.events.map((e) => e.event_id), ["can-1"]);
+
+  // 4) Conflicting same-ID expenses never borrow FX and never attach conflicting-source refund; excluded over-refund stays excluded after undo
+  const confMem = makeMemStorage({
+    "travel:trp_newc:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_newc",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "购物", linked_entity_id: "stop-b" },
+        { event_id: "exp-2", ts: "2027-05-01T03:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+        { event_id: "ref-a", ts: "2027-05-01T04:00:00Z", kind: "refund", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", reverses_event_id: "exp-2" },
+      ],
+      deleted_ids: [],
+    }),
+    "travel:trp_oldc:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_oldc",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "购物", linked_entity_id: "stop-a" },
+        { event_id: "ref-bad", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 1000, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", reverses_event_id: "exp-1", linked_entity_id: "stop-a" },
+        { event_id: "exp-2", ts: "2027-05-01T03:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮" },
+        { event_id: "ref-b", ts: "2027-05-01T05:00:00Z", kind: "refund", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", reverses_event_id: "exp-2" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  const confCfg = { tripId: "trp_newc", storageKey: "travel:trp_newc:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_oldc"] };
+  ledger.migrateLedgerKeys(confMem, confCfg);
+  const stAfterMig = ledger.loadStateFromStorage(confMem, confCfg.storageKey, confCfg);
+  const exp1After = stAfterMig.events.find((e) => e.event_id === "exp-1");
+  assert.equal(exp1After.fx_to_base, "");
+  assert.equal(stAfterMig.events.some((e) => e.event_id === "ref-bad"), false);
+  assert.equal(stAfterMig.events.some((e) => e.event_id === "ref-b"), false);
+
+  const undoRes = await ledger.commitLedgerMutation(confMem, confCfg.storageKey, confCfg, { type: "undo", eventId: "ref-a" }, { locks: null });
+  assert.equal(undoRes.ok, true);
+  const stAfterUndo = ledger.loadStateFromStorage(confMem, confCfg.storageKey, confCfg);
+  assert.equal(stAfterUndo.events.some((e) => e.event_id === "ref-b"), false);
+
+  // 5) Chained FX reset survival across A -> B -> reset B -> C (even with reverse legacyTripIds and ZERO ledger entries)
+  const fxChainMem = makeMemStorage({
+    "travel:trp_fxa:solo-ledger:v1:fx": JSON.stringify({ rate: "7.2", as_of: "2027-04-01" }),
+  });
+  ledger.migrateLedgerKeys(fxChainMem, {
+    tripId: "trp_fxb",
+    storageKey: "travel:trp_fxb:solo-ledger:v1",
+    baseCurrency: "CNY",
+    legacyTripIds: ["trp_fxa"],
+  });
+  assert.equal(JSON.parse(fxChainMem.getItem("travel:trp_fxb:solo-ledger:v1:fx")).rate, "7.2");
+  // Simulate user resetting B's FX override (preserving migrated_from)
+  const prevBMeta = JSON.parse(fxChainMem.getItem("travel:trp_fxb:solo-ledger:v1:fx:migrated"));
+  fxChainMem.removeItem("travel:trp_fxb:solo-ledger:v1:fx");
+  fxChainMem.setItem(
+    "travel:trp_fxb:solo-ledger:v1:fx:migrated",
+    JSON.stringify({ v: 1, reset: true, migrated_from: prevBMeta.migrated_from })
+  );
+  // Rename B -> C passing legacyTripIds in reverse order ["trp_fxa", "trp_fxb"]
+  ledger.migrateLedgerKeys(fxChainMem, {
+    tripId: "trp_fxc",
+    storageKey: "travel:trp_fxc:solo-ledger:v1",
+    baseCurrency: "CNY",
+    legacyTripIds: ["trp_fxa", "trp_fxb"],
+  });
+  assert.equal(fxChainMem.getItem("travel:trp_fxc:solo-ledger:v1:fx"), null);
+  assert.equal(JSON.parse(fxChainMem.getItem("travel:trp_fxc:solo-ledger:v1:fx:migrated")).reset, true);
+});
+
+test("v1.0.1 round-7 review fixes: import linked_entity/parent conflict, refund FX guard, id-alias & covered bare flight skip, legacyBlocked diagnostics, parent-fp re-eval, duplicate provenance & FX quota stop", async () => {
+  // 1) applyLedgerOp import rejects refund belonging to conflicting expense or mismatched linked_entity_id
+  const impState = {
+    schema: "solo-ledger-draft/v1",
+    trip_id: "trp_imp",
+    base_currency: "CNY",
+    events: [
+      { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮", linked_entity_id: "stop-b" },
+    ],
+    deleted_ids: [],
+  };
+  const impRes = ledger.applyLedgerOp(
+    impState,
+    {
+      type: "import",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮", linked_entity_id: "stop-a" },
+        { event_id: "ref-1", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 1000, currency: "CNY", fx_to_base: "1", base_currency: "CNY", category: "餐饮", reverses_event_id: "exp-1", linked_entity_id: "stop-a" },
+      ],
+    },
+    { baseCurrency: "CNY" }
+  );
+  assert.equal(impRes.ok, true);
+  assert.equal(impRes.stats.added, 0);
+  assert.equal(impRes.stats.conflicts, 2);
+
+  // 2) Duplicate refund FX enrichment skips when source parent conflicts; parent-fp re-evaluation accepts refund once source parent is fixed
+  const rfxMem = makeMemStorage({
+    "travel:trp_rfx_new:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_rfx_new",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "购物", linked_entity_id: "stop-b" },
+        { event_id: "ref-dup", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 500, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "购物", reverses_event_id: "exp-1" },
+      ],
+      deleted_ids: [],
+    }),
+    "travel:trp_rfx_old:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1",
+      trip_id: "trp_rfx_old",
+      base_currency: "CNY",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "购物", linked_entity_id: "stop-a" },
+        { event_id: "ref-dup", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 500, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "购物", reverses_event_id: "exp-1" },
+        { event_id: "ref-extra", ts: "2027-05-01T03:00:00Z", kind: "refund", amount_minor: 200, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "购物", reverses_event_id: "exp-1" },
+      ],
+      deleted_ids: [],
+    }),
+  });
+  const rfxCfg = { tripId: "trp_rfx_new", storageKey: "travel:trp_rfx_new:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_rfx_old"] };
+  const rfxMig = ledger.migrateLedgerKeys(rfxMem, rfxCfg);
+  assert.ok(Array.isArray(rfxMig.conflicts) && rfxMig.conflicts.length >= 2);
+  const rfxSt1 = ledger.loadStateFromStorage(rfxMem, rfxCfg.storageKey, rfxCfg);
+  assert.equal(rfxSt1.events.find((e) => e.event_id === "ref-dup").fx_to_base, "");
+  assert.equal(rfxSt1.events.some((e) => e.event_id === "ref-extra"), false);
+
+  // Fixing old source expense from stop-a -> stop-b lets ref-extra be reconsidered and merged!
+  const fixedOld = JSON.parse(rfxMem.getItem("travel:trp_rfx_old:solo-ledger:v1"));
+  fixedOld.events[0].linked_entity_id = "stop-b";
+  rfxMem.setItem("travel:trp_rfx_old:solo-ledger:v1", JSON.stringify(fixedOld));
+  const rfxSt2 = ledger.loadStateFromStorage(rfxMem, rfxCfg.storageKey, rfxCfg);
+  assert.equal(rfxSt2.events.some((e) => e.event_id === "ref-extra"), true);
+
+  // 3) trip_pack handles `id` alias in flownFlights AND skips already-covered canonical flight in bare flownFlightIds without false unresolved
+  const fltMem2 = makeMemStorage();
+  const resolveFlt2 = (id, ctx) => {
+    const target = id === "flt-old" || id === "flt-01" ? "flt-01" : "";
+    if (!target) return { ok: false, target: "", reason: "missing_flight" };
+    if (ctx && ctx.hasSnapshot) {
+      const ok = ctx.snapshot.origin === "HND" && ctx.snapshot.destination === "KIX";
+      return { ok, target, reason: ok ? "" : "flight_snapshot_mismatch" };
+    }
+    if (ctx && ctx.packRevision !== 2) return { ok: false, target, reason: "flight_revision_mismatch" };
+    return { ok: true, target, reason: "", snapshot: { flight_id: target, origin: "HND", destination: "KIX", dep_date: "2027-04-10", flight_no: "NH202" } };
+  };
+  const crossOk = await tripPack.commitProgressRestoreLocked(
+    fltMem2,
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 1,
+      flownFlights: [{ id: "flt-old", origin: "HND", destination: "KIX", dep_date: "2027-04-10", flight_no: "NH202" }],
+      flownFlightIds: ["flt-old", "flt-01"],
+    },
+    { resolveFlightKey: resolveFlt2 }
+  );
+  assert.equal(crossOk.applied.flown, 1);
+  assert.equal(crossOk.unresolved.flown.length, 0);
+
+  const badIdAlias = await tripPack.commitProgressRestoreLocked(
+    makeMemStorage(),
+    { doneKey: "k-d", mealChoiceKey: "k-m", shopKey: "k-s", flownKey: "k-f2", fieldNotesKey: "k-n" },
+    {
+      dataRevision: 2,
+      flownFlights: [{ id: "flt-old", origin: "LAX", destination: "JFK", dep_date: "2027-04-10", flight_no: "AA1" }],
+      flownFlightIds: ["flt-old", "flt-01"],
+    },
+    { resolveFlightKey: resolveFlt2 }
+  );
+  assert.equal(badIdAlias.applied.flown, 0);
+
+  // 4) loadStateFromStorage propagates non-enumerable _legacyBlocked diagnostics without polluting JSON.stringify
+  const rawId7 = "RAW-PRI-R7";
+  const pubId7 = ledger.safePublicTripToken(rawId7);
+  const diagMem = makeMemStorage({
+    [`travel:${pubId7}:solo-ledger:v1`]: JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: pubId7, base_currency: "CNY", events: [], deleted_ids: [],
+    }),
+    [`travel:${rawId7}:solo-ledger:v1`]: "{bad",
+  });
+  const diagSt = ledger.loadStateFromStorage(diagMem, `travel:${pubId7}:solo-ledger:v1`, {
+    tripId: pubId7, baseCurrency: "CNY", legacyTripIds: [],
+  });
+  assert.equal(diagSt._legacyBlocked, true);
+  assert.equal(diagSt._legacyCorruptKey, `travel:${rawId7}:solo-ledger:v1`);
+  assert.equal(JSON.parse(JSON.stringify(diagSt))._legacyBlocked, undefined);
+
+  // 5) Duplicate-only migration records source provenance so reverse-order rename C keeps B's FX 7.8 over A's 7.1
+  const dupMem = makeMemStorage({
+    "travel:trp_dupa:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_dupa", base_currency: "CNY",
+      events: [{ event_id: "e1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.1", base_currency: "CNY", category: "餐饮" }],
+      deleted_ids: [],
+    }),
+    "travel:trp_dupb:solo-ledger:v1": JSON.stringify({
+      schema: "solo-ledger-draft/v1", trip_id: "trp_dupb", base_currency: "CNY",
+      events: [{ event_id: "e1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "餐饮" }],
+      deleted_ids: [],
+    }),
+  });
+  ledger.migrateLedgerKeys(dupMem, { tripId: "trp_dupb", storageKey: "travel:trp_dupb:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_dupa"] });
+  ledger.migrateLedgerKeys(dupMem, { tripId: "trp_dupc", storageKey: "travel:trp_dupc:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_dupa", "trp_dupb"] });
+  const dupC = ledger.loadStateFromStorage(dupMem, "travel:trp_dupc:solo-ledger:v1", { tripId: "trp_dupc", baseCurrency: "CNY", legacyTripIds: ["trp_dupa", "trp_dupb"] });
+  assert.equal(dupC.events[0].fx_to_base, "7.8");
+
+  // 6) FX persistence quota failure stops without falling through to shorter stale predecessor
+  let fxCapBytes = 36;
+  const fxQuotaRaw = new Map([
+    ["travel:trp_qfx_b:solo-ledger:v1:fx", JSON.stringify({ rate: "7.812345", as_of: "2027-05-02" })],
+    ["travel:trp_qfx_a:solo-ledger:v1:fx", JSON.stringify({ rate: "7.2", as_of: "2027-05-01" })],
+  ]);
+  const fxQuotaStorage = {
+    get length() { return fxQuotaRaw.size; },
+    key(i) { return [...fxQuotaRaw.keys()][i] ?? null; },
+    getItem(k) { return fxQuotaRaw.has(k) ? fxQuotaRaw.get(k) : null; },
+    setItem(k, v) {
+      if (k.endsWith(":fx") && String(v).length > fxCapBytes) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      fxQuotaRaw.set(k, String(v));
+    },
+    removeItem(k) { fxQuotaRaw.delete(k); },
+  };
+  const qfxCfg = { tripId: "trp_qfx_c", storageKey: "travel:trp_qfx_c:solo-ledger:v1", baseCurrency: "CNY", legacyTripIds: ["trp_qfx_b", "trp_qfx_a"] };
+  ledger.migrateLedgerKeys(fxQuotaStorage, qfxCfg);
+  assert.equal(fxQuotaStorage.getItem("travel:trp_qfx_c:solo-ledger:v1:fx"), null);
+  fxCapBytes = 1000;
+  ledger.migrateLedgerKeys(fxQuotaStorage, qfxCfg);
+  assert.equal(JSON.parse(fxQuotaStorage.getItem("travel:trp_qfx_c:solo-ledger:v1:fx")).rate, "7.812345");
+
+  // 7) Round-8 P1 #2: import records conflicting parent BEFORE missing-FX early return so dependent manually-settled refund is rejected
+  const impMissFxState = {
+    schema: "solo-ledger-draft/v1",
+    trip_id: "trp_impmissfx",
+    base_currency: "CNY",
+    events: [
+      { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "7.5", base_currency: "CNY", category: "餐饮", linked_entity_id: "stop-b" },
+    ],
+    deleted_ids: [],
+  };
+  const impMissFxRes = ledger.applyLedgerOp(
+    impMissFxState,
+    {
+      type: "import",
+      events: [
+        { event_id: "exp-1", ts: "2027-05-01T01:00:00Z", kind: "expense", amount_minor: 1000, currency: "EUR", fx_to_base: "", base_currency: "CNY", category: "餐饮", linked_entity_id: "stop-a" },
+        { event_id: "ref-m", ts: "2027-05-01T02:00:00Z", kind: "refund", amount_minor: 500, currency: "EUR", fx_to_base: "7.8", base_currency: "CNY", category: "餐饮", reverses_event_id: "exp-1" },
+      ],
+    },
+    { baseCurrency: "CNY" }
+  );
+  assert.equal(impMissFxRes.ok, true);
+  assert.equal(impMissFxRes.stats.added, 0);
+  assert.equal(impMissFxRes.stats.invalid, 1);
+  assert.equal(impMissFxRes.stats.conflicts, 1);
+
+  // 8) Round-8 P1 #1: refreshRefundTargets keeps empty selection across repeated background refreshes (never auto-retargets)
+  const appSrcR8 = require("node:fs").readFileSync(path.join(JS_DIR, "app.js"), "utf8");
+  assert.match(appSrcR8, /if\s*\(\s*preserveExisting\s*&&\s*\(\s*!prevId\s*\|\|\s*!opts\.some\(/);
 });

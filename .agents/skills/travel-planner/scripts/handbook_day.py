@@ -1,6 +1,7 @@
 """Daily itinerary timeline, meals (P1 cand_id dedupe), optional skip-stop bypass, and day pages."""
 from __future__ import annotations
 
+from html import escape as _html_escape
 from pathlib import Path
 import re
 from typing import Any
@@ -381,13 +382,40 @@ def render_day_pages(
                 ]
                 sec_nav_html = '<div class="nav-pills nav-sec">' + "".join(x for x in secondary_nav_links if x) + "</div>"
                 stop_key = str(stop.get("stop_id") or stop.get("id") or f"{day_id}-s{s_idx:02d}").strip()
+                explicit_stop_id = bool(
+                    getattr(stop, "_explicit_stop_id", stop.get("_explicit_stop_id", bool(stop.get("stop_id") or stop.get("id"))))
+                )
+                explicit_id_flag = "1" if explicit_stop_id else "0"
                 stop_composite_key = f"{day_id}:stop:{stop_key}"
+                day_id_attr = _html_escape(day_id, quote=True)
+                stop_key_attr = _html_escape(stop_key, quote=True)
+                stop_comp_attr = _html_escape(stop_composite_key, quote=True)
+                typo_stop_key_attr = (
+                    f' data-typo-legacy-key="{_e(stop_composite_key)}"'
+                    if _e(stop_composite_key) != stop_comp_attr
+                    else ""
+                )
+                def _clean_scalar_text(val: Any) -> str:
+                    if val is None or isinstance(val, bool):
+                        return ""
+                    return str(val).strip()
+
+                raw_stop_name_val = _sanitize_text_urls(_clean_scalar_text(stop.get("name"))).strip()
+                raw_stop_name_attr = _html_escape(raw_stop_name_val, quote=True)
+                raw_stop_local_val = _sanitize_text_urls(_clean_scalar_text(stop.get("local"))).strip()
+                raw_stop_local_attr = (
+                    f' data-stop-local="{_html_escape(raw_stop_local_val, quote=True)}"'
+                    if raw_stop_local_val
+                    else ""
+                )
                 field_note_html = (
                     f'<details class="field-note-fold no-print">'
                     f'<summary>{_ic("list", 12)}<span>现场随手记</span></summary>'
-                    f'<input type="text" class="field-note-input" maxlength="160" '
-                    f'data-field-note="{_e(stop_composite_key)}" data-day-id="{_e(day_id)}" data-stop-id="{_e(stop_key)}" '
-                    f'placeholder="记一条现场备忘（自动随回家包带回）" aria-label="现场随手记">'
+                    f'<textarea class="field-note-input" rows="2" '
+                    f'data-field-note="{stop_comp_attr}"{typo_stop_key_attr} data-day-id="{day_id_attr}" '
+                    f'data-stop-id="{stop_key_attr}" data-explicit-id="{explicit_id_flag}" '
+                    f'data-stop-name="{raw_stop_name_attr}"{raw_stop_local_attr} '
+                    f'placeholder="记一条现场备忘（支持多行，自动随回家包带回）" aria-label="现场随手记"></textarea>'
                     f'</details>'
                 )
                 more_inner = (
@@ -433,7 +461,7 @@ def render_day_pages(
                         else ""
                     )
                     skip_btn_html = (
-                        f'<button type="button" class="stop-skip-btn" data-skip-stop="{_e(stop_composite_key)}"{lock_attr} '
+                        f'<button type="button" class="stop-skip-btn" data-skip-stop="{stop_comp_attr}"{lock_attr} '
                         f'aria-pressed="false" title="跳过此非必去站并切至下一站">{_ic("skip", 12)}<span>跳过</span></button>'
                     )
                     if bypass_info["has_bridge"]:
@@ -449,21 +477,21 @@ def render_day_pages(
                             else "桥接路线与省时：未知（请直接导航至下一站）"
                         )
                     skip_bridge_html = (
-                        f'<div class="skip-bridge-strip" data-skip-bridge="{_e(stop_composite_key)}">'
+                        f'<div class="skip-bridge-strip" data-skip-bridge="{stop_comp_attr}">'
                         f'<span class="skip-tag">已跳过</span><span>{_e(bridge_summary)}</span></div>'
                     )
 
                 dl_clean = _sanitize_text_urls(stop.get("deadline") or "").strip()
                 timeline_html_items.append(f"""
-                <li class="tl-item stop-card{opt_cls}" id="stop-d{idx}-{s_idx}" data-item-kind="stop" data-day-id="{_e(day_id)}" data-stop-id="{_e(stop_key)}" data-stop-key="{_e(stop_composite_key)}" data-legacy-key="{_e(stop_key)}" data-day-key="day-{idx}" data-label="#{s_idx:02d} {_e_safe(stop.get('name', ''))}" data-time="{_e(time_compact)}" data-nav-url="{_e(focus_nav_url)}"{time_attrs}>
+                <li class="tl-item stop-card{opt_cls}" id="stop-d{idx}-{s_idx}" data-item-kind="stop" data-day-id="{day_id_attr}" data-stop-id="{stop_key_attr}" data-explicit-id="{explicit_id_flag}" data-stop-key="{stop_comp_attr}"{typo_stop_key_attr} data-stop-name="{raw_stop_name_attr}"{raw_stop_local_attr} data-legacy-key="{stop_key_attr}" data-day-key="day-{idx}" data-label="#{s_idx:02d} {_e_safe(stop.get('name', ''))}" data-time="{_e(time_compact)}" data-nav-url="{_e(focus_nav_url)}"{time_attrs}>
                   <div class="done-compact-bar">
                     <span class="dc-check">{_ic("check", 12)}</span>
                     <span class="dc-time">{_e(t_start or "弹性")}</span>
                     <span class="dc-num">#{s_idx:02d}</span>
                     <strong class="dc-name">{_e_safe(stop.get("name", ""))}</strong>
                     <div class="dc-acts">
-                      <button type="button" class="dc-btn" data-peek-stop="{_e(stop_composite_key)}">展开</button>
-                      <button type="button" class="dc-btn dc-undo" data-clear-stop="{_e(stop_composite_key)}">撤销</button>
+                      <button type="button" class="dc-btn" data-peek-stop="{stop_comp_attr}">展开</button>
+                      <button type="button" class="dc-btn dc-undo" data-clear-stop="{stop_comp_attr}">撤销</button>
                     </div>
                   </div>
                   {skip_bridge_html}
@@ -483,7 +511,7 @@ def render_day_pages(
                           {opt_badge_html}
                           {f'<span class="status-pill">{_e_safe(status_raw)}</span>' if status_raw and not is_opt else ''}
                           {skip_btn_html}
-                          <button type="button" class="stop-done-btn" data-done-stop="{_e(stop_composite_key)}" aria-pressed="false">{_ic("check", 12)}<span>打卡</span></button>
+                          <button type="button" class="stop-done-btn" data-done-stop="{stop_comp_attr}" aria-pressed="false">{_ic("check", 12)}<span>打卡</span></button>
                         </div>
                       </div>
                       {opt_note_html}
@@ -503,15 +531,23 @@ def render_day_pages(
                     "index": s_idx,
                     "stop_id": stop.get("stop_id", stop_key),
                     "name": _sanitize_text_urls(stop.get("name") or ""),
-                    "local": _sanitize_text_urls(stop.get("local") or ""),
+                    "local": raw_stop_local_val,
                     "time": "–".join(str(stop[k]) for k in ("start", "end") if stop.get(k)),
                     "status": _sanitize_text_urls(status_raw),
                     "deadline": dl_clean,
                     "action": action_txt,
                     "optional": is_opt,
                     "optional_note": opt_reason,
-                    "link_from": _sanitize_text_urls(stop.get("link_from") or "") if stop.get("link_from") else stop.get("link_from"),
-                    "rejoin": _sanitize_text_urls(stop.get("rejoin") or "") if stop.get("rejoin") else stop.get("rejoin"),
+                    "link_from": (
+                        stop.get("link_from")
+                        if isinstance(stop.get("link_from"), int) and not isinstance(stop.get("link_from"), bool)
+                        else (_sanitize_text_urls(stop.get("link_from") or "") if stop.get("link_from") else stop.get("link_from"))
+                    ),
+                    "rejoin": (
+                        stop.get("rejoin")
+                        if isinstance(stop.get("rejoin"), int) and not isinstance(stop.get("rejoin"), bool)
+                        else (_sanitize_text_urls(stop.get("rejoin") or "") if stop.get("rejoin") else stop.get("rejoin"))
+                    ),
                     "lat": stop.get("lat"),
                     "lon": stop.get("lon"),
                     "leg": leg_txt,
@@ -530,6 +566,14 @@ def render_day_pages(
                 total_trackable += 1
                 meal_key = str(m.get("meal_id") or m.get("id") or f"{day_id}-m{m_idx:02d}").strip()
                 meal_composite_key = f"{day_id}:meal:{meal_key}"
+                day_id_attr = _html_escape(day_id, quote=True)
+                meal_key_attr = _html_escape(meal_key, quote=True)
+                meal_comp_attr = _html_escape(meal_composite_key, quote=True)
+                typo_meal_key_attr = (
+                    f' data-typo-legacy-key="{_e(meal_composite_key)}"'
+                    if _e(meal_composite_key) != meal_comp_attr
+                    else ""
+                )
                 meal_fallback_lbl = "Meal" if is_en_lang(trip) else "用餐"
                 m_lbl = str(m.get("meal") or meal_fallback_lbl).strip()
                 m_time = str(m.get("time") or "").strip()
@@ -582,8 +626,14 @@ def render_day_pages(
                         if pk.get("local") and pk["local"] != pk["name"]
                         else ""
                     )
+                    cand_id_attr = _html_escape(cand_id, quote=True)
+                    typo_cand_id_attr = (
+                        f' data-typo-cand-id="{_e(cand_id)}"'
+                        if _e(cand_id) != cand_id_attr
+                        else ""
+                    )
                     pick_rows_html.append(f"""
-                    <div class="meal-pick-row" data-meal-key="{_e(meal_composite_key)}" data-pick-idx="{p_i}" data-cand-id="{_e(cand_id)}" data-pick-name="{_e_safe(pk['name'])}" data-pick-nav="{_e(r_nav['from_me_url'])}">
+                    <div class="meal-pick-row" data-meal-key="{meal_comp_attr}" data-pick-idx="{p_i}" data-cand-id="{cand_id_attr}"{typo_cand_id_attr} data-pick-name="{_e_safe(pk['name'])}" data-pick-nav="{_e(r_nav['from_me_url'])}">
                       <div class="mp-row-top">
                         <div class="mp-row-title">
                           <div class="mp-name-line">
@@ -593,7 +643,7 @@ def render_day_pages(
                           {r_loc_h}
                         </div>
                         <div class="mp-row-acts">
-                          <button type="button" class="meal-pick-btn" data-select-meal="{_e(meal_composite_key)}" data-pick-idx="{p_i}">就吃这家</button>
+                          <button type="button" class="meal-pick-btn" data-select-meal="{meal_comp_attr}" data-pick-idx="{p_i}">就吃这家</button>
                         </div>
                       </div>
                       {f'<div class="mp-tags">{"".join(pills)}</div>' if pills else ''}
@@ -608,15 +658,15 @@ def render_day_pages(
 
                 alt_count = max(0, len(valid_picks) - 1)
                 timeline_html_items.append(f"""
-                <li class="tl-item stop-card meal-card" id="meal-d{idx}-{m_idx}" data-item-kind="meal" data-day-id="{_e(day_id)}" data-meal-id="{_e(meal_key)}" data-stop-key="{_e(meal_composite_key)}" data-meal-key="{_e(meal_composite_key)}" data-legacy-key="{_e(meal_key)}" data-day-key="day-{idx}" data-label="{_e(m_lbl)}" data-base-label="{_e(m_lbl)} · {_e(m_area.split('（')[0])}" data-time="{_e(m_time or m_lbl)}" data-nav-url="{_e(first_pick_nav_url)}" data-base-nav-url="{_e(first_pick_nav_url)}" data-alt-count="{alt_count}"{m_time_attrs}>
+                <li class="tl-item stop-card meal-card" id="meal-d{idx}-{m_idx}" data-item-kind="meal" data-day-id="{day_id_attr}" data-meal-id="{meal_key_attr}" data-stop-key="{meal_comp_attr}" data-meal-key="{meal_comp_attr}"{typo_meal_key_attr} data-legacy-key="{meal_key_attr}" data-day-key="day-{idx}" data-label="{_e(m_lbl)}" data-base-label="{_e(m_lbl)} · {_e(m_area.split('（')[0])}" data-time="{_e(m_time or m_lbl)}" data-nav-url="{_e(first_pick_nav_url)}" data-base-nav-url="{_e(first_pick_nav_url)}" data-alt-count="{alt_count}"{m_time_attrs}>
                   <div class="done-compact-bar">
                     <span class="dc-check">{_ic("check", 12)}</span>
                     <span class="dc-time">{_e(m_t_start)}</span>
                     <span class="dc-num meal-tag">{_e(m_lbl)}</span>
-                    <strong class="dc-name" data-meal-compact-name="{_e(meal_composite_key)}">{_e(m_lbl)} · {_e(m_area.split("（")[0])}</strong>
+                    <strong class="dc-name" data-meal-compact-name="{meal_comp_attr}">{_e(m_lbl)} · {_e(m_area.split("（")[0])}</strong>
                     <div class="dc-acts">
-                      <button type="button" class="dc-btn" data-peek-stop="{_e(meal_composite_key)}">展开</button>
-                      <button type="button" class="dc-btn dc-undo" data-clear-stop="{_e(meal_composite_key)}">撤销</button>
+                      <button type="button" class="dc-btn" data-peek-stop="{meal_comp_attr}">展开</button>
+                      <button type="button" class="dc-btn dc-undo" data-clear-stop="{meal_comp_attr}">撤销</button>
                     </div>
                   </div>
                   <div class="tl-card-main">
@@ -627,15 +677,15 @@ def render_day_pages(
                     <div class="stop-content">
                       <div class="stop-top">
                         <div class="stop-title-col">
-                          <h3>{_e(m_lbl)}推荐 <span class="meal-count-hint" data-meal-hint="{_e(meal_composite_key)}">{len(valid_picks)} 选 1</span></h3>
+                          <h3>{_e(m_lbl)}推荐 <span class="meal-count-hint" data-meal-hint="{meal_comp_attr}">{len(valid_picks)} 选 1</span></h3>
                           {f'<div class="stop-sub">{_e(m_area)}</div>' if m_area else ''}
                         </div>
                         <div class="stop-top-acts">
-                          {f'<button type="button" class="meal-swap-btn" data-toggle-meal-alts="{_e(meal_composite_key)}" hidden>{_ic("swap", 12)}<span>换一家（其余 {alt_count} 家）</span></button>' if alt_count > 0 else ''}
-                          <button type="button" class="stop-done-btn" data-done-stop="{_e(meal_composite_key)}" aria-pressed="false">{_ic("check", 12)}<span>已吃</span></button>
+                          {f'<button type="button" class="meal-swap-btn" data-toggle-meal-alts="{meal_comp_attr}" hidden>{_ic("swap", 12)}<span>换一家（其余 {alt_count} 家）</span></button>' if alt_count > 0 else ''}
+                          <button type="button" class="stop-done-btn" data-done-stop="{meal_comp_attr}" aria-pressed="false">{_ic("check", 12)}<span>已吃</span></button>
                         </div>
                       </div>
-                      <div class="meal-picks-list" data-meal-list="{_e(meal_composite_key)}">
+                      <div class="meal-picks-list" data-meal-list="{meal_comp_attr}">
                         {"".join(pick_rows_html)}
                       </div>
                     </div>
@@ -784,7 +834,7 @@ def render_day_pages(
             day_pager_html = f'<nav class="day-pager no-print" aria-label="逐日翻页">{prev_link}{next_link}</nav>'
 
         day_pages.append(f"""
-        <section id="day-{idx}" class="page" data-tab="itinerary" data-day="{idx}" data-day-id="{_e(day_id)}" data-date="{_e(day_date_iso)}" data-zone="{_e(day_zone)}">
+        <section id="day-{idx}" class="page" data-tab="itinerary" data-day="{idx}" data-day-id="{_html_escape(day_id, quote=True)}" data-date="{_e(day_date_iso)}" data-zone="{_e(day_zone)}">
           <header class="day-head">
             <div class="day-head-row">
               <h1>{_e_safe(day.get("city", ""))}</h1>

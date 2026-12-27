@@ -69,7 +69,7 @@ from boundary import (
     resolve_library_root,
     safe_copy_file,
 )
-from io_primitives import atomic_write_text, file_write_lock
+from io_primitives import atomic_write_bytes, atomic_write_text, file_write_lock
 
 EXPORT_CJS = Path(__file__).with_name("export.cjs")
 VERIFY_CJS = Path(__file__).with_name("verify_handbook.cjs")
@@ -119,9 +119,16 @@ def _sanitize_public_trip_view(trip: dict[str, Any]) -> dict[str, Any]:
 
     def _walk(obj: Any, key: str = "") -> Any:
         if isinstance(obj, dict):
-            return {k: (v if k in ("basemap", "overview_basemap", "_palette") else _walk(v, k)) for k, v in obj.items()}
+            # Mutate the deep-copied container in place so dict subclasses like _NormalizedStop
+            # preserve custom attributes such as `_explicit_stop_id`.
+            for k, v in list(obj.items()):
+                if k not in ("basemap", "overview_basemap", "_palette"):
+                    obj[k] = _walk(v, k)
+            return obj
         if isinstance(obj, list):
-            return [_walk(x, key) for x in obj]
+            for i, x in enumerate(obj):
+                obj[i] = _walk(x, key)
+            return obj
         if isinstance(obj, str) and obj:
             if key in _PUBLIC_URL_FIELDS and callable(scrub_url):
                 return scrub_url(obj, allow_nav_query=False)
@@ -245,6 +252,9 @@ def _resolve_handbook_html_path(
     return assert_trip_dir_output(chosen, trip_dir, allow_cache=allow_cache)
 
 
+_CARD_WIDTH, _CARD_HEIGHT, _CARD_SCALE = 1080, 1920, 1
+
+
 def rasterize(
     jobs: list[tuple[str, Path, int, int, str]],
     scratch: Path,
@@ -268,6 +278,8 @@ def rasterize(
             "kind": kind,
             "locale": locale,
         }
+        if kind == "card":
+            task["scale"] = _CARD_SCALE
         if allowed_root is not None:
             task["allowedRoot"] = str(allowed_root)
         tasks.append(task)
@@ -329,15 +341,16 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def _trusted_user_renderer_dir() -> Path:
     if sys.platform == "win32":
         raw_base = (os.environ.get("LOCALAPPDATA") or "").strip()
-        base = raw_base if (raw_base and os.path.isabs(raw_base)) else str(Path.home() / "AppData" / "Local")
+        base = os.path.abspath(raw_base) if raw_base else str(Path.home() / "AppData" / "Local")
         return Path(base) / "pockettrip" / "renderer"
     xdg = (os.environ.get("XDG_CACHE_HOME") or "").strip()
-    base_dir = Path(xdg) if (xdg and os.path.isabs(xdg)) else (Path.home() / ".cache")
+    base_dir = Path(os.path.abspath(xdg)) if xdg else (Path.home() / ".cache")
     return base_dir / "pockettrip" / "renderer"
 
 
 def _npm_install_cmd(node_exe: str | None, npm_exe: str | None, target_dir: Path) -> tuple[list[str], str]:
     """Build npm install argv safely; avoid cmd.exe .CMD caret-stripping on Windows when npm-cli.js is adjacent."""
+    pkg = "playwright-core@^1.52.0"
     base_args = ["install", "--prefix", str(target_dir), "--no-audit", "--no-fund"]
     if sys.platform == "win32" and node_exe:
         node_dir = Path(node_exe).resolve().parent
@@ -346,13 +359,26 @@ def _npm_install_cmd(node_exe: str | None, npm_exe: str | None, target_dir: Path
             Path(npm_exe).resolve().parent / "node_modules" / "npm" / "bin" / "npm-cli.js" if npm_exe else None,
         ):
             if cand is not None and cand.is_file():
-                pkg = "playwright-core@^1.52.0"
                 return [node_exe, str(cand), *base_args, pkg], pkg
-        # Fallback to npm.cmd via cmd.exe: avoid '^' which cmd.exe strips as an escape char
-        pkg = "playwright-core@1.52.0"
-        return [npm_exe or "npm", *base_args, pkg], pkg
-    pkg = "playwright-core@^1.52.0"
     return [npm_exe or "npm", *base_args, pkg], pkg
+
+
+def _npm_command_line(cmd: list[str]) -> list[str] | str:
+    # Wrap Windows .cmd/.bat shims via cmd.exe /d /s /c "..." and explicitly quote every
+    # argument (except short ASCII flags) so BOTH spaced paths AND cmd.exe metacharacters
+    # like '^' in spaceless paths (e.g. C:\Users\Ab^Cd\Crib) survive intact.
+    if sys.platform == "win32" and cmd[0].lower().endswith((".cmd", ".bat")):
+        parts: list[str] = []
+        for idx, arg in enumerate(cmd):
+            s = str(arg)
+            if idx == 0 or not re.fullmatch(r"[A-Za-z0-9._/-]+", s):
+                escaped = s.replace('"', '\\"')
+                parts.append(f'"{escaped}"')
+            else:
+                parts.append(s)
+        inner = " ".join(parts)
+        return f'cmd.exe /d /s /c "{inner}"'
+    return cmd
 
 
 def cmd_setup_renderer(args: argparse.Namespace) -> int:
@@ -362,6 +388,7 @@ def cmd_setup_renderer(args: argparse.Namespace) -> int:
     npm_exe = shutil.which("npm")
     node_exe = shutil.which("node")
     cmd, pkg_spec = _npm_install_cmd(node_exe, npm_exe, target_dir)
+    command = _npm_command_line(cmd)
     out: dict[str, Any] = {
         "stage": "setup-renderer",
         "mode": "apply" if apply else "dry-run",
@@ -369,7 +396,7 @@ def cmd_setup_renderer(args: argparse.Namespace) -> int:
         "node": node_exe,
         "npm": npm_exe,
         "package": pkg_spec,
-        "command": " ".join(cmd),
+        "command": command if isinstance(command, str) else " ".join(cmd),
         "already_installed": (target_dir / "node_modules" / "playwright-core" / "package.json").is_file(),
     }
     if not apply:
@@ -382,7 +409,7 @@ def cmd_setup_renderer(args: argparse.Namespace) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 1
     target_dir.mkdir(parents=True, exist_ok=True)
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
     out["ok"] = proc.returncode == 0
     out["returncode"] = proc.returncode
     if proc.returncode != 0:
@@ -427,7 +454,7 @@ def cmd_prepare_basemaps(args: argparse.Namespace) -> int:
 
 
 def cmd_draft(args: argparse.Namespace) -> int:
-    from gate import plan_digest, record_draft_receipt
+    from gate import other_draft_uses_map, plan_digest, record_draft_receipt
     from interactive_map import render_interactive_map
     from markdown_export import render_itinerary_markdown
     from prepare_basemaps import prepare_trip_basemaps
@@ -466,19 +493,35 @@ def cmd_draft(args: argparse.Namespace) -> int:
 
     render_locale = "en-US" if is_en_lang(pub_trip) else "zh-CN"
     proposal_markup = render_proposal(pub_trip, ctx, quotes=quotes_data if has_quotes else None)
+    map_markup = render_interactive_map(pub_trip, ctx)
+
+    def _select_and_publish_map_locked() -> Path:
+        chosen_map = map_path
+        if (
+            chosen_map.is_file()
+            and other_draft_uses_map(trip_dir, trip, chosen_map, html_only=html_only)
+            and chosen_map.read_bytes() != map_markup.encode("utf-8")
+        ):
+            mode = "html-only" if html_only else "full"
+            map_name = f"{chosen_map.stem}.{mode}.html"
+            chosen_map = assert_exact_file_target(out_dir / map_name, out_dir, map_name, allow_cache=args.allow_cache)
+        atomic_write_text(chosen_map, map_markup)
+        return chosen_map
+
     if html_only:
         prop_html_path = assert_exact_file_target(out_dir / layout["proposal_html"], out_dir, layout["proposal_html"], allow_cache=args.allow_cache)
-        atomic_write_text(prop_html_path, proposal_markup)
-        atomic_write_text(map_path, render_interactive_map(pub_trip, ctx))
-        if not args.no_markdown:
-            md_path = assert_exact_file_target(trip_dir / "itinerary.md", trip_dir, "itinerary.md", allow_cache=args.allow_cache)
-            atomic_write_text(md_path, render_itinerary_markdown(trip))
-        receipt = record_draft_receipt(
-            trip_dir,
-            trip,
-            {"proposal_html": prop_html_path, "interactive_map_html": map_path},
-            draft_mode="html-only",
-        )
+        with file_write_lock(trip_dir / ".trip.lock"):
+            atomic_write_text(prop_html_path, proposal_markup)
+            final_map_path = _select_and_publish_map_locked()
+            if not args.no_markdown:
+                md_path = assert_exact_file_target(trip_dir / "itinerary.md", trip_dir, "itinerary.md", allow_cache=args.allow_cache)
+                atomic_write_text(md_path, render_itinerary_markdown(trip))
+            receipt = record_draft_receipt(
+                trip_dir,
+                trip,
+                {"proposal_html": prop_html_path, "interactive_map_html": final_map_path},
+                draft_mode="html-only",
+            )
         print(json.dumps({
             "stage": "draft",
             "draft_mode": "html-only",
@@ -487,7 +530,7 @@ def cmd_draft(args: argparse.Namespace) -> int:
             "out_dir": str(out_dir),
             "files": {
                 "proposal_html": str(prop_html_path),
-                "interactive_map_html": str(map_path),
+                "interactive_map_html": str(final_map_path),
                 "receipt": str(receipt),
             },
             "warnings": len(rep.warnings),
@@ -502,25 +545,30 @@ def cmd_draft(args: argparse.Namespace) -> int:
     png_path = assert_exact_file_target(out_dir / layout["overview_png"], out_dir, layout["overview_png"], allow_cache=args.allow_cache)
     with tempfile.TemporaryDirectory(prefix=".travel-draft-", dir=trip_dir) as tmp:
         scratch = Path(tmp)
+        staged_pdf = scratch / layout["proposal_pdf"]
+        staged_png = scratch / layout["overview_png"]
         jobs = [
-            (proposal_markup, pdf_path, 960, 1360, "pdf"),
-            (render_overview_poster(pub_trip, ctx), png_path, 1520, 1180, "map"),
+            (proposal_markup, staged_pdf, 960, 1360, "pdf"),
+            (render_overview_poster(pub_trip, ctx), staged_png, 1520, 1180, "map"),
         ]
         rasterize(jobs, scratch, allowed_root=trip_dir, locale=render_locale)
 
-    atomic_write_text(map_path, render_interactive_map(pub_trip, ctx))
-
-    # Sync unidirectional human-readable itinerary.md (never touches notes.md or private/)
-    if not args.no_markdown:
-        md_path = assert_exact_file_target(trip_dir / "itinerary.md", trip_dir, "itinerary.md", allow_cache=args.allow_cache)
-        atomic_write_text(md_path, render_itinerary_markdown(trip))
-
-    receipt = record_draft_receipt(
-        trip_dir,
-        trip,
-        {"proposal_pdf": pdf_path, "overview_png": png_path, "interactive_map_html": map_path},
-        draft_mode="full",
-    )
+        # Publish ALL draft artifacts + receipt atomically inside the same trip lock so two
+        # concurrent same-mode drafts can never interleave proposal PDF/PNG and interactive map.
+        with file_write_lock(trip_dir / ".trip.lock"):
+            atomic_write_bytes(pdf_path, staged_pdf.read_bytes())
+            atomic_write_bytes(png_path, staged_png.read_bytes())
+            map_path = _select_and_publish_map_locked()
+            # Sync unidirectional human-readable itinerary.md (never touches notes.md or private/)
+            if not args.no_markdown:
+                md_path = assert_exact_file_target(trip_dir / "itinerary.md", trip_dir, "itinerary.md", allow_cache=args.allow_cache)
+                atomic_write_text(md_path, render_itinerary_markdown(trip))
+            receipt = record_draft_receipt(
+                trip_dir,
+                trip,
+                {"proposal_pdf": pdf_path, "overview_png": png_path, "interactive_map_html": map_path},
+                draft_mode="full",
+            )
     print(json.dumps({
         "stage": "draft",
         "layout": layout["mode"],
@@ -1002,7 +1050,10 @@ def prune_orphan_basemaps(
 
 def cmd_cache_prune(args: argparse.Namespace) -> int:
     apply = _exclusive_mode(args)
-    resolved = assert_trip_file(args.trip, allow_cache=args.allow_cache)
+    trip_path = Path(args.trip)
+    if getattr(args, "prune_basemaps", False) and _is_symlink_or_junction(trip_path.parent):
+        trip_path = real_path(trip_path.parent) / trip_path.name
+    resolved = assert_trip_file(trip_path, allow_cache=args.allow_cache)
     trip_dir = resolved.parent
     res = prune_render_cache(
         trip_dir,
@@ -1025,13 +1076,12 @@ def cmd_final(args: argparse.Namespace) -> int:
         DEFAULT_REQUIRED_ROLES,
         HTML_ONLY_DRAFT_ROLES,
         build_manifest_path,
-        day_render_digest,
+        check_draft_receipt,
         freeze_source_digest,
         plan_digest,
         record_build_manifest,
         record_confirmation,
         render_params_from,
-        verify_draft_receipt,
     )
     from handbook import render_handbook
     from markdown_export import render_itinerary_markdown
@@ -1064,19 +1114,11 @@ def cmd_final(args: argparse.Namespace) -> int:
         return 2
 
     trip_dir = resolved.parent
-    matched_roles = DEFAULT_REQUIRED_ROLES
-    ok, reason, draft_receipt = verify_draft_receipt(trip_dir, trip, selected_option=args.option or "")
-    if not ok and html_only:
-        ok_ho, reason_ho, rec_ho = verify_draft_receipt(
-            trip_dir,
-            trip,
-            required_roles=HTML_ONLY_DRAFT_ROLES,
-            selected_option=args.option or "",
-            allow_v2_upgrade=False,
-        )
-        if ok_ho:
-            ok, reason, draft_receipt = ok_ho, reason_ho, rec_ho
-            matched_roles = HTML_ONLY_DRAFT_ROLES
+    ok, reason, draft_receipt = check_draft_receipt(
+        trip_dir, trip, html_only=html_only, selected_option=args.option or "", allow_upgrade=True
+    )
+    from_html_draft = (draft_receipt or {}).get("draft_mode") == "html-only"
+    matched_roles = HTML_ONLY_DRAFT_ROLES if from_html_draft else DEFAULT_REQUIRED_ROLES
     if not ok:
         print(f"门禁阻断：{reason}", file=sys.stderr)
         return 4
@@ -1195,8 +1237,10 @@ def cmd_final(args: argparse.Namespace) -> int:
             except OSError:
                 pass
 
+        from stop_policy import is_en_lang
+
+        render_locale = "en-US" if is_en_lang(pub_trip) else "zh-CN"
         for d_idx, day in enumerate(pub_trip.get("days") or [], 1):
-            d_hash = day_render_digest(pub_trip, day, d_idx)
             day_tag = safe_name(str(day.get("date") or f"D{d_idx}"))
             city_tag = safe_name(str(day.get("city") or f"Day{d_idx}"))
 
@@ -1248,7 +1292,9 @@ def cmd_final(args: argparse.Namespace) -> int:
                         else f"{d_idx:02d}_{day_tag}_{city_tag}_{e_idx:02d}.png"
                     )
                     target = assert_exact_file_target(exec_dir / fname, exec_dir, fname, allow_cache=args.allow_cache)
-                    cached = cache_dir / f"exec-{d_hash}-{e_idx:02d}.png"
+                    card_input = f"{_CARD_WIDTH}x{_CARD_HEIGHT}@{_CARD_SCALE}\n{render_locale}\n{markup}"
+                    card_hash = hashlib.sha256(card_input.encode("utf-8")).hexdigest()[:24]
+                    cached = cache_dir / f"exec-{card_hash}.png"
                     active_cache_names.append(cached.name)
                     exec_png_map[(d_idx, e_idx)] = target
                     expected_exec_names.add(fname)
@@ -1256,7 +1302,7 @@ def cmd_final(args: argparse.Namespace) -> int:
                     if cached.is_file() and not _is_symlink_or_junction(cached) and not args.no_cache:
                         safe_copy_file(cached, target, parent_dir=exec_dir, allow_cache=args.allow_cache)
                     else:
-                        jobs.append((markup, target, 1080, 1920, "card"))
+                        jobs.append((markup, target, _CARD_WIDTH, _CARD_HEIGHT, "card"))
                         cache_copies.append((target, cached))
 
         shopping_mk = render_shopping_poster(pub_trip, ctx)
@@ -1292,9 +1338,6 @@ def cmd_final(args: argparse.Namespace) -> int:
 
         if jobs:
             with tempfile.TemporaryDirectory(prefix=".travel-final-", dir=trip_dir) as tmp:
-                from stop_policy import is_en_lang
-
-                render_locale = "en-US" if is_en_lang(pub_trip) else "zh-CN"
                 rasterize(jobs, Path(tmp), allowed_root=trip_dir, locale=render_locale)
             for src, dst in cache_copies:
                 if src.is_file():
@@ -1404,6 +1447,7 @@ def cmd_final(args: argparse.Namespace) -> int:
         manifest_files["exec_cards"] = [exec_png_map[k] for k in sorted(exec_png_map)]
     rparams = render_params_from(trip, source_trip={"art_tier": src_art, "revision": src_rev})
     rparams["render_mode"] = "html-only" if html_only else "full"
+    rparams["draft_mode"] = "html-only" if from_html_draft else "full"
     rparams["layout"] = layout["mode"]
     rparams["embed_posters"] = embed_posters
     carried_owned: dict[str, dict[str, Any]] | None = None
@@ -1442,6 +1486,8 @@ def cmd_final(args: argparse.Namespace) -> int:
         "rendered_new_pngs": len(jobs),
         "files": files_out,
     }
+    if from_html_draft and not html_only:
+        result_obj["upgraded_from_html_only_draft"] = True
     if prune_info is not None:
         result_obj["cache_prune"] = {
             "deleted_count": prune_info["deleted_count"],
@@ -1546,6 +1592,99 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if src_pre_errs:
         manifest_info["source_errors"] = src_pre_errs
     if not pre_ok or src_pre_errs:
+        # Preserve intact historical v3 OR v2 verify receipts when an un-upgraded legacy trip hits v4 pre-check
+        # (including when --html points to a wrong file: validate against the manifest's own bound handbook!).
+        preserve_legacy_ver: int | None = None
+        v_rec_path = None
+        if not pre_ok and not src_pre_errs and manifest_path.is_file():
+            try:
+                from boundary import is_within
+                from gate import (
+                    LEGACY_DIGEST_VERSION,
+                    V3_DIGEST_VERSION,
+                    check_v2_upgrade,
+                    verify_persisted_verify_receipt,
+                    verify_receipt_path,
+                )
+                from schema_model import normalize_trip
+
+                m_raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+                m_ver_raw = m_raw.get("digest_version") if isinstance(m_raw, dict) else None
+                cand_ver = (
+                    V3_DIGEST_VERSION
+                    if m_ver_raw == V3_DIGEST_VERSION
+                    else LEGACY_DIGEST_VERSION
+                    if m_ver_raw in (None, LEGACY_DIGEST_VERSION)
+                    else None
+                )
+                if isinstance(m_raw, dict) and cand_ver is not None:
+                    files_map = m_raw.get("files") if isinstance(m_raw.get("files"), dict) else {}
+                    hb_entry = files_map.get("handbook_html") if isinstance(files_map.get("handbook_html"), dict) else {}
+                    bound_rel = str(hb_entry.get("path") or "").strip()
+                    bound_html = (trip_dir / bound_rel).resolve() if bound_rel else handbook_path
+                    if is_within(bound_html, trip_dir) and bound_html.is_file():
+                        leg_raw = json.loads(resolved.read_text(encoding="utf-8-sig"))
+                        leg_trip = normalize_trip(leg_raw) if isinstance(leg_raw, dict) else {}
+                        leg_ok, _, _ = verify_build_manifest_match(
+                            manifest_path,
+                            bound_html,
+                            trip=leg_trip,
+                            source_path=resolved,
+                            expected_digest_version=cand_ver,
+                        )
+                        v_rec_path = verify_receipt_path(trip_dir, "full")
+                        if leg_ok and v_rec_path.is_file():
+                            vr_ok, _, _ = verify_persisted_verify_receipt(
+                                trip_dir,
+                                leg_trip,
+                                manifest_path,
+                                bound_html,
+                                v_rec_path,
+                                expected_variant="full",
+                                expected_digest_version=cand_ver,
+                            )
+                            if vr_ok:
+                                preserve_legacy_ver = cand_ver
+                        if preserve_legacy_ver is None and cand_ver == LEGACY_DIGEST_VERSION and v_rec_path.is_file():
+                            up_trip = leg_trip
+                            if any(
+                                isinstance(d, dict) and isinstance(d.get("basemap"), str) and d.get("basemap").strip()
+                                for d in (leg_trip.get("days") or [])
+                            ):
+                                try:
+                                    from schema_model import load_trip_with_context
+
+                                    up_trip, _, _ = load_trip_with_context(resolved, allow_cache=args.allow_cache)
+                                except Exception:
+                                    up_trip = leg_trip
+                            ok_v2, _, _ = check_v2_upgrade(trip_dir, up_trip)
+                            if not ok_v2 and up_trip is not leg_trip:
+                                ok_v2, _, _ = check_v2_upgrade(trip_dir, leg_trip)
+                            if ok_v2:
+                                preserve_legacy_ver = LEGACY_DIGEST_VERSION
+            except (OSError, ValueError, KeyError):
+                preserve_legacy_ver = None
+
+        if preserve_legacy_ver is not None and v_rec_path is not None:
+            ver_label = f"v{preserve_legacy_ver}"
+            fail_code = "HISTORICAL_V3_UPGRADE_REQUIRED" if preserve_legacy_ver == V3_DIGEST_VERSION else "HISTORICAL_V2_UPGRADE_REQUIRED"
+            print(
+                f"提示：检测到完好的历史 {ver_label} 定稿与验收回执（已保护原回执未覆盖）；如需升级为 v4 重新验收，请先运行 final --confirmed。",
+                file=sys.stderr,
+            )
+            print(json.dumps({
+                "ok": False,
+                "stage": "verify",
+                "historical_v3_preserved": preserve_legacy_ver == V3_DIGEST_VERSION,
+                "historical_legacy_preserved": True,
+                "historical_digest_version": preserve_legacy_ver,
+                "build_manifest": manifest_info,
+                "verify_receipt": v_rec_path.relative_to(trip_dir).as_posix(),
+                "failures": [fail_code],
+                "hint": f"原 {ver_label} 验收回执已保留未覆盖；执行 final --confirmed 升级至 v4 后再运行 verify。",
+            }, ensure_ascii=False, indent=2))
+            return 5
+
         receipt = record_verify_receipt(
             trip_dir,
             manifest_path,
@@ -1877,6 +2016,8 @@ def _compact_home_brief(out: dict[str, Any]) -> dict[str, Any]:
     for key in ("stage", "mode", "trip", "pack", "ok", "status", "operation_id", "trip_id", "hint"):
         if key in out and out[key] not in (None, ""):
             brief[key] = out[key]
+    brief["field_notes_count"] = out.get("field_notes_count", 0)
+    brief["unmatched_field_notes"] = out.get("unmatched_field_notes", [])
     for key in ("counts", "unmatched_entities", "warnings", "errors", "recovered"):
         if out.get(key) not in (None, "", []):
             brief[key] = out[key]
@@ -2910,8 +3051,31 @@ def cmd_home(args: argparse.Namespace) -> int:
 # v5.1 ergonomics: init, status, inspect, serve (all lazy-imported, boundary-guarded)
 # ---------------------------------------------------------------------------
 
-_SAFE_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_RESERVED_SLUGS = frozenset({"private", "tickets", "passports", ".review", ".render-cache", "library"})
+_INVALID_SLUG_RE = re.compile(r'\.\.|[/\\\x00-\x1f\x7f-\x9f<>:"|?*]')
+_DEVICE_SLUG_RE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]) *(?:\.|$)", re.IGNORECASE)
+_SENSITIVE_TRIP_SLUGS = frozenset({"private", "tickets", "passports"})
+
+
+_PS_SINGLE_QUOTES = ("'", "\u2018", "\u2019", "\u201a", "\u201b")
+_PS_SMART_QUOTES = "\u2018\u2019\u201a\u201b\u201c\u201d\u201e"
+
+
+def _quote_cli_arg(arg: str, *, shell: str | None = None) -> str:
+    """Safely quote CLI path arguments using literal shell quoting (no `$VAR`, backtick, or smart-quote hazards)."""
+    import shlex
+
+    s = str(arg or "")
+    target = (shell or ("powershell" if os.name == "nt" else "posix")).strip().lower()
+    if not s:
+        return "''"
+    if any(ch.isspace() or ch in '&|<>^()$`"\';~#%{}[]' + _PS_SMART_QUOTES for ch in s):
+        if target in ("powershell", "pwsh", "ps"):
+            escaped = s
+            for q in _PS_SINGLE_QUOTES:
+                escaped = escaped.replace(q, q + q)
+            return "'" + escaped + "'"
+        return shlex.quote(s)
+    return s
 
 
 def _build_scaffold_trip(
@@ -2938,8 +3102,10 @@ def _build_scaffold_trip(
 
     days: list[dict[str, Any]] = []
     for i in range(1, days_count + 1):
-        lat_base = 35.0116 if region != "mainland" else 31.2304
-        lon_base = 135.7681 if region != "mainland" else 121.4737
+        # Reuse the original month of placeholder locations so long trips stay in the same city.
+        offset = (i - 1) % 30
+        lat_base = (35.0116 if region != "mainland" else 31.2304) + offset * 0.008
+        lon_base = (135.7681 if region != "mainland" else 121.4737) + offset * 0.006
         stops: list[dict[str, Any]] = [
             {
                 "stop_id": f"d{i}-s01",
@@ -2947,8 +3113,8 @@ def _build_scaffold_trip(
                 "local": f"{dest} Central Station" if is_en else f"{dest} 中心站",
                 "start": "09:00",
                 "end": "11:00",
-                "lat": round(lat_base + (i - 1) * 0.008, 5),
-                "lon": round(lon_base + (i - 1) * 0.006, 5),
+                "lat": round(lat_base, 5),
+                "lon": round(lon_base, 5),
                 "subtitle": "Starter anchor stop — replace with your actual place and coordinates" if is_en else "示例起始锚点 — 请替换为实际景点与坐标",
                 "action": "Verify opening hours before departing." if is_en else "出发前核实当日开放时间与入口。",
             },
@@ -2958,8 +3124,8 @@ def _build_scaffold_trip(
                 "local": f"{dest} Historic District" if is_en else f"{dest} 老城区步行街",
                 "start": "13:30",
                 "end": "16:30",
-                "lat": round(lat_base + (i - 1) * 0.008 + 0.0045, 5),
-                "lon": round(lon_base + (i - 1) * 0.006 + 0.0052, 5),
+                "lat": round(lat_base + 0.0045, 5),
+                "lon": round(lon_base + 0.0052, 5),
                 "subtitle": "Walkable afternoon neighborhood" if is_en else "步行串联的午后片区",
                 "action": "Keep pace flexible; swap to indoor option if raining." if is_en else "节奏可弹性放缓，遇雨切换室内备选。",
                 "leg": {
@@ -2976,8 +3142,8 @@ def _build_scaffold_trip(
                 "local": f"{dest} Observatory" if is_en else f"{dest} 展望台",
                 "start": "17:30",
                 "end": "19:00",
-                "lat": round(lat_base + (i - 1) * 0.008 + 0.0075, 5),
-                "lon": round(lon_base + (i - 1) * 0.006 + 0.0091, 5),
+                "lat": round(lat_base + 0.0075, 5),
+                "lon": round(lon_base + 0.0091, 5),
                 "optional": True,
                 "reason": "Skip directly to dinner if tired or overcast" if is_en else "体力不足或阴雨时可直接跳过回城吃晚饭",
                 "subtitle": "Optional golden-hour add-on" if is_en else "可选日落加餐站",
@@ -3076,9 +3242,22 @@ def cmd_init(args: argparse.Namespace) -> int:
     from validator import validate_trip
 
     apply = _exclusive_mode(args)
-    slug = str(args.slug or "").strip()
-    if not slug or not _SAFE_SLUG_RE.match(slug) or ".." in slug or slug.lower() in _RESERVED_SLUGS or len(Path(slug).parts) != 1:
-        print(f"错误：非法行程目录名 {slug!r}（仅允许字母/数字/._-，且不能为保留名称或路径分隔）。", file=sys.stderr)
+    raw_slug = str(args.slug or "")
+    slug = raw_slug.strip()
+    is_win_device = (os.name == "nt") and bool(_DEVICE_SLUG_RE.match(slug))
+    bad_parts = (not slug) or slug in (".", "..") or (len(Path(slug).parts) != 1)
+    if (
+        bad_parts
+        or _INVALID_SLUG_RE.search(slug)
+        or is_win_device
+        or slug.lower() in _SENSITIVE_TRIP_SLUGS
+    ):
+        print(
+            f"错误：非法行程目录名 {slug!r}（不能为空、使用 . / ..、包含路径分隔符或特殊字符、使用敏感保留目录名"
+            + ("或 Windows 设备名" if os.name == "nt" else "")
+            + "）。",
+            file=sys.stderr,
+        )
         return 2
     if getattr(args, "interactive", False) and sys.stdin.isatty():
         def _ask(prompt_txt: str, default: str) -> str:
@@ -3102,8 +3281,8 @@ def cmd_init(args: argparse.Namespace) -> int:
             if args.template not in ("minimal", "standard"):
                 args.template = "minimal"
             default_days = str(args.days or (1 if args.template == "minimal" else 3))
-            d_raw = _ask("Trip days (1-30)", default_days)
-            if d_raw.isdigit() and 1 <= int(d_raw) <= 30:
+            d_raw = _ask("Trip days (at least 1)", default_days)
+            if d_raw.isdecimal() and int(d_raw) >= 1:
                 args.days = int(d_raw)
             else:
                 print(f"提示：无效天数 {d_raw!r}，将使用默认值 {default_days}。", file=sys.stderr)
@@ -3116,8 +3295,8 @@ def cmd_init(args: argparse.Namespace) -> int:
             return 130
 
     days_count = int((1 if args.template == "minimal" else 3) if args.days is None else args.days)
-    if days_count < 1 or days_count > 30:
-        print("错误：--days 必须在 1–30 之间。", file=sys.stderr)
+    if days_count < 1:
+        print("错误：--days 必须至少为 1。", file=sys.stderr)
         return 2
     sub_root_name = ".travel-cache" if args.allow_cache else "trips"
     allowed_root = CACHE_ROOT if args.allow_cache else TRIPS_ROOT
@@ -3171,6 +3350,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     raw_base_root.mkdir(parents=True, exist_ok=True)
     if _is_symlink_or_junction(raw_base_root) or real_path(raw_base_root) != real_path(allowed_root):
         raise BoundaryError(f"安全拦截：{sub_root_name}/ 路径校验失败。")
+    if raw_trip_dir.parent != raw_base_root:
+        raise BoundaryError(f"安全拦截：行程目录 {slug} 必须严格位于 {sub_root_name}/{slug}。")
     raw_trip_dir.mkdir(parents=True, exist_ok=True)
     assert_no_link_ancestors(raw_trip_dir, stop_at=RAW_PROJECT_ROOT)
     if _is_symlink_or_junction(raw_trip_dir) or real_path(raw_trip_dir).parent != real_path(raw_base_root):
@@ -3184,7 +3365,7 @@ def cmd_init(args: argparse.Namespace) -> int:
             return 2
         atomic_write_text(safe_target, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
     out["created"] = True
-    out["next_command"] = f"validate {out['target']}"
+    out["next_command"] = f"validate {_quote_cli_arg(out['target'])}"
     _print_json(out, brief=bool(getattr(args, "brief", False)))
     return 0
 
@@ -3192,43 +3373,29 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_status(args: argparse.Namespace) -> int:
     """Read-only workflow state machine inspector: validate -> draft -> final -> verify -> next_action."""
     from gate import (
-        HTML_ONLY_DRAFT_ROLES,
+        DIGEST_VERSION,
+        V3_DIGEST_VERSION,
+        _valid_plan_digests,
         build_manifest_path,
+        check_draft_receipt,
+        check_legacy_upgrade_eligibility,
         check_source_against_manifest,
-        check_v2_upgrade,
-        check_v3_upgrade,
         plan_digest,
         verify_build_manifest_match,
-        verify_draft_receipt,
         verify_persisted_verify_receipt,
         verify_receipt_path,
     )
-    from schema_model import load_trip_with_context
+    from schema_model import normalize_trip
     from validator import validate_trip
 
-    trip, _, resolved = load_trip_with_context(args.trip, allow_cache=args.allow_cache)
+    # Status inspects metadata/manifests/receipts without expanding external render assets so
+    # an intact historical v3 handbook remains `ready` even if optional basemap JSON was removed.
+    resolved = assert_trip_file(args.trip, allow_cache=args.allow_cache)
+    raw_trip = json.loads(resolved.read_text(encoding="utf-8-sig"))
+    trip = normalize_trip(raw_trip)
     trip_dir = resolved.parent
     rep = validate_trip(trip, trip_dir=trip_dir)
     dig = plan_digest(trip)
-
-    # Strictly read-only draft check (allow_v2_upgrade=False guarantees zero disk writes!)
-    draft_ok, draft_reason, draft_rec = verify_draft_receipt(trip_dir, trip, allow_v2_upgrade=False)
-    if not draft_ok:
-        ok_ho, _, rec_ho = verify_draft_receipt(
-            trip_dir,
-            trip,
-            required_roles=HTML_ONLY_DRAFT_ROLES,
-            allow_v2_upgrade=False,
-        )
-        if ok_ho:
-            draft_ok, draft_reason, draft_rec = ok_ho, "OK (html-only draft)", rec_ho
-    v3_up_ok = False
-    v2_up_ok = False
-    if not draft_ok:
-        v3_up_ok, _, _ = check_v3_upgrade(trip_dir, trip)
-        if not v3_up_ok:
-            v2_up_ok, _, _ = check_v2_upgrade(trip_dir, trip)
-    confirmed = bool(isinstance(draft_rec, dict) and isinstance(draft_rec.get("confirmation"), dict) and draft_rec["confirmation"].get("confirmed_at"))
 
     m_path = build_manifest_path(trip_dir, "full")
     manifest_present = m_path.is_file() and not _is_symlink_or_junction(m_path)
@@ -3238,19 +3405,26 @@ def cmd_status(args: argparse.Namespace) -> int:
     html_matched = False
     source_errors: list[str] = []
     manifest_plan_match = False
+    digest_version = DIGEST_VERSION
     render_mode = ""
+    draft_mode = ""
     if manifest_present:
         try:
             parsed_m = json.loads(m_path.read_text(encoding="utf-8-sig"))
             if isinstance(parsed_m, dict):
                 manifest_data = parsed_m
-                manifest_plan_match = str(manifest_data.get("plan_digest") or "") == dig
+                if manifest_data.get("digest_version") == V3_DIGEST_VERSION:
+                    digest_version = V3_DIGEST_VERSION
+                manifest_plan_match = str(manifest_data.get("plan_digest") or "") in _valid_plan_digests(trip, digest_version)
                 rparams = manifest_data.get("render_params") if isinstance(manifest_data.get("render_params"), dict) else {}
                 render_mode = str(rparams.get("render_mode") or "full")
+                draft_mode = str(rparams.get("draft_mode") or render_mode)
         except Exception:
             manifest_data = {}
         if handbook_exists:
-            html_matched, _, _ = verify_build_manifest_match(m_path, handbook_path, trip=trip)
+            html_matched, _, _ = verify_build_manifest_match(
+                m_path, handbook_path, trip=trip, expected_digest_version=digest_version
+            )
         source_errors = check_source_against_manifest(resolved, m_path)
     source_changed = bool(manifest_present and source_errors)
     final_current = bool(manifest_present and handbook_exists and html_matched and not source_errors and manifest_plan_match)
@@ -3267,6 +3441,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             handbook_path,
             v_path,
             expected_variant="full",
+            expected_digest_version=digest_version,
         )
         verify_current = bool(final_current and v_ok)
         if isinstance(vdata, dict):
@@ -3283,24 +3458,54 @@ def cmd_status(args: argparse.Namespace) -> int:
             verify_meta["current"] = False
             verify_meta["reason"] = v_reason
 
+    # A verified historical handbook stays usable independently of draft retention.
+    historical_verified = digest_version == V3_DIGEST_VERSION and verify_current
+    draft_ok, draft_reason, draft_rec = check_draft_receipt(
+        trip_dir, trip, html_only=final_current and draft_mode == "html-only"
+    )
+    v3_up_ok = False
+    v2_up_ok = False
+    if not draft_ok:
+        upgrade_trip = trip
+        if any(
+            isinstance(d, dict) and isinstance(d.get("basemap"), str) and d.get("basemap").strip()
+            for d in (trip.get("days") or [])
+        ):
+            try:
+                from schema_model import load_trip_with_context
+
+                upgrade_trip, _, _ = load_trip_with_context(resolved, allow_cache=args.allow_cache)
+            except Exception:
+                upgrade_trip = trip
+        up_ok, _, up_ver = check_legacy_upgrade_eligibility(trip_dir, upgrade_trip)
+        if not up_ok and upgrade_trip is not trip:
+            up_ok, _, up_ver = check_legacy_upgrade_eligibility(trip_dir, trip)
+        v3_up_ok = bool(up_ok and up_ver == V3_DIGEST_VERSION)
+        v2_up_ok = bool(up_ok and up_ver != V3_DIGEST_VERSION)
+    confirmed = bool(isinstance(draft_rec, dict) and isinstance(draft_rec.get("confirmation"), dict) and draft_rec["confirmation"].get("confirmed_at"))
+
     rel_trip = _rel_to_base(resolved, PROJECT_ROOT)
+    quoted_rel_trip = _quote_cli_arg(rel_trip)
     draft_is_html_only = bool(isinstance(draft_rec, dict) and draft_rec.get("draft_mode") == "html-only")
     final_flag_suffix = " --html-only" if draft_is_html_only else ""
     if not rep.ok:
         next_action = "fix_validation_errors"
-        next_command = f"validate {rel_trip}"
+        next_command = f"validate {quoted_rel_trip}"
+    elif historical_verified:
+        next_action = "ready"
+        next_command = ""
     elif not draft_ok and not (v3_up_ok or v2_up_ok):
         next_action = "run_draft"
-        next_command = f"draft {rel_trip}"
+        next_command = f"draft {quoted_rel_trip}"
     elif not (draft_ok and confirmed):
         next_action = "run_final" if (v3_up_ok or v2_up_ok) else "confirm_and_run_final"
-        next_command = f"final {rel_trip} --confirmed{final_flag_suffix}"
-    elif not final_current:
+        next_command = f"final {quoted_rel_trip} --confirmed{final_flag_suffix}"
+    elif not final_current or digest_version == V3_DIGEST_VERSION:
         next_action = "run_final"
-        next_command = f"final {rel_trip} --confirmed{final_flag_suffix}"
+        next_command = f"final {quoted_rel_trip} --confirmed{final_flag_suffix}"
     elif not verify_current:
         next_action = "run_verify"
-        next_command = f"verify {rel_trip}"
+        next_command = f"verify {quoted_rel_trip}"
     else:
         next_action = "ready"
         next_command = ""
@@ -3321,7 +3526,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             "valid": draft_ok,
             "confirmed": confirmed,
             "upgradable_from_legacy": bool(v3_up_ok or v2_up_ok),
-            "reason": "" if draft_ok else draft_reason,
+            "reason": "" if draft_ok or historical_verified else draft_reason,
         },
         "final": {
             "manifest_present": manifest_present,
@@ -3336,7 +3541,17 @@ def cmd_status(args: argparse.Namespace) -> int:
         "verify": verify_meta,
         "next_action": next_action,
         "next_command": next_command,
+        "historical_verified": historical_verified,
     }
+    if historical_verified:
+        out.update({
+            "historical_digest_version": digest_version,
+            "upgrade_available": True,
+            "hint": (
+                "历史 v3 定稿与验收完好可用，按需可执行 final 升级至 v4。"
+                if draft_ok or v3_up_ok else "历史 v3 定稿与验收完好可用。如需升级至 v4，请先重新审阅初稿，再执行 final。"
+            ),
+        })
     _print_json(out, brief=bool(getattr(args, "brief", False)))
     return 0
 
@@ -3541,7 +3756,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sr.add_argument("--apply", action="store_true", help="执行 npm install 将 playwright-core 安装至用户级缓存目录")
 
     p_init = sub.add_parser("init", help="创建可立即校验的 trips/<slug>/trip.json 起步骨架（默认预览，加 --apply 落盘）")
-    p_init.add_argument("slug", help="新行程目录名（如 2026-10-kyoto，仅允许字母/数字/._-）")
+    p_init.add_argument("slug", help="新行程目录名（如 2026-10-京都，支持 Unicode）")
     p_init.add_argument("--template", choices=["minimal", "standard"], default="minimal", help="minimal=1天2站极简骨架 / standard=含备选站与选餐骨架")
     p_init.add_argument("--interactive", action="store_true", help="交互式问答引导填写目的地、语言、天数与输出布局")
     p_init.add_argument("--lang", choices=["en", "zh"], default="zh", help="行程语言（en / zh）")
@@ -3611,7 +3826,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fn.add_argument("--art-tier", choices=["fast", "curated", "deluxe"], default=None)
     p_fn.add_argument("--layout", choices=["zh", "portable"], default=None, help="输出目录布局（默认取 trip.json output_layout 或 zh）")
     p_fn.add_argument("--html-only", action="store_true", help="纯 Python 快速定稿：仅输出单文件离线 HTML（内置 SVG 路线图，零 Node/Playwright/Chrome 依赖）")
-    p_fn.add_argument("--embed-posters", choices=["both", "map-only", "svg-only"], default="both", help="单文件 HTML 内嵌手绘海报策略：both=默认同时内嵌纯地图+完整长图 / map-only=仅嵌纯地图瘦身约45% / svg-only=仅用轻量化SVG（独立PNG海报仍保留在目录）")
+    p_fn.add_argument("--embed-posters", choices=["both", "map-only", "svg-only"], default="both", help="单文件 HTML 内嵌手绘海报策略：both=默认同时内嵌纯地图+完整长图 / map-only=仅嵌纯地图，瘦身约 30%–45%，视海报数量而定 / svg-only=仅用轻量化SVG（独立PNG海报仍保留在目录）")
     p_fn.add_argument("--out", type=Path)
     p_fn.add_argument("--no-cache", action="store_true")
     p_fn.add_argument("--with-bookings-pdf", action="store_true", help="按需额外导出独立《提前预约与购买清单.pdf》（默认关闭，HTML 内已自带预约清单与打印样式）")

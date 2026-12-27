@@ -8,6 +8,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import re
+import struct
 from typing import Any
 
 import PIL
@@ -640,11 +641,15 @@ def poster_data_uri(
     write_cache: bool = True,
 ) -> tuple[str, int, int]:
     """Encode a poster PNG to WebP data URI with optional content-addressed disk cache."""
+    w, h = 1280, 1600
+    got_dims = False
+    src_bytes: bytes | None = None
     try:
         src_bytes = path.read_bytes()
         src_sha = hashlib.sha256(src_bytes).hexdigest()
         with Image.open(BytesIO(src_bytes)) as im:
             w, h = int(im.size[0]), int(im.size[1])
+            got_dims = True
             key = webp_cache_key(src_sha, "full", w, h, quality=86, method=4)
             cached = _read_cached_webp(trip_dir, key, allow_cache=allow_cache)
             if cached is not None:
@@ -658,7 +663,12 @@ def poster_data_uri(
     except BoundaryError:
         raise
     except Exception:
-        return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii"), 1280, 1600
+        raw = src_bytes if src_bytes is not None else path.read_bytes()
+        if not got_dims and raw[:8] == b"\x89PNG\r\n\x1a\n" and len(raw) >= 24:
+            ihdr_w, ihdr_h = struct.unpack(">II", raw[16:24])
+            if ihdr_w > 0 and ihdr_h > 0:
+                w, h = int(ihdr_w), int(ihdr_h)
+        return "data:image/png;base64," + base64.b64encode(raw).decode("ascii"), w, h
 
 
 def poster_thumb_uri(

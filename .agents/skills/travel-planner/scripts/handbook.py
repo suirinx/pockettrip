@@ -532,6 +532,38 @@ def render_handbook(
     solo_tools_html = _solo_tools_dialog(tax_fx)
     data_rev = trip.get("data_revision") if type(trip.get("data_revision")) is int else 1
 
+    # Public-safe opaque flight token mapping across explicit legacy_trip_ids so renamed trips
+    # preserve flown-flight confirmations without exposing raw flight IDs.
+    from stop_policy import safe_public_entity_token
+
+    legacy_flight_id_map: dict[str, str] = {}
+    legacy_tids_for_flt = list(
+        dict.fromkeys(
+            [
+                *pub_legacy_ids,
+                *ident.legacy_ids,
+                *([ident.trip_id] if ident.trip_id and ident.trip_id != pub_trip_id else []),
+            ]
+        )
+    )
+    if legacy_tids_for_flt:
+        ambiguous_old_fids: set[str] = set()
+        for f_idx, flt in enumerate(trip.get("flights") or [], 1):
+            if not isinstance(flt, dict):
+                continue
+            raw_fid = str(flt.get("flight_id") or flt.get("id") or f"flt-{f_idx:02d}").strip()
+            cur_pub_fid = safe_public_entity_token(pub_trip_id, raw_fid, fallback=f"flt-{f_idx:02d}", prefix="flt")
+            for ltid in legacy_tids_for_flt:
+                old_pub_fid = safe_public_entity_token(ltid, raw_fid, fallback=f"flt-{f_idx:02d}", prefix="flt")
+                if not old_pub_fid or old_pub_fid == cur_pub_fid:
+                    continue
+                if old_pub_fid in legacy_flight_id_map and legacy_flight_id_map[old_pub_fid] != cur_pub_fid:
+                    ambiguous_old_fids.add(old_pub_fid)
+                else:
+                    legacy_flight_id_map[old_pub_fid] = cur_pub_fid
+        for amb in ambiguous_old_fids:
+            legacy_flight_id_map.pop(amb, None)
+
     app_lang = str(trip.get("lang") or "zh").strip() or "zh"
     app_payload: dict[str, Any] = {
         "lang": app_lang,
@@ -549,6 +581,8 @@ def render_handbook(
         "tax_fx": tax_fx,
         "solo_ledger": solo_meta,
     }
+    if legacy_flight_id_map:
+        app_payload["legacy_flight_id_map"] = legacy_flight_id_map
     if luggage_payload is not None:
         app_payload["luggage"] = luggage_payload
     if bypass_by_stop:

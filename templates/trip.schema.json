@@ -63,15 +63,7 @@
     },
     "theme": {
       "type": "string",
-      "enum": [
-        "",
-        "editorial",
-        "tokyo-autumn",
-        "kyoto-moss",
-        "coastal-azure",
-        "europe-stone",
-        "china-ink"
-      ]
+      "description": "Palette ID from assets/theme-palettes.json (case-insensitive). Empty or unknown values select a palette automatically."
     },
     "art_tier": {
       "type": "string",
@@ -85,7 +77,7 @@
     },
     "home_zone": {
       "type": "string",
-      "description": "Optional traveler home IANA timezone (e.g. Asia/Shanghai)"
+      "description": "Optional home timezone as an IANA name, fixed UTC offset, or IATA airport code."
     },
     "emergency": {
       "type": "object",

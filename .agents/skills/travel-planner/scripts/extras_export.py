@@ -28,6 +28,7 @@ from time_calc import (
     parse_booking_deadline,
     parse_iso_date,
     parse_local_datetime,
+    resolve_booking_deadline_raw,
     resolve_stop_window,
     resolve_tz_info,
     shift_datetime_utc,
@@ -216,7 +217,7 @@ def export_ics(trip: dict[str, Any], target: Path) -> Path:
                 booking_active_by_id[k] = is_active
         if not is_active:
             continue
-        raw_ab = str(bk.get("action_by") or bk.get("deadline") or "").strip()
+        _, _, raw_ab = resolve_booking_deadline_raw(bk)
         if not raw_ab or is_tbd_date(raw_ab):
             continue
         bid = str(bk.get("id") or bk.get("booking_id") or f"bk-{b_idx:02d}")

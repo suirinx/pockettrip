@@ -91,6 +91,10 @@ _SAFE_INTERNAL_ID_RE = re.compile(
 )
 _LONG_DIGITS_RE = re.compile(r"\d{5,}")
 _AIRLINE_TICKET_RE = re.compile(r"\b\d{3}-\d{8,12}\b")
+_SAFE_TRIP_ASCII_ID_RE = re.compile(_SAFE_INTERNAL_ID_RE.pattern, re.ASCII)
+_GENERATED_TRP_HEX_ASCII_RE = re.compile(_GENERATED_TRP_HEX_RE.pattern, re.ASCII)
+_LONG_DIGITS_ASCII_RE = re.compile(_LONG_DIGITS_RE.pattern, re.ASCII)
+_AIRLINE_TICKET_ASCII_RE = re.compile(_AIRLINE_TICKET_RE.pattern, re.ASCII)
 _SENSITIVE_ID_RE = re.compile(
     r"(?i)(?:pnr|passport|etkt|eticket|locator|voucher|secret|token|auth|passwd|"
     r"ticket|tkt|conf(?:irm)?|order|resv|booking[-_]?(?:ref|code|no|id)|"
@@ -131,12 +135,26 @@ _OPAQUE_TRIP_TOKEN_RE = re.compile(r"^trip-(?=[0-9a-f]*[a-f])[0-9a-f]{8}(?:[0-9a
 
 
 def safe_public_trip_token(raw_trip_id: Any, *, fallback_seed: str = "") -> str:
-    """Return a single-pass canonical public-safe trip token (never double-tokenized)."""
+    """Return a single-pass canonical public-safe trip token (never double-tokenized).
+
+    Uses strict ASCII character classes so JS `safePublicTripToken()` stays bit-exact across
+    non-ASCII digits/letters while keeping `safe_public_entity_token()` backward-compatible.
+    """
     tid = str(raw_trip_id or "").strip()
     if tid:
         if _OPAQUE_TRIP_TOKEN_RE.fullmatch(tid):
             return tid
-        return safe_public_entity_token(tid, tid, fallback="trip", prefix="trip")
+        allow_long_hex = bool(_GENERATED_TRP_HEX_ASCII_RE.fullmatch(tid))
+        if (
+            len(tid) <= 32
+            and _SAFE_TRIP_ASCII_ID_RE.fullmatch(tid)
+            and (allow_long_hex or not _LONG_DIGITS_ASCII_RE.search(tid))
+            and not _AIRLINE_TICKET_ASCII_RE.search(tid)
+            and not _SENSITIVE_ID_RE.search(tid)
+        ):
+            return tid
+        digest = hashlib.sha256(f"{tid}:{tid}".encode("utf-8")).hexdigest()[:12]
+        return f"trip-{digest}"
     return "trip-" + hashlib.sha256(str(fallback_seed or "trip|").encode("utf-8")).hexdigest()[:8]
 
 

@@ -29,6 +29,11 @@
     return undefined;
   }
 
+  function _cleanTextMeta(val) {
+    if (val === null || val === undefined || typeof val === "boolean") return "";
+    return String(val).trim();
+  }
+
   function normalizeCheckinEntry(val) {
     if (val === true) {
       // Legacy boolean check-in: preserve visited state, NEVER fabricate visited_at.
@@ -40,6 +45,15 @@
       const out = { state: st };
       if (typeof val.visited_at === "string" && val.visited_at.trim()) {
         out.visited_at = val.visited_at.trim();
+      }
+      const sname = _cleanTextMeta(val.stop_name);
+      if (sname) out.stop_name = sname;
+      const sloc = _cleanTextMeta(val.local);
+      if (sloc) out.local = sloc;
+      const altName = _cleanTextMeta(val.name);
+      if (altName && altName !== sname && altName !== sloc) out.name = altName;
+      if (Number.isInteger(val.data_revision)) {
+        out.data_revision = val.data_revision;
       }
       return out;
     }
@@ -57,7 +71,21 @@
     return { doneMap: next, nowDone: false, nowSkipped: false, state: null };
   }
 
-  function toggleStopDone(doneMap, stopKey, nowIso) {
+  function _attachCheckinMeta(entry, meta) {
+    if (!meta || typeof meta !== "object") return entry;
+    const sname = _cleanTextMeta(meta.stop_name);
+    if (sname) entry.stop_name = sname;
+    const sloc = _cleanTextMeta(meta.local);
+    if (sloc) entry.local = sloc;
+    const altName = _cleanTextMeta(meta.name);
+    if (altName && altName !== sname && altName !== sloc) entry.name = altName;
+    if (Number.isInteger(meta.data_revision)) {
+      entry.data_revision = meta.data_revision;
+    }
+    return entry;
+  }
+
+  function toggleStopDone(doneMap, stopKey, nowIso, meta) {
     const next = Object.assign({}, doneMap || {});
     const curState = getStopState(next, stopKey);
     if (curState === "visited") {
@@ -68,11 +96,12 @@
     if (typeof nowIso === "string" && nowIso.trim()) {
       entry.visited_at = nowIso.trim();
     }
+    _attachCheckinMeta(entry, meta);
     next[stopKey] = entry;
     return { doneMap: next, nowDone: true, state: "visited" };
   }
 
-  function toggleStopSkipped(doneMap, stopKey) {
+  function toggleStopSkipped(doneMap, stopKey, meta) {
     const next = Object.assign({}, doneMap || {});
     const curState = getStopState(next, stopKey);
     if (curState === "skipped") {
@@ -80,7 +109,7 @@
       return { doneMap: next, nowSkipped: false, nowDone: false, state: null };
     }
     // Skipped state NEVER fabricates visited_at.
-    next[stopKey] = { state: "skipped" };
+    next[stopKey] = _attachCheckinMeta({ state: "skipped" }, meta);
     return { doneMap: next, nowSkipped: true, nowDone: true, state: "skipped" };
   }
 

@@ -387,14 +387,31 @@ def _commit_basemap_patches(
     resolved: Path,
     page_patches: list[dict[str, Any]],
     overview_patch: dict[str, Any] | None,
-) -> tuple[int, list[dict[str, Any]]]:
+    *,
+    pending_images: dict[str, bytes] | None = None,
+) -> tuple[int, list[dict[str, Any]], int]:
     """Acquire ``trip_write_lock``, reject pending/corrupt ``.ops/``, re-read ``trip.json``,
+    publish staged basemap files inside the lock (or verify reused files still exist),
     and apply ONLY basemap fields whose stable footprint still matches (patch-only write).
     """
     applied = 0
+    published = 0
     skipped: list[dict[str, Any]] = []
     if not page_patches and overview_patch is None:
-        return applied, skipped
+        return applied, skipped, published
+
+    staged = dict(pending_images or {})
+    written_rels: set[str] = set()
+
+    def _ensure_asset_ready(rel_art: str) -> bool:
+        nonlocal published
+        dest = resolved.parent / rel_art
+        if rel_art in staged and rel_art not in written_rels:
+            _atomic_write(dest, staged[rel_art])
+            written_rels.add(rel_art)
+            published += 1
+            return dest.is_file()
+        return dest.is_file()
 
     with trip_write_lock(resolved.parent):
         assert_no_pending_ops(resolved.parent, action="提交底图元数据到 trip.json")
@@ -407,10 +424,17 @@ def _commit_basemap_patches(
         if overview_patch is not None:
             cur_ov_fp = _overview_stable_footprint(latest, latest_norm)
             if cur_ov_fp == overview_patch["footprint"]:
-                if latest.get("overview_basemap") != overview_patch["data"]:
-                    latest["overview_basemap"] = overview_patch["data"]
-                    changed = True
-                applied += 1
+                ov_art = str((overview_patch.get("data") or {}).get("art") or "")
+                if not ov_art or not _ensure_asset_ready(ov_art):
+                    skipped.append({
+                        "kind": "overview_basemap",
+                        "reason": "目标总览底图文件在提交时不存在，已跳过元数据回写以避免悬空引用",
+                    })
+                else:
+                    if latest.get("overview_basemap") != overview_patch["data"]:
+                        latest["overview_basemap"] = overview_patch["data"]
+                        changed = True
+                    applied += 1
             else:
                 skipped.append({
                     "kind": "overview_basemap",
@@ -435,6 +459,17 @@ def _commit_basemap_patches(
                         ),
                     })
                     continue
+                patch_art = str((patch.get("data") or {}).get("art") or "")
+                if not patch_art or not _ensure_asset_ready(patch_art):
+                    skipped.append({
+                        "kind": "page_basemap",
+                        "day_id": patch["day_id"],
+                        "day_date": patch["day_date"],
+                        "page_index": patch["page_index"],
+                        "page_fp": patch["page_fp"],
+                        "reason": "目标底图文件在提交时不存在（可能已被并发清理），已跳过元数据回写以避免悬空引用",
+                    })
+                    continue
                 raw_day, custom_raw, page_fp = matches[0]
                 if custom_raw is not None:
                     if custom_raw.get("basemap_art") != patch["data"]:
@@ -453,7 +488,7 @@ def _commit_basemap_patches(
         if changed:
             atomic_write_json(resolved, latest)
 
-    return applied, skipped
+    return applied, skipped, published
 
 
 def prepare_trip_basemaps(
@@ -482,9 +517,11 @@ def prepare_trip_basemaps(
             }
         raise
 
-    # Phase 1 (lock-free): download tiles and render WebP assets on disk.
+    # Phase 1 (lock-free): download tiles and render WebP bytes in memory;
+    # publication to assets/basemaps/ happens atomically inside trip_write_lock in Phase 2
+    # so concurrent prune_orphan_basemaps can never delete uncommitted images.
     page_patches: list[dict[str, Any]] = []
-    generated = 0
+    pending_images: dict[str, bytes] = {}
     raw_days = raw_trip.get("days") if isinstance(raw_trip.get("days"), list) else []
     norm_days = norm_trip.get("days") if isinstance(norm_trip.get("days"), list) else []
     for day_index, (raw_day, day) in enumerate(zip(raw_days, norm_days)):
@@ -499,7 +536,7 @@ def prepare_trip_basemaps(
             day_tag = str(day.get("date") or f"d{day_index + 1}").replace("/", "-")
             relative = f"assets/basemaps/{day_tag}-{i:02d}-{digest}.webp"
             dest = resolved.parent / relative
-            if not dest.is_file():
+            if not dest.is_file() and relative not in pending_images:
                 try:
                     image, count, zoom = draw_page(source, bounds)
                 except Exception:
@@ -508,8 +545,7 @@ def prepare_trip_basemaps(
                     raise
                 buf = BytesIO()
                 image.save(buf, "WEBP", quality=90, method=5)
-                _atomic_write(dest, buf.getvalue())
-                generated += 1
+                pending_images[relative] = buf.getvalue()
             custom_raw = custom_pages[i - 1] if (custom_pages and i - 1 < len(custom_pages) and isinstance(custom_pages[i - 1], dict)) else None
             page_patches.append({
                 "footprint": _page_stable_footprint(raw_day, day, page, custom_page_raw=custom_raw),
@@ -536,25 +572,29 @@ def prepare_trip_basemaps(
             ov_digest = hashlib.sha256(json.dumps([STYLE_VERSION, source.snapshot, "overview", ov_w, ov_h, ov_bounds], separators=(",", ":")).encode()).hexdigest()[:12]
             ov_rel = f"assets/basemaps/overview-{ov_digest}.webp"
             ov_dest = resolved.parent / ov_rel
-            if not ov_dest.is_file():
+            if not ov_dest.is_file() and ov_rel not in pending_images:
                 try:
                     ov_img, _, _ = draw_page(source, ov_bounds, width=ov_w, height=ov_h)
                     buf = BytesIO()
                     ov_img.save(buf, "WEBP", quality=90, method=5)
-                    _atomic_write(ov_dest, buf.getvalue())
-                    generated += 1
+                    pending_images[ov_rel] = buf.getvalue()
                 except Exception:
                     if not allow_offline_fallback:
                         raise
-            if ov_dest.is_file():
+            if ov_dest.is_file() or ov_rel in pending_images:
                 overview_patch = {
                     "footprint": _overview_stable_footprint(raw_trip, norm_trip),
                     "data": {"art": ov_rel, "bounds": ov_bounds, "credit": CREDIT},
                 }
 
-    # Phase 2 (locked): re-read trip.json under trip_write_lock, verify no pending .ops,
-    # and apply only patches whose stable footprint still matches.
-    applied_patches, skipped_patches = _commit_basemap_patches(resolved, page_patches, overview_patch)
+    # Phase 2 (locked): re-read trip.json under trip_write_lock, publish staged WebPs,
+    # verify reused files still exist, and apply only matching patches.
+    applied_patches, skipped_patches, generated = _commit_basemap_patches(
+        resolved,
+        page_patches,
+        overview_patch,
+        pending_images=pending_images,
+    )
 
     return {
         "ok": True,

@@ -95,6 +95,12 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 # Check-in evidence (strict, trip-owned)
 # ---------------------------------------------------------------------------
 
+def _norm_stop_name(value: Any) -> str:
+    if value is None or isinstance(value, bool):
+        return ""
+    return " ".join(str(value).strip().lower().split())
+
+
 def _stop_index(trip: dict[str, Any]) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, list[tuple[str, str]]]]:
     """``(day_id, stop_id) -> stop`` plus ``legacy key -> [(day_id, stop_id)]`` for old boolean exports."""
     by_pair: dict[tuple[str, str], dict[str, Any]] = {}
@@ -104,7 +110,7 @@ def _stop_index(trip: dict[str, Any]) -> tuple[dict[tuple[str, str], dict[str, A
             continue
         did = str(day.get("day_id") or f"d{d_idx}")
         for s_idx, stop in enumerate(day.get("stops") or [], 1):
-            if not isinstance(stop, dict) or not str(stop.get("name") or "").strip():
+            if not isinstance(stop, dict) or stop.get("name") in (None, "") or isinstance(stop.get("name"), bool) or not str(stop.get("name")).strip():
                 continue
             sid = str(stop.get("stop_id") or stop.get("id") or f"{did}-s{s_idx:02d}")
             pair = (did, sid)
@@ -181,6 +187,10 @@ def parse_checkins(checkins_data: Any, trip: dict[str, Any], *, trip_dir: str | 
             rows = []
         if not isinstance(rows, list):
             raise ValueError("checkins 必须是数组。")
+        raw_pack_rev = checkins_data.get("data_revision")
+        pack_rev = raw_pack_rev if isinstance(raw_pack_rev, int) and not isinstance(raw_pack_rev, bool) else None
+        raw_trip_rev = trip.get("data_revision")
+        eff_trip_rev = raw_trip_rev if isinstance(raw_trip_rev, int) and not isinstance(raw_trip_rev, bool) else 1
         for idx, row in enumerate(rows, 1):
             if not isinstance(row, dict):
                 rejected.append({"index": str(idx), "reason": "打卡记录必须是对象"})
@@ -191,9 +201,33 @@ def parse_checkins(checkins_data: Any, trip: dict[str, Any], *, trip_dir: str | 
             if state not in ("visited", "skipped"):
                 rejected.append({"day_id": did, "stop_id": sid, "reason": f"state 只允许 visited/skipped（当前 {state!r}）"})
                 continue
-            if (did, sid) not in by_pair:
+            stop_obj = by_pair.get((did, sid))
+            if stop_obj is None:
                 rejected.append({"day_id": did, "stop_id": sid, "reason": "在当前行程中找不到该 day_id + stop_id，拒绝自动归档"})
                 continue
+            raw_row_rev = row.get("data_revision")
+            eff_row_rev = raw_row_rev if isinstance(raw_row_rev, int) and not isinstance(raw_row_rev, bool) else pack_rev
+            if schema == TRIP_PACK_SCHEMA and eff_row_rev is not None and eff_row_rev != eff_trip_rev:
+                supplied_sid = str(stop_obj.get("stop_id") or stop_obj.get("id") or "").strip()
+                is_explicit = bool(getattr(stop_obj, "_explicit_stop_id", stop_obj.get("_explicit_stop_id", bool(supplied_sid))))
+                if not is_explicit:
+                    expected_names = {
+                        n for n in (_norm_stop_name(stop_obj.get("name")), _norm_stop_name(stop_obj.get("local"))) if n
+                    }
+                    cand_names = [
+                        n for n in (
+                            _norm_stop_name(row.get("name")),
+                            _norm_stop_name(row.get("stop_name")),
+                            _norm_stop_name(row.get("local")),
+                        ) if n
+                    ]
+                    if not (expected_names and any(n in expected_names for n in cand_names)):
+                        rejected.append({
+                            "day_id": did,
+                            "stop_id": sid,
+                            "reason": "data_revision 已变化且该站点仅存在派生位置 ID，名称未核对一致，拒绝按位置误匹配",
+                        })
+                        continue
             raw_at = row.get("visited_at")
             visited_at = _valid_instant(raw_at) if state == "visited" else ""
             if state == "visited" and raw_at not in (None, "") and not visited_at:
@@ -973,15 +1007,29 @@ def _plan_library_archive(
     # Validate explicit flown_flight_ids against trip flights if given (accepting both canonical and tokenized public IDs)
     from stop_policy import safe_public_entity_token
 
-    pub_tid = resolve_trip_identity(trip).public_trip_id
+    ident_for_flights = resolve_trip_identity(trip)
+    pub_tid = ident_for_flights.public_trip_id
+    legacy_tids_for_flights = list(
+        dict.fromkeys(
+            [
+                *ident_for_flights.public_legacy_ids,
+                *ident_for_flights.legacy_ids,
+                *([ident_for_flights.trip_id] if ident_for_flights.trip_id and ident_for_flights.trip_id != pub_tid else []),
+            ]
+        )
+    )
     flight_alias_to_canonical: dict[str, str] = {}
     for idx, flt in enumerate(trip.get("flights") or [], 1):
         if isinstance(flt, dict):
-            cfid = str(flt.get("flight_id") or "").strip() or f"flt-{idx:02d}"
+            cfid = str(flt.get("flight_id") or flt.get("id") or "").strip() or f"flt-{idx:02d}"
             flight_alias_to_canonical[cfid] = cfid
             pfid = safe_public_entity_token(pub_tid, cfid, fallback=f"flt-{idx:02d}", prefix="flt")
             if pfid and pfid not in flight_alias_to_canonical:
                 flight_alias_to_canonical[pfid] = cfid
+            for ltid in legacy_tids_for_flights:
+                old_pfid = safe_public_entity_token(ltid, cfid, fallback=f"flt-{idx:02d}", prefix="flt")
+                if old_pfid and old_pfid not in flight_alias_to_canonical:
+                    flight_alias_to_canonical[old_pfid] = cfid
     flown_set: set[str] = set()
     if flown_flight_ids:
         for fid in flown_flight_ids:
@@ -1028,7 +1076,33 @@ def _plan_library_archive(
         (str(r["trip_id"]).strip(), str(r["flight_id"]).strip()): r
         for r in (f_doc.get("flights") or [])
     }
-    snap_map = flown_flight_snapshots if isinstance(flown_flight_snapshots, dict) else {}
+    raw_snap_map = flown_flight_snapshots if isinstance(flown_flight_snapshots, dict) else {}
+    snap_map: dict[str, dict[str, str]] = {}
+    conflicting_snap_flights: set[str] = set()
+    for raw_sk, raw_sv in raw_snap_map.items():
+        s_key = str(raw_sk or "").strip()
+        if not s_key or not isinstance(raw_sv, dict):
+            continue
+        canon_sk = flight_alias_to_canonical.get(s_key, s_key)
+        # Reconcile snapshots ONLY for confirmed flights in flown_set; never abort unrelated archive work.
+        if canon_sk not in flown_set:
+            continue
+        dep_date_raw = str(raw_sv.get("dep_date") or raw_sv.get("dep_local") or "").strip()
+        dep_date_val = dep_date_raw[:10] if len(dep_date_raw) >= 10 else dep_date_raw
+        norm_sv = _flight_route_snapshot(
+            str(raw_sv.get("origin") or raw_sv.get("dep_iata") or ""),
+            str(raw_sv.get("destination") or raw_sv.get("arr_iata") or ""),
+            dep_date_val,
+            sanitize_public_text(raw_sv.get("flight_no"), max_len=24).upper(),
+        )
+        prior_sv = snap_map.get(canon_sk)
+        if prior_sv is not None and prior_sv != norm_sv:
+            conflicting_snap_flights.add(canon_sk)
+        else:
+            snap_map[canon_sk] = norm_sv
+    for conf_fid in conflicting_snap_flights:
+        flown_set.discard(conf_fid)
+        snap_map.pop(conf_fid, None)
     incoming_flights = [
         _sanitize_flight_record(
             trip_id,
@@ -1721,6 +1795,7 @@ def archive_and_apply_preferences(
                 visited_date=visited_date,
                 recap_confirmed=recap_confirmed,
                 flown_flight_ids=flown_flight_ids,
+                flown_flight_snapshots=flown_flight_snapshots,
                 meal_choices=meal_choices,
                 write_recap_md=write_recap_md,
                 allow_cache=allow_cache,

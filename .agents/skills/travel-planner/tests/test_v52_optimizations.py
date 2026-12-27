@@ -159,12 +159,16 @@ class OptimizationWaveTests(unittest.TestCase):
         bad["days"][0]["stops"][0]["nav_provider"] = "baidu"
 
         rep = validate_trip(bad)
-        err_codes = {e.code for e in rep.errors}
         warn_codes = {w.code for w in rep.warnings}
-        self.assertFalse(rep.ok)
+        self.assertTrue(rep.ok, rep.errors)
         for expected in ("INVALID_LANG", "INVALID_OUTPUT_LAYOUT", "INVALID_NAV_PROVIDER", "INVALID_THEME", "INVALID_ART_TIER"):
-            self.assertIn(expected, err_codes)
+            self.assertIn(expected, warn_codes)
         self.assertIn("UNKNOWN_TOP_LEVEL_KEY", warn_codes)
+        strict = validate_trip(bad, strict_schema=True)
+        self.assertEqual(
+            {e.location for e in strict.errors if e.code == "SCHEMA_VIOLATION"},
+            {"lang", "output_layout", "nav_provider", "days.0.stops.0.nav_provider", "art_tier"},
+        )
 
         good = _sample_en_trip()
         rep_good = validate_trip(good, strict_schema=True)
@@ -277,16 +281,16 @@ class OptimizationWaveTests(unittest.TestCase):
         self.assertTrue(st_out["draft"]["valid"])
         self.assertIn("--html-only", st_out["next_command"])
 
-        # 3. Full final without --html-only MUST reject html-only receipt (keeps 3-role gate strict!)
+        # 3. Upgrading to full final still requires explicit confirmation (success covered in test_v101).
         err_buf = io.StringIO()
         with redirect_stderr(err_buf):
             rc_reject = travel_cli.cmd_final(argparse.Namespace(
-                trip=tp, confirmed=True, decision="try full", option="",
+                trip=tp, confirmed=False, decision="try full", option="",
                 art_tier=None, layout="portable", html_only=False, embed_posters="both",
                 out=None, no_cache=False, with_bookings_pdf=False, with_exec_cards=False,
                 with_kml=False, prune_cache=False, no_markdown=True, allow_cache=True,
             ))
-        self.assertEqual(rc_reject, 4)
+        self.assertEqual(rc_reject, 3)
 
         # 4. Pure-Python final --confirmed --html-only succeeds
         buf_fn = io.StringIO()
@@ -379,7 +383,7 @@ class OptimizationWaveTests(unittest.TestCase):
         from handbook import render_handbook
         from handbook_media import _minify_inline_css, _trim_inline_js
         from handbook_shopping import collect_shopping_catalog
-        from home_pack import HomePackValidationError, parse_home_pack
+        from home_pack import parse_home_pack
         from markdown_export import render_itinerary_markdown
 
         # 1) Orphan basemap pruner MUST fail closed on corrupt/missing trip.json (never wipe basemaps!)
@@ -474,7 +478,7 @@ class OptimizationWaveTests(unittest.TestCase):
         self.assertEqual(nav_next["label"], "Google Maps to Next Stop")
         self.assertEqual(nav_next["mode_label"], "Transit")
 
-        # 7) home_pack field_notes: sanitize BEFORE 160-char slice, reject non-dict rows, enforce revision-drift guard
+        # 7) home_pack field_notes: sanitize long notes and report non-dict rows without rejecting the pack
         long_secret_note = ("x" * 150) + " PNR: ZX9876543210 secret tail"
         pack_sec = {
             "schema": "trip-pack/v1",
@@ -492,8 +496,10 @@ class OptimizationWaveTests(unittest.TestCase):
         self.assertNotIn("ZX9876", parsed_sec["matched_field_notes"][0]["note"])
 
         bad_pack = dict(pack_sec, field_notes=["not-a-dict"])
-        with self.assertRaises(HomePackValidationError):
-            parse_home_pack(bad_pack, trip)
+        parsed_bad = parse_home_pack(bad_pack, trip)
+        self.assertEqual(parsed_bad["matched_field_notes"], [])
+        self.assertEqual(len(parsed_bad["unmatched_field_notes"]), 1)
+        self.assertTrue(parsed_bad["warnings"])
 
     def test_round2_review_regressions(self) -> None:
         from handbook_atlas import build_day_posters_and_stage

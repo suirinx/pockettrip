@@ -218,6 +218,23 @@
       }
     }
 
+    function listKeys() {
+      const out = new Set(mem.keys());
+      if (raw) {
+        try {
+          if (typeof raw.length === "number" && typeof raw.key === "function") {
+            for (let i = 0; i < raw.length; i++) {
+              const k = raw.key(i);
+              if (k != null) out.add(String(k));
+            }
+          } else if (typeof raw._dump === "function") {
+            for (const k of Object.keys(raw._dump() || {})) out.add(String(k));
+          }
+        } catch (_) {}
+      }
+      return [...out];
+    }
+
     return {
       getItem,
       setItem,
@@ -228,6 +245,7 @@
       readDurableRaw,
       writeDurableRaw,
       removeDurableRaw,
+      listKeys,
       getStatus: () => ({ status, error: lastError, dirtyCount: dirtyKeys.size }),
       hasDirtyKeys: () => dirtyKeys.size > 0,
       isBackingAvailable: () => Boolean(raw),
@@ -321,11 +339,33 @@
       notify("corrupt", reason || "corrupt_storage");
     }
 
+    function listKeys() {
+      let raw;
+      try {
+        raw = _resolveRawStrict(rawOrGetter);
+      } catch (_) {
+        return [];
+      }
+      const out = [];
+      try {
+        if (typeof raw.length === "number" && typeof raw.key === "function") {
+          for (let i = 0; i < raw.length; i++) {
+            const k = raw.key(i);
+            if (k != null) out.push(String(k));
+          }
+        } else if (typeof raw._dump === "function") {
+          for (const k of Object.keys(raw._dump() || {})) out.push(String(k));
+        }
+      } catch (_) {}
+      return out;
+    }
+
     return {
       getItem,
       setItem,
       removeItem,
       markCorrupt,
+      listKeys,
       getStatus: () => ({ status, error: lastError, dirtyCount: 0 }),
       isStrictDurable: true,
     };

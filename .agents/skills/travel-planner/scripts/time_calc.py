@@ -960,6 +960,20 @@ _BOOKING_DL_MALFORMED_T_RE = re.compile(
 _BOOKING_DL_DATE_RE = re.compile(r"(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)")
 
 
+def resolve_booking_deadline_raw(booking: dict[str, Any]) -> tuple[str, Any, str]:
+    """Return ``(field_name, raw_value, trimmed_text)`` preferring non-blank ``action_by`` over ``deadline``.
+
+    Single source of truth shared by ``validator``, ``calendar_sync``, and ``extras_export`` so
+    whitespace-only ``action_by`` always falls back consistently to ``deadline``.
+    """
+    raw_ab = booking.get("action_by")
+    txt_ab = str(raw_ab or "").strip()
+    if txt_ab:
+        return "action_by", raw_ab, txt_ab
+    raw_dl = booking.get("deadline")
+    return "deadline", raw_dl, str(raw_dl or "").strip()
+
+
 def parse_booking_deadline(
     raw_value: Any,
     *,

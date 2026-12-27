@@ -1,6 +1,6 @@
-"""Fast pure-unit Python test runner (skips slow subprocess/Chromium integration files).
+"""Fast Python test runner (skips the three slow integration modules).
 
-Runs 12 fast unit test modules (~260+ tests) in a few seconds for rapid TDD feedback.
+Discovers all test_*.py modules except SLOW_MODULES (14 fast modules including v1.0.1 compatibility).
 For full CI / release verification, run `unittest discover -s .agents/skills/travel-planner/tests -p "test_*.py"`.
 """
 from __future__ import annotations

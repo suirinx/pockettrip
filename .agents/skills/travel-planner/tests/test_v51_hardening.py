@@ -462,8 +462,8 @@ class TestV51Hardening(unittest.TestCase):
         raw["days"][0]["stops"][1]["flight_id"] = "flt-ret"
         raw["days"][0]["stops"][1]["deadline"] = "20:00"
         rep_fl = validate_trip(normalize_trip(raw))
-        self.assertFalse(rep_fl.ok)
-        self.assertTrue(any(e.code == "DEADLINE_AFTER_FLIGHT_DEP" for e in rep_fl.errors))
+        self.assertTrue(rep_fl.ok, rep_fl.errors)
+        self.assertTrue(any(w.code == "DEADLINE_AFTER_FLIGHT_DEP" for w in rep_fl.warnings))
 
     # 7. route_advice ISO date selection + recap cross-currency unknown status
     def test_route_advice_iso_date_and_recap_cross_currency(self) -> None:
@@ -908,7 +908,7 @@ class TestV51Hardening(unittest.TestCase):
             "lon": 135.4382,
         }
         rep = validate_trip(normalize_trip(raw))
-        self.assertFalse(any(e.code == "DEADLINE_AFTER_FLIGHT_DEP" for e in rep.errors), [e.message for e in rep.errors])
+        self.assertFalse(any(i.code == "DEADLINE_AFTER_FLIGHT_DEP" for i in rep.errors + rep.warnings), rep.to_dict())
 
         # route_advice: optional stop with singular booking_id MUST be hard-locked (never auto-dropped!)
         raw_ra = _minimal_valid_trip()
@@ -1526,7 +1526,7 @@ class TestV51Hardening(unittest.TestCase):
         self.assertEqual(len(ms_dl), 1)
         self.assertTrue(ms_dl[0]["start"].startswith("2027-04-01T09:00"))
 
-        # 2) validator: 2 HND flights -> AMBIGUOUS_FLIGHT_DEADLINE WARN (zero false ERROR); +1 day offset -> ERROR; dangling flight_id & singular booking_id -> ERROR
+        # 2) Multiple HND flights trigger ambiguity warnings, never a guessed deadline conflict.
         raw_val = _minimal_valid_trip()
         raw_val["flights"] = [
             {"flight_id": "flt-am", "flight_no": "NH101", "dep_iata": "HND", "arr_iata": "CTS", "dep_local": "2027-04-10T07:00", "dep_tz": "Asia/Tokyo", "arr_local": "2027-04-10T08:30", "arr_tz": "Asia/Tokyo"},
@@ -1536,20 +1536,21 @@ class TestV51Hardening(unittest.TestCase):
             {"stop_id": "d1-s01", "name": "HND Check-in", "start": "15:00", "end": "16:00", "deadline": "16:00 截载", "iata": "HND", "lat": 35.5494, "lon": 139.7798},
         ]
         rep_amb = validate_trip(normalize_trip(raw_val))
-        self.assertFalse(any(e.code == "DEADLINE_AFTER_FLIGHT_DEP" for e in rep_amb.errors), rep_amb.errors)
+        self.assertFalse(any(i.code == "DEADLINE_AFTER_FLIGHT_DEP" for i in rep_amb.errors + rep_amb.warnings))
         self.assertTrue(any(w.code == "AMBIGUOUS_FLIGHT_DEADLINE" for w in rep_amb.warnings), rep_amb.warnings)
 
-        # +1 day offset after 17:00 departure MUST error; dangling flight_id and singular booking_id MUST error
+        # A +1 day cutoff after departure and unresolved auxiliary references must warn.
         raw_val2 = copy.deepcopy(raw_val)
         raw_val2["days"][0]["stops"] = [
             {"stop_id": "d1-s01", "name": "Late Cutoff", "flight_id": "flt-pm", "start": "16:00", "deadline": "01:00+1 截载", "lat": 35.5494, "lon": 139.7798},
             {"stop_id": "d1-s02", "name": "Dangling", "flight_id": "flt-nope", "booking_id": "bk-nope", "start": "16:30", "lat": 35.5494, "lon": 139.7798},
         ]
-        rep_err = validate_trip(normalize_trip(raw_val2))
-        err_codes = {e.code for e in rep_err.errors}
-        self.assertIn("DEADLINE_AFTER_FLIGHT_DEP", err_codes)
-        self.assertIn("BROKEN_STOP_FLIGHT_REF", err_codes)
-        self.assertIn("BROKEN_BOOKING_REF", err_codes)
+        rep_warn = validate_trip(normalize_trip(raw_val2))
+        self.assertTrue(rep_warn.ok, rep_warn.errors)
+        warn_codes = {w.code for w in rep_warn.warnings}
+        self.assertIn("DEADLINE_AFTER_FLIGHT_DEP", warn_codes)
+        self.assertIn("BROKEN_STOP_FLIGHT_REF", warn_codes)
+        self.assertIn("BROKEN_BOOKING_REF", warn_codes)
 
         # 3) schema_model.stop_bookings resolves singular booking_id; extras_export ignores dangling ref; range-only XLSX preserves range!
         raw_sb = _minimal_valid_trip()
@@ -1840,7 +1841,8 @@ class TestV51Hardening(unittest.TestCase):
         t_bad_dl["trip_id"] = "trp_baddl01"
         t_bad_dl["bookings"] = [{"id": "bk-dl", "name": "Ticket", "action_by": "2027-04-01 18:00+05:75", "status": "Pending"}]
         v_bad = validate_trip(t_bad_dl)
-        self.assertTrue(any(e.code == "INVALID_BOOKING_DEADLINE" for e in v_bad.errors))
+        self.assertTrue(v_bad.ok, v_bad.errors)
+        self.assertTrue(any(w.code == "INVALID_BOOKING_DEADLINE" for w in v_bad.warnings))
 
         # Previously synced booking edited to invalid deadline MUST NOT delete existing reminder!
         dir_dl = self.test_dir / "trip_baddl"
@@ -2002,10 +2004,11 @@ class TestV51Hardening(unittest.TestCase):
         }]
         raw_xf["days"][0]["stops"][0].update({"flight_id": "flt-redeye", "name": "Haneda Check-in", "deadline": "01:00+1"})
         rep_xf = validate_trip(raw_xf)
-        self.assertTrue(any(e.code == "DEADLINE_AFTER_FLIGHT_DEP" for e in rep_xf.errors))
+        self.assertTrue(rep_xf.ok, rep_xf.errors)
+        self.assertTrue(any(w.code == "DEADLINE_AFTER_FLIGHT_DEP" for w in rep_xf.warnings))
         raw_xf["days"][0]["stops"][0]["deadline"] = "00:00+1"
         rep_xf_ok = validate_trip(raw_xf)
-        self.assertFalse(any(e.code == "DEADLINE_AFTER_FLIGHT_DEP" for e in rep_xf_ok.errors))
+        self.assertFalse(any(i.code == "DEADLINE_AFTER_FLIGHT_DEP" for i in rep_xf_ok.errors + rep_xf_ok.warnings))
 
         # P1 #14: _collect_carried_prior_owned rejects parent traversal, private/, and arbitrary roles before touching disk
         c_dir = self.test_dir / "carried_guard"

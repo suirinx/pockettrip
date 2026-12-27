@@ -20,11 +20,13 @@ Core invariants:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 import copy
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import importlib.util
+from itertools import groupby
 import json
 import math
 import os
@@ -1172,6 +1174,30 @@ def _flight_timing_score(offer: dict[str, Any]) -> float:
     return round(score, 4)
 
 
+def _rank_pick_pool(
+    offers: list[dict[str, Any]],
+    *,
+    key: Callable[[dict[str, Any]], tuple[Any, ...]],
+    price_fields: tuple[str, str] = ("total_cash", "known_cash_total"),
+) -> list[dict[str, Any]]:
+    """Keep input order for ties unless every tied offer has the same verified currency."""
+    total, subtotal = price_fields
+    ranked = []
+    for _, group in groupby(sorted(offers, key=key), key=key):
+        tied = list(group)
+        if len(tied) > 1 and all(
+            not o["currency_unverified"]
+            and str(o.get("currency") or "").strip().upper() == str(tied[0].get("currency") or "").strip().upper()
+            for o in tied
+        ):
+            tied.sort(key=lambda o: (
+                o[total] if o[total] is not None else o[subtotal],
+                str(o.get("observation_id") or ""),
+            ))
+        ranked.extend(tied)
+    return ranked
+
+
 def _assign_differentiated_picks(
     items: list[dict[str, Any]],
     category_pools: list[tuple[str, str, list[dict[str, Any]]]],
@@ -1258,6 +1284,7 @@ def rank_flight_offers(
         if isinstance(sel, dict):
             selected_id = str(sel.get("observation_id") or "")
 
+    filter_curr = str(currency or "").strip().upper()
     items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for raw in raw_list:
@@ -1266,7 +1293,7 @@ def rank_flight_offers(
         # Ensure offers passed directly (not via add_flight_offer) are also normalized cleanly
         item = copy.deepcopy(raw) if "fees" in raw and "baggage_badge" in raw and "observation_id" in raw else _normalize_flight_offer(raw, seen_ids)
         seen_ids.add(str(item["observation_id"]))
-        if currency and str(item.get("currency") or "").upper() != currency.upper():
+        if filter_curr and str(item.get("currency") or "").strip().upper() != filter_curr:
             continue
 
         want_bag = bool(include_checked_bag) or bool(item.get("checked_bag_needed", False))
@@ -1285,6 +1312,8 @@ def rank_flight_offers(
         item["has_unknown_core_fee"] = has_unknown
         item["unknown_fee_fields"] = unknown_fields
         item_curr = str(item.get("currency") or "").strip().upper()
+        if item_curr:
+            item["currency"] = item_curr
         item["currency_unverified"] = bool(item.get("currency_unverified")) or item_curr in ("", "UNKNOWN")
         item["computed_timing_score"] = _flight_timing_score(item)
         item["is_selected"] = bool(selected_id and item["observation_id"] == selected_id)
@@ -1303,7 +1332,7 @@ def rank_flight_offers(
         return (
             1 if o["has_unknown_core_fee"] else 0,
             1 if o["currency_unverified"] else 0,
-            str(o.get("currency") or "") if currency_mixed else "",
+            str(o.get("currency") or "").strip().upper(),
             o["total_cash"] if o["total_cash"] is not None else float("inf"),
             o["known_cash_total"],
             dur if dur is not None else float("inf"),
@@ -1311,34 +1340,30 @@ def rank_flight_offers(
             str(o.get("observation_id") or ""),
         )
 
-    items.sort(key=_price_sort_key)
+    ranked = sorted(items, key=_price_sort_key)
 
     known_pool = [
-        o for o in items
+        o for o in ranked
         if not o["has_unknown_core_fee"] and o["total_cash"] is not None and not o["currency_unverified"]
     ]
     cheapest_pool = [] if currency_mixed else known_pool
-    fastest_pool = sorted(
+    fastest_pool = _rank_pick_pool(
         [o for o in items if o.get("duration_min") is not None],
         key=lambda o: (
             int(o["duration_min"]),
             int(o.get("stops") or 0),
             1 if o["has_unknown_core_fee"] else 0,
             1 if o["currency_unverified"] else 0,
-            o["total_cash"] if o["total_cash"] is not None else o["known_cash_total"],
-            str(o.get("observation_id") or ""),
         ),
     )
-    timing_pool = sorted(
-        list(items),
+    timing_pool = _rank_pick_pool(
+        items,
         key=lambda o: (
             -float(o["computed_timing_score"]),
             int(o.get("stops") or 0),
             o["duration_min"] if o.get("duration_min") is not None else float("inf"),
             1 if o["has_unknown_core_fee"] else 0,
             1 if o["currency_unverified"] else 0,
-            o["total_cash"] if o["total_cash"] is not None else o["known_cash_total"],
-            str(o.get("observation_id") or ""),
         ),
     )
 
@@ -1371,7 +1396,7 @@ def rank_flight_offers(
         "currency_unverified_count": sum(1 for o in items if o["currency_unverified"]),
         "total_candidates": len(items),
         "eligible_for_cheapest": len(cheapest_pool),
-        "ranked": items,
+        "ranked": ranked,
         "picks": picks,
         "warnings": warnings,
     }
@@ -1385,11 +1410,11 @@ def _hotel_flex_sort_key(offer: dict[str, Any]) -> tuple[Any, ...]:
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             epoch = dt.astimezone(timezone.utc).timestamp()
-            return (3, epoch, -(offer["total_cash"] if offer["total_cash"] is not None else offer["known_cash_total"]))
-        return (2, 0.0, -(offer["total_cash"] if offer["total_cash"] is not None else offer["known_cash_total"]))
+            return (3, epoch)
+        return (2, 0.0)
     if offer.get("property_type") == "airport_sleep":
-        return (1, 0.0, -(offer["total_cash"] if offer["total_cash"] is not None else offer["known_cash_total"]))
-    return (0, 0.0, 0.0)
+        return (1, 0.0)
+    return (0, 0.0)
 
 
 def rank_hotel_offers(
@@ -1413,6 +1438,7 @@ def rank_hotel_offers(
         if isinstance(sel, dict):
             selected_id = str(sel.get("observation_id") or "")
 
+    filter_curr = str(currency or "").strip().upper()
     items: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for raw in raw_list:
@@ -1420,7 +1446,7 @@ def rank_hotel_offers(
             continue
         item = copy.deepcopy(raw) if "fees" in raw and "property_type_badge" in raw and "observation_id" in raw else _normalize_hotel_offer(raw, seen_ids)
         seen_ids.add(str(item["observation_id"]))
-        if currency and str(item.get("currency") or "").upper() != currency.upper():
+        if filter_curr and str(item.get("currency") or "").strip().upper() != filter_curr:
             continue
 
         prop_type, prop_badge = normalize_property_type(item.get("property_type", "budget_hotel"))
@@ -1435,6 +1461,8 @@ def rank_hotel_offers(
         item["has_unknown_core_fee"] = has_unknown
         item["unknown_fee_fields"] = unknown_fields
         item_curr = str(item.get("currency") or "").strip().upper()
+        if item_curr:
+            item["currency"] = item_curr
         item["currency_unverified"] = bool(item.get("currency_unverified")) or item_curr in ("", "UNKNOWN")
         item["is_selected"] = bool(selected_id and item["observation_id"] == selected_id)
         for k in OVERNIGHT_DERIVED_KEYS:
@@ -1467,7 +1495,7 @@ def rank_hotel_offers(
             1 if o["_cmp_impossible"] else 0,
             1 if o["_cmp_unknown"] else 0,
             1 if o["currency_unverified"] else 0,
-            str(o.get("currency") or "") if currency_mixed else "",
+            str(o.get("currency") or "").strip().upper(),
             o["_cmp_total"] if o["_cmp_total"] is not None else float("inf"),
             o["_cmp_known"],
             tr if tr is not None else float("inf"),
@@ -1475,33 +1503,29 @@ def rank_hotel_offers(
             str(o.get("observation_id") or ""),
         )
 
-    items.sort(key=_price_sort_key)
+    ranked = sorted(items, key=_price_sort_key)
 
     known_pool = [
-        o for o in items
+        o for o in ranked
         if not o["_cmp_unknown"] and o["_cmp_total"] is not None and not o["currency_unverified"]
         and not o["_cmp_impossible"]
     ]
     cheapest_pool = [] if currency_mixed else known_pool
     # A stay you can no longer check into is never awarded ANY pick.
     possible = [o for o in items if not o["_cmp_impossible"]]
-    transit_pool = sorted(
+    transit_pool = _rank_pick_pool(
         [o for o in possible if o.get("transit_min_to_hub") is not None],
         key=lambda o: (
             int(o["transit_min_to_hub"]),
             1 if o["_cmp_unknown"] else 0,
             1 if o["currency_unverified"] else 0,
-            o["_cmp_total"] if o["_cmp_total"] is not None else o["_cmp_known"],
-            str(o.get("observation_id") or ""),
         ),
+        price_fields=("_cmp_total", "_cmp_known"),
     )
     flex_eligible = [o for o in possible if o.get("is_free_cancel") or o.get("property_type") == "airport_sleep"]
-    flex_pool = sorted(
+    flex_pool = _rank_pick_pool(
         flex_eligible,
-        key=lambda o: (
-            tuple(-x for x in _hotel_flex_sort_key(o)),
-            str(o.get("observation_id") or ""),
-        ),
+        key=lambda o: tuple(-x for x in _hotel_flex_sort_key(o)),
     )
 
     picks = _assign_differentiated_picks(
@@ -1545,7 +1569,7 @@ def rank_hotel_offers(
         "currency_unverified_count": sum(1 for o in items if o["currency_unverified"]),
         "total_candidates": len(items),
         "eligible_for_cheapest": len(cheapest_pool),
-        "ranked": items,
+        "ranked": ranked,
         "picks": picks,
         "warnings": warnings,
     }

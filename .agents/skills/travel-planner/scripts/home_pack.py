@@ -39,6 +39,7 @@ from boundary import (
     library_write_lock,
     real_path,
     resolve_library_root,
+    sanitize_public_text,
 )
 from io_primitives import (
     CorruptStateError,
@@ -146,7 +147,27 @@ def _valid_iso_instant(value: Any) -> str:
 
 
 def _norm_entity_name(value: Any) -> str:
-    return " ".join(str(value or "").strip().lower().split())
+    if value is None or isinstance(value, bool):
+        return ""
+    return " ".join(str(value).strip().lower().split())
+
+
+def _row_revision_mismatch(row: dict[str, Any], pack_rev: int | None, trip_rev: Any) -> bool:
+    """Prefer record-level ``data_revision`` when present so restored-and-reexported rows
+    preserve their original revision semantics across cross-revision archives.
+
+    Falls back to the pack-level ``data_revision`` and compares against the effective trip
+    revision (handbook default ``1`` when ``trip.json`` omits ``data_revision``), while
+    staying backward-compatible for completely revisionless legacy packs.
+    """
+    raw_rev = row.get("data_revision")
+    has_row_rev = isinstance(raw_rev, int) and not isinstance(raw_rev, bool)
+    has_trip_rev = isinstance(trip_rev, int) and not isinstance(trip_rev, bool)
+    eff_row_rev = raw_rev if has_row_rev else pack_rev
+    if eff_row_rev is None:
+        return False
+    eff_trip_rev = trip_rev if has_trip_rev else 1
+    return eff_row_rev != eff_trip_rev
 
 
 def _entity_name_set(obj: dict[str, Any]) -> set[str]:
@@ -181,10 +202,11 @@ def _trip_entity_indexes(trip: dict[str, Any]) -> dict[str, Any]:
             continue
         did = str(day.get("day_id") or f"d{d_idx}").strip()
         for s_idx, stop in enumerate(day.get("stops") or [], 1):
-            if isinstance(stop, dict) and str(stop.get("name") or "").strip():
-                explicit_sid = str(stop.get("stop_id") or stop.get("id") or "").strip()
-                sid = explicit_sid or f"{did}-s{s_idx:02d}"
-                stops[(did, sid)] = {"explicit": bool(explicit_sid), "names": _entity_name_set(stop)}
+            if isinstance(stop, dict) and stop.get("name") not in (None, "") and not isinstance(stop.get("name"), bool) and str(stop.get("name")).strip():
+                sid = str(stop.get("stop_id") or stop.get("id") or "").strip()
+                explicit = getattr(stop, "_explicit_stop_id", stop.get("_explicit_stop_id", bool(sid)))
+                sid = sid or f"{did}-s{s_idx:02d}"
+                stops[(did, sid)] = {"explicit": explicit, "names": _entity_name_set(stop)}
         m_idx = 0
         for meal in day.get("meals") or []:
             if not isinstance(meal, dict):
@@ -222,7 +244,17 @@ def _trip_entity_indexes(trip: dict[str, Any]) -> dict[str, Any]:
     flight_aliases: dict[str, str] = {}
     from stop_policy import safe_public_entity_token
 
-    pub_tid = resolve_trip_identity(trip).public_trip_id
+    ident_for_flights = resolve_trip_identity(trip)
+    pub_tid = ident_for_flights.public_trip_id
+    legacy_tids_for_flights = list(
+        dict.fromkeys(
+            [
+                *ident_for_flights.public_legacy_ids,
+                *ident_for_flights.legacy_ids,
+                *([ident_for_flights.trip_id] if ident_for_flights.trip_id and ident_for_flights.trip_id != pub_tid else []),
+            ]
+        )
+    )
     for f_idx, flt in enumerate(trip.get("flights") or [], 1):
         if isinstance(flt, dict):
             explicit_fid = str(flt.get("flight_id") or flt.get("id") or "").strip()
@@ -240,6 +272,10 @@ def _trip_entity_indexes(trip: dict[str, Any]) -> dict[str, Any]:
             flight_aliases[fid] = fid
             if pub_fid and pub_fid not in flight_aliases:
                 flight_aliases[pub_fid] = fid
+            for ltid in legacy_tids_for_flights:
+                old_pub_fid = safe_public_entity_token(ltid, fid, fallback=f"flt-{f_idx:02d}", prefix="flt")
+                if old_pub_fid and old_pub_fid not in flight_aliases:
+                    flight_aliases[old_pub_fid] = fid
     return {"stops": stops, "meals": meals, "items": items, "flights": flights, "flight_aliases": flight_aliases}
 
 
@@ -327,7 +363,9 @@ def parse_home_pack(
     pack_rev = doc.get("data_revision")
     if pack_rev is not None and (isinstance(pack_rev, bool) or not isinstance(pack_rev, int)):
         raise HomePackValidationError("回家包 data_revision 必须是整数。")
-    revision_mismatch = bool(pack_rev is not None and trip_rev is not None and pack_rev != trip_rev)
+    has_trip_rev = isinstance(trip_rev, int) and not isinstance(trip_rev, bool)
+    eff_trip_rev = trip_rev if has_trip_rev else 1
+    revision_mismatch = bool(pack_rev is not None and pack_rev != eff_trip_rev)
 
     exported_at = str(doc.get("exported_at") or "").strip()
     if exported_at and not _valid_iso_instant(exported_at):
@@ -343,7 +381,7 @@ def parse_home_pack(
     warnings: list[str] = []
     if revision_mismatch:
         warnings.append(
-            f"回家包 data_revision（{pack_rev}）与当前 trip.json（{trip_rev}）不同，已按稳定 ID 重新匹配，未匹配项不自动归档。"
+            f"回家包 data_revision（{pack_rev}）与当前 trip.json（{eff_trip_rev}）不同，已按稳定 ID 重新匹配，未匹配项不自动归档。"
         )
 
     # Checkins (strict day_id + stop_id + state in visited/skipped)
@@ -377,7 +415,7 @@ def parse_home_pack(
         if stop_meta is None:
             unmatched["checkins"].append({"day_id": did, "stop_id": sid, "state": state, "reason": "当前行程中无此站点"})
             continue
-        if revision_mismatch and not stop_meta["explicit"]:
+        if _row_revision_mismatch(row, pack_rev, trip_rev) and not stop_meta["explicit"]:
             if not _row_matches_entity_name(row, stop_meta["names"], ("name", "stop_name", "local")):
                 unmatched["checkins"].append({
                     "day_id": did,
@@ -476,6 +514,9 @@ def parse_home_pack(
         if fid not in candidate_fids:
             candidate_fids.append(fid)
 
+    flight_aliases = idx.get("flight_aliases") or {}
+    snapshots_by_canon_fid: dict[str, dict[str, str]] = {}
+    conflicting_canon_fids: set[str] = set()
     for i, row in enumerate(raw_flown_snaps, 1):
         if not isinstance(row, dict):
             raise HomePackValidationError(f"flown_flights[#{i}] 必须是对象。")
@@ -494,19 +535,34 @@ def parse_home_pack(
         if prior_snap is not None and prior_snap != snap:
             raise HomePackValidationError(f"回家包内同一航段 {fid} 存在冲突的实飞快照。")
         snapshots_by_fid[fid] = snap
+        canon_fid = flight_aliases.get(fid, fid)
+        prior_canon_snap = snapshots_by_canon_fid.get(canon_fid)
+        if prior_canon_snap is not None and prior_canon_snap != snap:
+            # Different aliases resolved to the same canonical flight with conflicting snapshots:
+            # do NOT abort unrelated sections and NEVER expose the raw canonical flight ID.
+            conflicting_canon_fids.add(canon_fid)
+        else:
+            snapshots_by_canon_fid[canon_fid] = snap
         if fid not in candidate_fids:
             candidate_fids.append(fid)
 
     matched_flown: list[str] = []
     matched_flown_snapshots: dict[str, dict[str, str]] = {}
-    flight_aliases = idx.get("flight_aliases") or {}
     for raw_fid in candidate_fids:
         canonical_fid = flight_aliases.get(raw_fid, raw_fid)
         f_meta = idx["flights"].get(canonical_fid)
         if f_meta is None:
             unmatched["flown_flight_ids"].append({"flight_id": raw_fid, "reason": "当前行程中无此航段 ID"})
             continue
+        if canonical_fid in conflicting_canon_fids:
+            unmatched["flown_flight_ids"].append({
+                "flight_id": raw_fid,
+                "reason": "同一航段在不同别名下存在冲突实飞快照，已跳过归档，需重新确认实飞",
+            })
+            continue
         snap = snapshots_by_fid.get(raw_fid)
+        if snap is None:
+            snap = snapshots_by_canon_fid.get(canonical_fid)
         if snap is not None:
             if snap != f_meta["snapshot"]:
                 unmatched["flown_flight_ids"].append({
@@ -519,7 +575,7 @@ def parse_home_pack(
             matched_flown_snapshots[canonical_fid] = snap
         else:
             # Bare ID-only confirmation without route snapshot: refuse when revision drifted!
-            if revision_mismatch or (pack_rev is None and isinstance(trip_rev, int) and trip_rev > 1):
+            if revision_mismatch or (pack_rev is None and eff_trip_rev > 1):
                 unmatched["flown_flight_ids"].append({
                     "flight_id": raw_fid,
                     "reason": "data_revision 已变化且旧回家包缺少航段快照，拒绝仅凭 flight_id 确认实飞",
@@ -531,42 +587,39 @@ def parse_home_pack(
     if any(unmatched.values()):
         warnings.append("部分实体无法在当前行程中按稳定 ID 匹配，已自动跳过归档。")
 
-    # Optional field notes (P3-3: sanitized 1-line stop memos from mobile handbook)
-    raw_notes = doc.get("field_notes")
+    # Optional notes are independent of the pack's ledger and check-ins.
+    raw_notes = doc.get("field_notes", [])
     matched_field_notes: list[dict[str, str]] = []
     unmatched_field_notes: list[dict[str, str]] = []
-    if raw_notes is not None:
-        if not isinstance(raw_notes, list):
-            raise HomePackValidationError("回家包 field_notes 必须是数组。")
-        from boundary import sanitize_public_text
-
-        for i, row in enumerate(raw_notes, 1):
-            if not isinstance(row, dict):
-                raise HomePackValidationError(f"field_notes[#{i}] 必须是对象。")
-            did = str(row.get("day_id") or "").strip()
-            sid = str(row.get("stop_id") or "").strip()
-            raw_txt = str(row.get("note") or "").strip()
-            if not did or not sid or not raw_txt:
-                raise HomePackValidationError(f"field_notes[#{i}] 需要非空 day_id、stop_id 与 note。")
-            # Sanitize BEFORE slicing so tokens straddling char 160 are never truncated past regex boundaries
-            note_txt = sanitize_public_text(raw_txt, allow_nav_query=False).strip()[:160]
-            if not note_txt:
+    if not isinstance(raw_notes, list):
+        unmatched_field_notes.append({"reason": "field_notes 不是数组"})
+        raw_notes = []
+    for i, row in enumerate(raw_notes, 1):
+        if not isinstance(row, dict):
+            unmatched_field_notes.append({"reason": f"field_notes[#{i}] 不是对象"})
+            continue
+        did = str(row.get("day_id") or "").strip()
+        sid = str(row.get("stop_id") or "").strip()
+        raw_txt = row.get("note")
+        note_txt = sanitize_public_text(raw_txt) if isinstance(raw_txt, str) else ""
+        if not did or not sid or not note_txt.strip():
+            unmatched_field_notes.append({"reason": f"field_notes[#{i}] 缺少有效的 day_id、stop_id 或 note"})
+            continue
+        stop_meta = idx["stops"].get((did, sid))
+        if stop_meta is None:
+            unmatched_field_notes.append({"day_id": did, "stop_id": sid, "reason": "当前行程中无此站点"})
+            continue
+        if _row_revision_mismatch(row, pack_rev, trip_rev) and not stop_meta["explicit"]:
+            if not _row_matches_entity_name(row, stop_meta["names"], ("stop_name", "name", "local")):
+                unmatched_field_notes.append({
+                    "day_id": did,
+                    "stop_id": sid,
+                    "reason": "data_revision 已变化且该站点仅存在派生位置 ID，名称未核对一致，拒绝按位置误匹配",
+                })
                 continue
-            stop_meta = idx["stops"].get((did, sid))
-            if stop_meta is None:
-                unmatched_field_notes.append({"day_id": did, "stop_id": sid, "reason": "当前行程中无此站点"})
-                continue
-            if revision_mismatch and not stop_meta["explicit"]:
-                if not _row_matches_entity_name(row, stop_meta["names"], ("name", "stop_name", "local")):
-                    unmatched_field_notes.append({
-                        "day_id": did,
-                        "stop_id": sid,
-                        "reason": "data_revision 已变化且该站点仅存在派生位置 ID，名称未核对一致，拒绝按位置误匹配",
-                    })
-                    continue
-            matched_field_notes.append({"day_id": did, "stop_id": sid, "note": note_txt})
-    if unmatched_field_notes and "部分实体无法在当前行程中按稳定 ID 匹配，已自动跳过归档。" not in warnings:
-        warnings.append("部分现场备忘无法在当前行程中按稳定 ID 匹配，已自动跳过归档。")
+        matched_field_notes.append({"day_id": did, "stop_id": sid, "note": note_txt})
+    if unmatched_field_notes:
+        warnings.append(f"已跳过 {len(unmatched_field_notes)} 条格式异常或未匹配的现场备忘，详见 unmatched_field_notes。")
 
     return {
         "schema": HOME_PACK_SCHEMA,
@@ -750,6 +803,49 @@ def recover_pending_home_ops(
         return _run()
 
 
+def _archive_home(
+    trip: dict[str, Any],
+    parsed: dict[str, Any],
+    ledger_summary: dict[str, Any],
+    *,
+    tdir: Path,
+    lib_root: Path,
+    allow_cache: bool,
+    dry_run: bool,
+) -> dict[str, Any]:
+    """Use the same sanitized, unabridged field notes in preview and commit."""
+    # Only check-ins confirm city visits, never notes, spending or flown segments.
+    confirmed = bool(parsed["matched_checkins"])
+    checkins = parsed["matched_checkins_payload"]
+    recap = None
+    if parsed["matched_field_notes"]:
+        # Generic recap takeaways are limited to 200 characters. Supply a prepared
+        # recap so the complete sanitized note (including newlines) reaches Markdown.
+        recap = recap_mod.build_trip_recap(
+            trip, trip_dir=tdir, ledger_summary=ledger_summary, checkins_data=checkins, recap_confirmed=confirmed,
+        )
+        recap["top_takeaways"]["notes"] = [
+            sanitize_public_text(f"[{n['day_id']}/{n['stop_id']}] {n['note']}")
+            for n in parsed["matched_field_notes"]
+        ]
+    return recap_mod.archive_trip_to_library(
+        trip,
+        trip_dir=tdir,
+        ledger_summary=ledger_summary,
+        checkins_data=checkins,
+        recap=recap,
+        flown_flight_ids=parsed["matched_flown_flight_ids"],
+        flown_flight_snapshots=parsed["matched_flown_snapshots"],
+        meal_choices=parsed["matched_meal_choices"],
+        recap_confirmed=confirmed,
+        library_root=lib_root,
+        write_recap_md=True,
+        allow_cache=allow_cache,
+        dry_run=dry_run,
+        _already_locked=not dry_run,
+    )
+
+
 def _build_home_preview(
     trip_dir: Path,
     pack_path: str | Path,
@@ -804,26 +900,8 @@ def _build_home_preview(
         }
 
     # Preflight library archive (strictly read-only dry_run; catches any corrupt archive JSON upfront).
-    # P0-03: decouple paid / flown / visited — ledger-only or flight-only packs NEVER confirm city visits!
-    has_visit_evidence = bool(parsed["matched_checkins"])
-    field_note_lines = [
-        f"[{n['day_id']}/{n['stop_id']}] {n['note']}"
-        for n in parsed["matched_field_notes"]
-    ] or None
-    archive_prev = recap_mod.archive_trip_to_library(
-        trip,
-        trip_dir=tdir,
-        ledger_summary=projected_ledger_summary,
-        checkins_data=parsed["matched_checkins_payload"],
-        takeaways=field_note_lines,
-        flown_flight_ids=parsed["matched_flown_flight_ids"],
-        flown_flight_snapshots=parsed["matched_flown_snapshots"],
-        meal_choices=parsed["matched_meal_choices"],
-        recap_confirmed=has_visit_evidence,
-        library_root=lib_root,
-        write_recap_md=True,
-        allow_cache=allow_cache,
-        dry_run=True,
+    archive_prev = _archive_home(
+        trip, parsed, projected_ledger_summary, tdir=tdir, lib_root=lib_root, allow_cache=allow_cache, dry_run=True,
     )
 
     # Read-only preference proposals (never written by home)
@@ -1000,27 +1078,8 @@ def _execute_home_commit(
     atomic_write_json(jpath, journal)
 
     # Step 3: Archive sanitized library files + recap.md (reusing library/.archive.lock)
-    # P0-03: decouple paid / flown / visited — only checkins confirm city visits!
-    has_visit_evidence = bool(parsed["matched_checkins"])
-    field_note_lines = [
-        f"[{n['day_id']}/{n['stop_id']}] {n['note']}"
-        for n in parsed["matched_field_notes"]
-    ] or None
-    arch_res = recap_mod.archive_trip_to_library(
-        trip,
-        trip_dir=tdir,
-        ledger_summary=post_ledger_summary,
-        checkins_data=parsed["matched_checkins_payload"],
-        takeaways=field_note_lines,
-        flown_flight_ids=parsed["matched_flown_flight_ids"],
-        flown_flight_snapshots=parsed["matched_flown_snapshots"],
-        meal_choices=parsed["matched_meal_choices"],
-        recap_confirmed=has_visit_evidence,
-        library_root=lib_root,
-        write_recap_md=True,
-        allow_cache=allow_cache,
-        dry_run=False,
-        _already_locked=True,
+    arch_res = _archive_home(
+        trip, parsed, post_ledger_summary, tdir=tdir, lib_root=lib_root, allow_cache=allow_cache, dry_run=False,
     )
     journal["steps"]["library"] = True
     journal["status"] = "committed"

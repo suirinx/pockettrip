@@ -98,6 +98,50 @@
     const storageKey = String(appData.storage_key || "travel-chk-trip");
     const canonicalTripId = String(appData.trip_id || (appData.solo_ledger && appData.solo_ledger.trip_id) || "");
     const legacyTripIds = Array.isArray(appData.legacy_trip_ids) ? appData.legacy_trip_ids : [];
+    const legacyFlightIdMap =
+      appData.legacy_flight_id_map && typeof appData.legacy_flight_id_map === "object"
+        ? appData.legacy_flight_id_map
+        : {};
+    const fieldNotesKey = canonicalTripId ? "travel-chk-" + canonicalTripId + "-notes" : storageKey + "-notes";
+    const flownKey = canonicalTripId ? "travel-chk-" + canonicalTripId + "-flown" : storageKey + "-flown";
+    const curDataRev = Number.isInteger(appData.data_revision) ? appData.data_revision : 1;
+    const normEntityName = (v) =>
+      v == null || typeof v === "boolean" ? "" : String(v).trim().toLowerCase().replace(/\s+/g, " ");
+    function isStopRecordValidForCard(entry, cardEl) {
+      if (!entry || !cardEl || typeof entry !== "object") return true;
+      const recRev = Number.isInteger(entry.data_revision) ? entry.data_revision : null;
+      if (recRev === null || recRev === curDataRev) return true;
+      const isExplicit =
+        cardEl.dataset.explicitId === "1" ||
+        (cardEl.dataset.explicitId === undefined && !/^d\d+-s\d+$/.test(cardEl.dataset.stopId || ""));
+      if (isExplicit) return true;
+      const expectedNames = new Set(
+        [normEntityName(cardEl.dataset.stopName), normEntityName(cardEl.dataset.stopLocal)].filter(Boolean)
+      );
+      const candNames = [
+        normEntityName(entry.stop_name),
+        normEntityName(entry.name),
+        normEntityName(entry.local),
+      ].filter(Boolean);
+      return Boolean(expectedNames.size && candNames.some((n) => expectedNames.has(n)));
+    }
+    function buildEffectiveDoneMap(items) {
+      const view = Object.create(null);
+      for (const el of items || []) {
+        const sk = el && el.dataset ? el.dataset.stopKey : "";
+        if (!sk || !Object.prototype.hasOwnProperty.call(doneStops, sk)) continue;
+        const entry = doneStops[sk];
+        if (isStopRecordValidForCard(entry, el)) view[sk] = entry;
+      }
+      return view;
+    }
+    function getEffectiveStopState(cardEl) {
+      if (!cardEl || !cardEl.dataset) return null;
+      const sk = cardEl.dataset.stopKey;
+      const entry = sk ? doneStops[sk] : undefined;
+      if (!isStopRecordValidForCard(entry, cardEl)) return null;
+      return checkinMod.getStopState(doneStops, sk);
+    }
     const progressLockName = "travel-progress:" + storageKey;
     const pendingProgressDeltas = Object.create(null);
     let progressCommitChain = Promise.resolve();
@@ -155,17 +199,90 @@
     // One-time localStorage migration: legacy title-prefix, positional keys, AND explicit legacy_trip_ids
     (() => {
       try {
+        const dstKeyForSuffix = (suf) =>
+          suf === "-notes" ? fieldNotesKey : suf === "-flown" ? flownKey : storageKey + suf;
+        const setItemPersisted = (k, v) => {
+          try {
+            const r = localStorage.setItem(k, v);
+            if (r && typeof r === "object" && (r.ok === false || r.persisted === false)) return false;
+            return true;
+          } catch (_) {
+            return false;
+          }
+        };
+        const readMigProgress = (flagKey) => {
+          const raw = localStorage.getItem(flagKey);
+          if (raw === "1") return { allDone: true, done: {} };
+          if (!raw) return { allDone: false, done: {} };
+          try {
+            const o = JSON.parse(raw);
+            if (o && typeof o === "object" && o.done && typeof o.done === "object") {
+              return { allDone: false, done: Object.assign({}, o.done) };
+            }
+          } catch (_) {}
+          return { allDone: false, done: {} };
+        };
+        const saveMigProgress = (flagKey, doneMapObj, allSuffixes) => {
+          if (allSuffixes.every((s) => doneMapObj[s])) {
+            setItemPersisted(flagKey, "1");
+          } else if (Object.keys(doneMapObj).length > 0) {
+            setItemPersisted(flagKey, JSON.stringify({ done: doneMapObj }));
+          }
+        };
+
+        // Historical migrated-v5="1" only covered the 5 original sections; notes & flown use
+        // their own versioned flag so upgrading with explicit legacy_trip_ids migrates notes/flown
+        // cleanly without ever resurrecting cleared original 5 sections.
+        const V5_BASE_SUFFIXES = ["", "-stops", "-meals", "-shop", "-theme"];
+        const NOTES_FLOWN_SUFFIXES = ["-notes", "-flown"];
+        const rawExactIds = [];
+        if (ledgerMod && typeof ledgerMod.findMatchingLegacyTripIds === "function") {
+          for (const rawLid of ledgerMod.findMatchingLegacyTripIds(localStorage, canonicalTripId, legacyTripIds)) {
+            if (rawLid) rawExactIds.push(String(rawLid));
+          }
+        }
+        for (const lid of legacyTripIds) {
+          if (lid) rawExactIds.push(String(lid));
+        }
+        // Deterministically group exact IDs by logical public token:
+        // 1. Canonical trip group first
+        // 2. Declared legacy_trip_ids order (newest-first) across distinct logical groups
+        // 3. Public-token key BEFORE its raw-ID predecessor within each group so an explicitly
+        //    cleared public-token key ("{}") always wins over stale raw predecessors.
+        const toPubTok = (id) =>
+          ledgerMod && typeof ledgerMod.safePublicTripToken === "function" ? ledgerMod.safePublicTripToken(id) : id;
+        const declaredGroupOrder = new Map();
+        for (let i = 0; i < legacyTripIds.length; i++) {
+          const pub = toPubTok(String(legacyTripIds[i] || ""));
+          if (pub && pub !== canonicalTripId && !declaredGroupOrder.has(pub)) {
+            declaredGroupOrder.set(pub, i + 1);
+          }
+        }
+        const uniqueExactIds = [...new Set(rawExactIds.filter(Boolean))];
+        const orderedExactIds = uniqueExactIds.sort((a, b) => {
+          const pubA = toPubTok(a);
+          const pubB = toPubTok(b);
+          const aPri = pubA === canonicalTripId ? 0 : declaredGroupOrder.has(pubA) ? declaredGroupOrder.get(pubA) : 1e9;
+          const bPri = pubB === canonicalTripId ? 0 : declaredGroupOrder.has(pubB) ? declaredGroupOrder.get(pubB) : 1e9;
+          if (aPri !== bPri) return aPri - bPri;
+          if (pubA !== pubB) return pubA.localeCompare(pubB);
+          const aIsPub = a === pubA ? 0 : 1;
+          const bIsPub = b === pubB ? 0 : 1;
+          if (aIsPub !== bIsPub) return aIsPub - bIsPub;
+          return a.localeCompare(b);
+        });
+        const exactIdBases = orderedExactIds.map((id) => "travel-chk-" + id);
+        const exactIdOldKeys = [...new Set(exactIdBases.filter(Boolean))];
+
         const migFlag = storageKey + "-migrated-v5";
-        if (!localStorage.getItem(migFlag)) {
+        const v5Prog = readMigProgress(migFlag);
+        if (!v5Prog.allDone) {
           const lmap = appData.legacy_key_map && typeof appData.legacy_key_map === "object" ? appData.legacy_key_map : {};
-          const candidates = [];
+          const candidates = [...exactIdBases];
           if (lmap.old_storage_key) candidates.push(String(lmap.old_storage_key));
           if (lmap.old_title_prefix) candidates.push("travel-chk-" + String(lmap.old_title_prefix).slice(0, 24));
           if (appData.legacy_storage_key) candidates.push(String(appData.legacy_storage_key));
-          for (const lid of legacyTripIds) {
-            if (lid) candidates.push("travel-chk-" + String(lid));
-          }
-          const oldKeys = [...new Set(candidates.filter((k) => k && k !== storageKey))];
+          const oldKeys = [...new Set(candidates.filter(Boolean))];
           const stopMap = lmap.stops && typeof lmap.stops === "object" ? lmap.stops : {};
           const mealMap = lmap.meals && typeof lmap.meals === "object" ? lmap.meals : {};
           const pickMap = lmap.meal_picks && typeof lmap.meal_picks === "object" ? lmap.meal_picks : {};
@@ -187,47 +304,152 @@
             }
             return val;
           };
-          const migrateSuffix = (oldBase, suffix, keyMap, valueMapper) => {
-            const dstKey = storageKey + suffix;
-            if (localStorage.getItem(dstKey)) return;
-            const raw = localStorage.getItem(oldBase + suffix);
-            if (!raw) return;
-            try {
-              const parsed = JSON.parse(raw);
-              if (!parsed || typeof parsed !== "object") return;
-              localStorage.setItem(dstKey, JSON.stringify(remapEntries(parsed, keyMap, valueMapper)));
-            } catch (_) {}
-          };
-          const remapInPlace = (suffix, keyMap, valueMapper) => {
-            const dstKey = storageKey + suffix;
-            const raw = localStorage.getItem(dstKey);
-            if (!raw) return;
-            try {
-              const parsed = JSON.parse(raw);
-              if (!parsed || typeof parsed !== "object") return;
-              const next = remapEntries(parsed, keyMap, valueMapper);
-              if (JSON.stringify(next) !== JSON.stringify(parsed)) {
-                localStorage.setItem(dstKey, JSON.stringify(next));
-              }
-            } catch (_) {}
-          };
-
-          for (const oldBase of oldKeys) {
-            migrateSuffix(oldBase, "", null, null);
-            migrateSuffix(oldBase, "-stops", doneMap, null);
-            migrateSuffix(oldBase, "-meals", mealMap, mapMealPickVal);
-            migrateSuffix(oldBase, "-shop", shopMap, null);
-            if (!localStorage.getItem(storageKey + "-theme")) {
-              const oldTheme = localStorage.getItem(oldBase + "-theme");
-              if (oldTheme === "dark" || oldTheme === "light") {
-                localStorage.setItem(storageKey + "-theme", oldTheme);
+          const migrateSection = (bases, suf, keyMap, valueMapper) => {
+            if (v5Prog.done[suf]) return;
+            const dstKey = dstKeyForSuffix(suf);
+            let ok = true;
+            if (!localStorage.getItem(dstKey)) {
+              for (const oldBase of bases) {
+                const srcKey = oldBase + suf;
+                if (srcKey === dstKey) continue;
+                const raw = localStorage.getItem(srcKey);
+                if (!raw) continue;
+                if (suf === "-theme") {
+                  if (raw === "dark" || raw === "light") {
+                    ok = setItemPersisted(dstKey, raw);
+                    break;
+                  }
+                  continue;
+                }
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (!parsed || typeof parsed !== "object") continue;
+                  ok = setItemPersisted(dstKey, JSON.stringify(remapEntries(parsed, keyMap, valueMapper)));
+                  break;
+                } catch (_) {}
               }
             }
+            if (ok && keyMap && (Object.keys(keyMap).length || (suf === "-meals" && Object.keys(pickMap).length))) {
+              const raw = localStorage.getItem(dstKey);
+              if (raw) {
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (parsed && typeof parsed === "object") {
+                    const next = remapEntries(parsed, keyMap, valueMapper);
+                    if (JSON.stringify(next) !== JSON.stringify(parsed)) {
+                      ok = setItemPersisted(dstKey, JSON.stringify(next));
+                    }
+                  }
+                } catch (_) {}
+              }
+            }
+            if (ok) v5Prog.done[suf] = 1;
+          };
+
+          migrateSection(oldKeys, "", null, null);
+          migrateSection(oldKeys, "-stops", doneMap, null);
+          migrateSection(oldKeys, "-meals", mealMap, mapMealPickVal);
+          migrateSection(oldKeys, "-shop", shopMap, null);
+          migrateSection(oldKeys, "-theme", null, null);
+          saveMigProgress(migFlag, v5Prog.done, V5_BASE_SUFFIXES);
+        }
+
+        // Dedicated versioned migration for -notes & -flown bound to canonicalTripId (isolated from
+        // title-prefix storageKey collisions; public-token sources precede raw-ID predecessors).
+        const notesFlownMigFlag = canonicalTripId
+          ? "travel-chk-" + canonicalTripId + "-migrated-notes-flown-v1"
+          : storageKey + "-migrated-notes-flown-v1";
+        const nfProg = readMigProgress(notesFlownMigFlag);
+        const isFlownRouteMatch = (fv, cb) => {
+          if (!fv || !cb || typeof fv !== "object" || Array.isArray(fv)) return false;
+          const depRaw = String(fv.dep_date || fv.dep_local || "").trim();
+          const depDate = depRaw.length >= 10 ? depRaw.slice(0, 10) : depRaw;
+          return (
+            String(fv.origin || fv.dep_iata || "").trim().toUpperCase() === String(cb.dataset.flightOrigin || "").trim().toUpperCase() &&
+            String(fv.destination || fv.arr_iata || "").trim().toUpperCase() === String(cb.dataset.flightDest || "").trim().toUpperCase() &&
+            depDate === String(cb.dataset.flightDepDate || "").trim() &&
+            String(fv.flight_no || "").trim().toUpperCase() === String(cb.dataset.flightNo || "").trim().toUpperCase()
+          );
+        };
+        if (!nfProg.allDone) {
+          const remapFlownPayload = (rawJson) => {
+            try {
+              const parsed = JSON.parse(rawJson);
+              if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return rawJson;
+              const remapped = {};
+              for (const [fk, fv] of Object.entries(parsed)) {
+                const targetFk = Object.prototype.hasOwnProperty.call(legacyFlightIdMap, fk)
+                  ? legacyFlightIdMap[fk]
+                  : fk;
+                if (fv && typeof fv === "object" && !Array.isArray(fv)) {
+                  if (fv.origin || fv.destination || fv.dep_date || fv.flight_no || fv.dep_iata || fv.arr_iata || fv.dep_local) {
+                    const cb = document.querySelector(`input[data-flown-flight="${CSS.escape(targetFk)}"]`);
+                    if (cb && !isFlownRouteMatch(fv, cb)) continue;
+                  }
+                  remapped[targetFk] = Object.assign({}, fv, { flight_id: targetFk });
+                } else {
+                  remapped[targetFk] = fv;
+                }
+              }
+              return JSON.stringify(remapped);
+            } catch (_) {
+              return rawJson;
+            }
+          };
+          for (const suf of NOTES_FLOWN_SUFFIXES) {
+            if (nfProg.done[suf]) continue;
+            const dstKey = dstKeyForSuffix(suf);
+            let ok = true;
+            if (!localStorage.getItem(dstKey)) {
+              for (const oldBase of exactIdOldKeys) {
+                const srcKey = oldBase + suf;
+                if (srcKey === dstKey) continue;
+                const oldVal = localStorage.getItem(srcKey);
+                if (oldVal) {
+                  const valToWrite = suf === "-flown" ? remapFlownPayload(oldVal) : oldVal;
+                  ok = setItemPersisted(dstKey, valToWrite);
+                  break;
+                }
+              }
+            }
+            if (ok) nfProg.done[suf] = 1;
           }
-          if (Object.keys(doneMap).length) remapInPlace("-stops", doneMap, null);
-          if (Object.keys(mealMap).length || Object.keys(pickMap).length) remapInPlace("-meals", mealMap, mapMealPickVal);
-          if (Object.keys(shopMap).length) remapInPlace("-shop", shopMap, null);
-          localStorage.setItem(migFlag, "1");
+          saveMigProgress(notesFlownMigFlag, nfProg.done, NOTES_FLOWN_SUFFIXES);
+        }
+
+        // One-time per-section non-destructive migration for unhashed legacy raw trip_id keys
+        // (e.g. CUSTOM-2027 -> trip-3b59d4dd384e) when migrated-v5 already ran on an earlier build.
+        // Strictly excludes explicit public aliases already consumed by migrated-v5 so user resets never resurrect.
+        const rawTokMigFlag = storageKey + "-migrated-raw-token-v1";
+        const rawProg = readMigProgress(rawTokMigFlag);
+        if (!rawProg.allDone && ledgerMod && typeof ledgerMod.findMatchingLegacyTripIds === "function" && canonicalTripId) {
+          const rawLegacyIds = ledgerMod
+            .findMatchingLegacyTripIds(localStorage, canonicalTripId, [])
+            .filter(
+              (rid) =>
+                rid &&
+                rid !== canonicalTripId &&
+                !legacyTripIds.includes(rid) &&
+                ledgerMod.safePublicTripToken(rid) === canonicalTripId
+            );
+          for (const suf of V5_BASE_SUFFIXES) {
+            if (rawProg.done[suf]) continue;
+            const dstKey = dstKeyForSuffix(suf);
+            let ok = true;
+            if (!localStorage.getItem(dstKey)) {
+              for (const rawLid of rawLegacyIds) {
+                const srcKey = "travel-chk-" + String(rawLid) + suf;
+                if (srcKey === dstKey) continue;
+                const oldVal = localStorage.getItem(srcKey);
+                if (oldVal) {
+                  ok = setItemPersisted(dstKey, oldVal);
+                  break;
+                }
+              }
+            }
+            if (ok) rawProg.done[suf] = 1;
+          }
+          saveMigProgress(rawTokMigFlag, rawProg.done, V5_BASE_SUFFIXES);
         }
       } catch (_) {}
 
@@ -244,8 +466,8 @@
           legacyTripIds,
         });
         if (migPromise && typeof migPromise.then === "function") {
-          migPromise.then(() => {
-            if (typeof window.__travelRefreshLedgerUI === "function") window.__travelRefreshLedgerUI();
+          migPromise.then((migRes) => {
+            if (typeof window.__travelRefreshLedgerUI === "function") window.__travelRefreshLedgerUI(migRes);
           }).catch(() => {});
         }
       } catch (_) {}
@@ -433,14 +655,22 @@
       }
       if (canvas) canvas.classList.toggle("map-focus", asset.useCssCrop);
       if (verSwitchEl) verSwitchEl.hidden = !asset.hasFull;
+      const _extForUri = (uri) => {
+        const s = String(uri || "");
+        if (/^data:image\/png/i.test(s)) return ".png";
+        if (/^data:image\/jpe?g/i.test(s)) return ".jpg";
+        return ".webp";
+      };
       if (saveMapEl) {
         saveMapEl.href = asset.mapSrc || "#";
-        saveMapEl.download = (sh.map_file || sh.file || "map.webp").replace(/\.png$/i, ".webp");
+        const extM = _extForUri(asset.mapSrc);
+        saveMapEl.download = (sh.map_file || sh.file || "map" + extM).replace(/\.(?:png|webp|jpe?g)$/i, extM);
       }
       if (saveFullEl) {
         saveFullEl.hidden = !asset.hasFull;
         saveFullEl.href = asset.fullSrc || "#";
-        saveFullEl.download = (sh.file || "poster.webp").replace(/\.png$/i, ".webp");
+        const extF = _extForUri(asset.fullSrc);
+        saveFullEl.download = (sh.file || "poster" + extF).replace(/\.(?:png|webp|jpe?g)$/i, extF);
       }
       stage.querySelectorAll(".sh-btn").forEach((b, bi) => b.classList.toggle("active", bi === sheetIdx));
       stage.querySelectorAll(".pv-btn").forEach((b) => b.classList.toggle("active", b.dataset.posterVer === asset.ver));
@@ -621,20 +851,35 @@
     const doneKey = storageKey + "-stops";
     let doneStops = {};
     try { doneStops = JSON.parse(localStorage.getItem(doneKey) || "{}"); } catch (_) {}
-    // One-time safe upgrade of unambiguous legacy bare stop/meal keys -> composite day:kind:id keys
+    // One-time safe upgrade of unambiguous legacy bare/typography-converted stop/meal keys -> composite day:kind:id keys
     (() => {
       try {
-        const counts = {};
+        const counts = Object.create(null);
+        const typoCounts = Object.create(null);
         const items = [...document.querySelectorAll(".tl-item[data-legacy-key]")];
+        const allCurrentStopKeys = new Set(items.map((el) => el.dataset.stopKey).filter(Boolean));
         items.forEach((el) => {
           const lk = el.dataset.legacyKey;
           if (lk) counts[lk] = (counts[lk] || 0) + 1;
+          const tk = el.dataset.typoLegacyKey;
+          if (tk) typoCounts[tk] = (typoCounts[tk] || 0) + 1;
         });
         let changed = false;
         items.forEach((el) => {
           const lk = el.dataset.legacyKey;
+          const tk = el.dataset.typoLegacyKey;
           const ck = el.dataset.stopKey;
-          if (lk && ck && lk !== ck && counts[lk] === 1 && Object.prototype.hasOwnProperty.call(doneStops, lk) && !Object.prototype.hasOwnProperty.call(doneStops, ck)) {
+          if (
+            tk && ck && tk !== ck && !allCurrentStopKeys.has(tk) && typoCounts[tk] === 1 &&
+            Object.prototype.hasOwnProperty.call(doneStops, tk) && !Object.prototype.hasOwnProperty.call(doneStops, ck)
+          ) {
+            doneStops[ck] = doneStops[tk];
+            delete doneStops[tk];
+            changed = true;
+          } else if (
+            lk && ck && lk !== ck && !allCurrentStopKeys.has(lk) && counts[lk] === 1 &&
+            Object.prototype.hasOwnProperty.call(doneStops, lk) && !Object.prototype.hasOwnProperty.call(doneStops, ck)
+          ) {
             doneStops[ck] = doneStops[lk];
             delete doneStops[lk];
             changed = true;
@@ -652,9 +897,10 @@
       const items = [...ol.querySelectorAll(":scope > .tl-item")];
       items.forEach((it) => it.classList.remove("grouped-hidden"));
 
+      const effDone = buildEffectiveDoneMap(items);
       const runs = checkinMod.computeDoneGroupRuns(
         items.map((el) => ({ el, stopKey: el.dataset.stopKey })),
-        doneStops
+        effDone
       );
       const activeGids = new Set(runs.map((r) => `${dayKey}-grp-${r.ordinal}`));
       for (const oldGid of [...expandedDoneGroups]) {
@@ -710,8 +956,9 @@
         const dk = ol.dataset.dayTimeline;
         const items = [...ol.querySelectorAll(":scope > .tl-item")];
         const total = items.length;
-        const doneCount = items.filter((c) => checkinMod.isDoneEntry(doneStops[c.dataset.stopKey])).length;
-        const skippedCount = items.filter((c) => checkinMod.getStopState(doneStops, c.dataset.stopKey) === "skipped").length;
+        const effDone = buildEffectiveDoneMap(items);
+        const doneCount = items.filter((c) => checkinMod.isDoneEntry(effDone[c.dataset.stopKey])).length;
+        const skippedCount = items.filter((c) => checkinMod.getStopState(effDone, c.dataset.stopKey) === "skipped").length;
         const visitedCount = doneCount - skippedCount;
         const pct = total ? Math.round((doneCount / total) * 100) : 0;
 
@@ -729,7 +976,7 @@
 
         const nextWrap = checkinMod.findNextUpItem(
           items.map((el) => ({ el, stopKey: el.dataset.stopKey })),
-          doneStops
+          effDone
         );
         const nextItem = nextWrap ? nextWrap.el : null;
         const bar = document.querySelector(`[data-next-bar="${dk}"]`);
@@ -791,10 +1038,9 @@
       }
     }
 
-    // Apply initial done / skipped states
+    // Apply initial done / skipped states (skipping stale cross-revision positional records non-destructively)
     document.querySelectorAll(".tl-item[data-stop-key]").forEach((card) => {
-      const sk = card.dataset.stopKey;
-      syncStopCardVisual(card, checkinMod.getStopState(doneStops, sk));
+      syncStopCardVisual(card, getEffectiveStopState(card));
     });
 
     // Live countdown refresh ONLY if any item carries queue margin data
@@ -805,7 +1051,7 @@
           const items = [...ol.querySelectorAll(":scope > .tl-item")];
           const nextWrap = checkinMod.findNextUpItem(
             items.map((el) => ({ el, stopKey: el.dataset.stopKey })),
-            doneStops
+            buildEffectiveDoneMap(items)
           );
           updateQueuePillForBar(dk, nextWrap ? nextWrap.el : null);
         });
@@ -824,23 +1070,59 @@
     const mealChoiceKey = storageKey + "-meals";
     let mealChoices = {};
     try { mealChoices = JSON.parse(localStorage.getItem(mealChoiceKey) || "{}"); } catch (_) {}
-    // Upgrade unambiguous legacy bare meal keys -> composite day:meal:id keys
+    // Upgrade unambiguous legacy bare/typography-converted meal keys & candidate IDs -> composite day:meal:id keys
     (() => {
       try {
-        const counts = {};
+        const counts = Object.create(null);
+        const typoCounts = Object.create(null);
         const cards = [...document.querySelectorAll(".meal-card[data-legacy-key]")];
+        const allCurrentMealKeys = new Set(cards.map((c) => c.dataset.mealKey).filter(Boolean));
         cards.forEach((c) => {
           const lk = c.dataset.legacyKey;
           if (lk) counts[lk] = (counts[lk] || 0) + 1;
+          const tk = c.dataset.typoLegacyKey;
+          if (tk) typoCounts[tk] = (typoCounts[tk] || 0) + 1;
         });
         let changed = false;
         cards.forEach((c) => {
           const lk = c.dataset.legacyKey;
+          const tk = c.dataset.typoLegacyKey;
           const ck = c.dataset.mealKey;
-          if (lk && ck && lk !== ck && counts[lk] === 1 && Object.prototype.hasOwnProperty.call(mealChoices, lk) && !Object.prototype.hasOwnProperty.call(mealChoices, ck)) {
+          if (
+            tk && ck && tk !== ck && !allCurrentMealKeys.has(tk) && typoCounts[tk] === 1 &&
+            Object.prototype.hasOwnProperty.call(mealChoices, tk) && !Object.prototype.hasOwnProperty.call(mealChoices, ck)
+          ) {
+            mealChoices[ck] = mealChoices[tk];
+            delete mealChoices[tk];
+            changed = true;
+          } else if (
+            lk && ck && lk !== ck && !allCurrentMealKeys.has(lk) && counts[lk] === 1 &&
+            Object.prototype.hasOwnProperty.call(mealChoices, lk) && !Object.prototype.hasOwnProperty.call(mealChoices, ck)
+          ) {
             mealChoices[ck] = mealChoices[lk];
             delete mealChoices[lk];
             changed = true;
+          }
+          if (ck && Object.prototype.hasOwnProperty.call(mealChoices, ck) && typeof mealChoices[ck] === "string") {
+            const rows = [...c.querySelectorAll(".meal-pick-row")];
+            const curCands = new Set(rows.map((r) => r.dataset.candId).filter(Boolean));
+            const curVal = mealChoices[ck];
+            if (!curCands.has(curVal)) {
+              const typoCandCounts = Object.create(null);
+              const typoCandTarget = Object.create(null);
+              rows.forEach((r) => {
+                const tc = r.dataset.typoCandId;
+                const cc = r.dataset.candId;
+                if (tc && cc && !curCands.has(tc)) {
+                  typoCandCounts[tc] = (typoCandCounts[tc] || 0) + 1;
+                  typoCandTarget[tc] = cc;
+                }
+              });
+              if (typoCandCounts[curVal] === 1) {
+                mealChoices[ck] = typoCandTarget[curVal];
+                changed = true;
+              }
+            }
           }
         });
         if (changed) localStorage.setItem(mealChoiceKey, JSON.stringify(mealChoices));
@@ -1145,7 +1427,7 @@
             if (commitRes && commitRes.map) {
               doneStops = commitRes.map;
               document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
-                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+                syncStopCardVisual(c, getEffectiveStopState(c));
               });
               updateDayProgress();
             }
@@ -1159,11 +1441,17 @@
         e.stopPropagation();
         const sk = skipBtn.dataset.skipStop;
         const card = skipBtn.closest(".tl-item");
-        const curSt = checkinMod.getStopState(doneStops, sk);
+        const curSt = getEffectiveStopState(card);
         if (curSt !== "skipped" && skipBtn.dataset.lockWarn && typeof window.confirm === "function") {
           if (!window.confirm(t("skip_lock_confirm"))) return;
         }
-        const toggledOpt = checkinMod.toggleStopSkipped(doneStops, sk);
+        const skipMeta = {
+          stop_name: (card && card.dataset.stopName) || "",
+          local: (card && card.dataset.stopLocal) || "",
+          data_revision: curDataRev,
+        };
+        const skipBase = isStopRecordValidForCard(doneStops[sk], card) ? doneStops : Object.assign({}, doneStops, { [sk]: undefined });
+        const toggledOpt = checkinMod.toggleStopSkipped(skipBase, sk, skipMeta);
         doneStops = toggledOpt.doneMap;
         const targetEntry = Object.prototype.hasOwnProperty.call(doneStops, sk) ? doneStops[sk] : null;
         if (card) {
@@ -1199,7 +1487,7 @@
             if (commitRes && commitRes.map) {
               doneStops = commitRes.map;
               document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
-                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+                syncStopCardVisual(c, getEffectiveStopState(c));
               });
               updateDayProgress();
             }
@@ -1215,7 +1503,13 @@
         const card = dn.closest(".tl-item");
         const tz = (card && card.dataset.stopZone) || card?.closest(".page")?.dataset.zone || "";
         const localIso = clockMod.formatLocalIso(tz, new Date());
-        const toggledOpt = checkinMod.toggleStopDone(doneStops, sk, localIso);
+        const doneMeta = {
+          stop_name: (card && card.dataset.stopName) || "",
+          local: (card && card.dataset.stopLocal) || "",
+          data_revision: curDataRev,
+        };
+        const doneBase = isStopRecordValidForCard(doneStops[sk], card) ? doneStops : Object.assign({}, doneStops, { [sk]: undefined });
+        const toggledOpt = checkinMod.toggleStopDone(doneBase, sk, localIso, doneMeta);
         doneStops = toggledOpt.doneMap;
         const nowDone = toggledOpt.nowDone;
         const targetEntry = Object.prototype.hasOwnProperty.call(doneStops, sk) ? doneStops[sk] : null;
@@ -1243,7 +1537,7 @@
             if (commitRes && commitRes.map) {
               doneStops = commitRes.map;
               document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
-                syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+                syncStopCardVisual(c, getEffectiveStopState(c));
               });
               updateDayProgress();
             }
@@ -1359,7 +1653,8 @@
       if (jn) {
         const dk = jn.dataset.jumpNext;
         const cards = [...document.querySelectorAll(`.tl-item[data-day-key="${dk}"]`)];
-        const nextCard = cards.find((c) => !checkinMod.isDoneEntry(doneStops[c.dataset.stopKey])) || cards[0];
+        const effDone = buildEffectiveDoneMap(cards);
+        const nextCard = cards.find((c) => !checkinMod.isDoneEntry(effDone[c.dataset.stopKey])) || cards[0];
         if (nextCard) jumpToTarget(null, nextCard.id);
         return;
       }
@@ -1479,13 +1774,58 @@
     window.addEventListener("scroll", () => { if (fabTop) fabTop.classList.toggle("show", window.scrollY > 440); }, { passive: true });
     fabTop?.addEventListener("click", () => window.scrollTo({ top: 0, behavior: smoothScrollMode() }));
 
-    // ---------- 6b. Optional 1-Line Stop Field Notes (persisted locally & exported in trip-pack/v1) ----------
-    const fieldNotesKey = storageKey + "-notes";
+    // ---------- 6b. Multi-Line Stop Field Notes (persisted locally & exported in trip-pack/v1) ----------
     let fieldNotesSaved = readEffectiveMap(fieldNotesKey, {});
+    // Upgrade unambiguous historical typography-converted field note keys -> raw composite keys
+    (() => {
+      try {
+        const typoCounts = Object.create(null);
+        const allInputs = [...document.querySelectorAll(".field-note-input[data-field-note]")];
+        const allCurrentNoteKeys = new Set(allInputs.map((inp) => inp.dataset.fieldNote).filter(Boolean));
+        allInputs.forEach((inp) => {
+          const tk = inp.dataset.typoLegacyKey;
+          if (tk) typoCounts[tk] = (typoCounts[tk] || 0) + 1;
+        });
+        let changed = false;
+        allInputs.forEach((inp) => {
+          const tk = inp.dataset.typoLegacyKey;
+          const ck = inp.dataset.fieldNote;
+          if (
+            tk && ck && tk !== ck && !allCurrentNoteKeys.has(tk) && typoCounts[tk] === 1 &&
+            Object.prototype.hasOwnProperty.call(fieldNotesSaved, tk) && !Object.prototype.hasOwnProperty.call(fieldNotesSaved, ck)
+          ) {
+            fieldNotesSaved[ck] = fieldNotesSaved[tk];
+            delete fieldNotesSaved[tk];
+            changed = true;
+          }
+        });
+        if (changed) localStorage.setItem(fieldNotesKey, JSON.stringify(fieldNotesSaved));
+      } catch (_) {}
+    })();
+    const _noteTextOf = (entry) => {
+      if (typeof entry === "string") return entry;
+      if (entry && typeof entry === "object" && typeof entry.note === "string") return entry.note;
+      return "";
+    };
+    const _noteStopNameOf = (entry) =>
+      entry && typeof entry === "object" && entry.stop_name !== undefined && entry.stop_name !== null && typeof entry.stop_name !== "boolean"
+        ? String(entry.stop_name).trim()
+        : "";
+    const _noteAltNameOf = (entry) =>
+      entry && typeof entry === "object" && entry.name !== undefined && entry.name !== null && typeof entry.name !== "boolean"
+        ? String(entry.name).trim()
+        : "";
+    const _noteLocalOf = (entry) =>
+      entry && typeof entry === "object" && entry.local !== undefined && entry.local !== null && typeof entry.local !== "boolean"
+        ? String(entry.local).trim()
+        : "";
+    const _noteRevOf = (entry) =>
+      entry && typeof entry === "object" && Number.isInteger(entry.data_revision) ? entry.data_revision : null;
     function syncFieldNotesUI() {
       document.querySelectorAll(".field-note-input[data-field-note]").forEach((inp) => {
         const k = inp.dataset.fieldNote;
-        const val = typeof fieldNotesSaved[k] === "string" ? fieldNotesSaved[k] : "";
+        const entry = fieldNotesSaved[k];
+        const val = isStopRecordValidForCard(entry, inp) ? _noteTextOf(entry) : "";
         if (inp.value !== val) inp.value = val;
         const fold = inp.closest(".field-note-fold");
         if (fold) fold.classList.toggle("has-note", Boolean(val.trim()));
@@ -1496,21 +1836,26 @@
       const inp = e.target.closest && e.target.closest(".field-note-input[data-field-note]");
       if (!inp) return;
       const k = inp.dataset.fieldNote;
-      const val = String(inp.value || "").slice(0, 160);
-      if (val.trim()) fieldNotesSaved[k] = val;
+      const val = String(inp.value || "");
+      const stopName = inp.dataset.stopName || "";
+      const stopLocal = inp.dataset.stopLocal || "";
+      const storedVal = { note: val, data_revision: curDataRev };
+      if (stopName) storedVal.stop_name = stopName;
+      if (stopLocal && stopLocal !== stopName) storedVal.local = stopLocal;
+      if (val.trim()) fieldNotesSaved[k] = storedVal;
       else delete fieldNotesSaved[k];
       const fold = inp.closest(".field-note-fold");
       if (fold) fold.classList.toggle("has-note", Boolean(val.trim()));
       if (!pendingProgressDeltas[fieldNotesKey]) pendingProgressDeltas[fieldNotesKey] = Object.create(null);
-      pendingProgressDeltas[fieldNotesKey][k] = val.trim() ? { op: "set", value: val } : { op: "delete" };
+      pendingProgressDeltas[fieldNotesKey][k] = val.trim() ? { op: "set", value: storedVal } : { op: "delete" };
       enqueueProgressMutation(
         fieldNotesKey,
         () => fieldNotesSaved,
         (liveMap) => {
           const next = Object.assign({}, liveMap);
           if (val.trim()) {
-            next[k] = val;
-            return { map: next, entryDeltas: { [k]: { op: "set", value: val } } };
+            next[k] = storedVal;
+            return { map: next, entryDeltas: { [k]: { op: "set", value: storedVal } } };
           }
           delete next[k];
           return { map: next, entryDeltas: { [k]: { op: "delete" } } };
@@ -1573,13 +1918,12 @@
       if (!confirm(t("prep_reset_confirm"))) return;
       saved = {};
       allBoxes.forEach((cb) => { cb.checked = false; cb.closest(".chk-row")?.classList.remove("done"); });
-      try { localStorage.removeItem(storageKey); } catch (_) {}
+      try { localStorage.setItem(storageKey, "{}"); } catch (_) {}
       updatePrepStats();
     });
     updatePrepStats();
 
     // Flown flight explicit confirmation persistence with route snapshot (P0-D)
-    const flownKey = storageKey + "-flown";
     let flownSaved = {};
     try { flownSaved = JSON.parse(localStorage.getItem(flownKey) || "{}"); } catch (_) {}
     function flightSnapshotFromEl(cb) {
@@ -1591,9 +1935,36 @@
         flight_no: String(cb.dataset.flightNo || "").trim().toUpperCase(),
       };
     }
+    function isFlownRecordValidForCheckbox(val, cb) {
+      if (!val || !cb) return false;
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const hasRoute = Boolean(val.origin || val.destination || val.dep_date || val.flight_no || val.dep_iata || val.arr_iata || val.dep_local);
+        if (!hasRoute) return curDataRev <= 1;
+        const depRaw = String(val.dep_date || val.dep_local || "").trim();
+        const depDate = depRaw.length >= 10 ? depRaw.slice(0, 10) : depRaw;
+        return (
+          String(val.origin || val.dep_iata || "").trim().toUpperCase() === String(cb.dataset.flightOrigin || "").trim().toUpperCase() &&
+          String(val.destination || val.arr_iata || "").trim().toUpperCase() === String(cb.dataset.flightDest || "").trim().toUpperCase() &&
+          depDate === String(cb.dataset.flightDepDate || "").trim() &&
+          String(val.flight_no || "").trim().toUpperCase() === String(cb.dataset.flightNo || "").trim().toUpperCase()
+        );
+      }
+      return val === true && curDataRev <= 1;
+    }
+    function syncFlownCheckboxesUI() {
+      document.querySelectorAll("input[data-flown-flight]").forEach((el) => {
+        el.checked = isFlownRecordValidForCheckbox(flownSaved[el.dataset.flownFlight], el);
+      });
+    }
+    syncFlownCheckboxesUI();
+    window.addEventListener("storage", (e) => {
+      if (e.key === flownKey) {
+        try { flownSaved = JSON.parse(localStorage.getItem(flownKey) || "{}"); } catch (_) {}
+        syncFlownCheckboxesUI();
+      }
+    });
     document.querySelectorAll("input[data-flown-flight]").forEach((cb) => {
       const fid = cb.dataset.flownFlight;
-      if (flownSaved[fid]) cb.checked = true;
       cb.addEventListener("change", () => {
         const checked = cb.checked;
         const snap = checked ? flightSnapshotFromEl(cb) : null;
@@ -1614,9 +1985,7 @@
           (commitRes) => {
             if (commitRes && commitRes.map) {
               flownSaved = commitRes.map;
-              document.querySelectorAll("input[data-flown-flight]").forEach((el) => {
-                el.checked = Boolean(flownSaved[el.dataset.flownFlight]);
-              });
+              syncFlownCheckboxesUI();
             }
           }
         );
@@ -1904,7 +2273,7 @@
       enqueueProgressMutation(
         shopKey,
         () => ({}),
-        () => ({ map: {}, clearSection: true }),
+        () => ({ map: {} }),
         (commitRes) => {
           if (commitRes && commitRes.map) {
             shopSaved = commitRes.map;
@@ -1965,10 +2334,15 @@
       }
 
       let fxOverride = null;
-      try {
-        const o = JSON.parse(localStorage.getItem(FX_KEY) || "null");
-        if (o && parseDec(o.rate) && parseDec(o.rate).n > 0n) fxOverride = o;
-      } catch (_) {}
+      let fxUserEdited = false;
+      function loadFxOverrideFromStorage() {
+        try {
+          const o = JSON.parse(localStorage.getItem(FX_KEY) || "null");
+          if (o && parseDec(o.rate) && parseDec(o.rate).n > 0n) fxOverride = o;
+          else fxOverride = null;
+        } catch (_) {}
+      }
+      loadFxOverrideFromStorage();
       const fxDefault = LOCAL === BASE ? "1" : parseDec(tf.fx_rate) && parseDec(tf.fx_rate).n > 0n ? String(tf.fx_rate) : "";
       const fxRate = () => (fxOverride ? String(fxOverride.rate) : fxDefault);
       const hasFx = () => LOCAL === BASE || Boolean(parseDec(fxRate()) && parseDec(fxRate()).n > 0n);
@@ -1996,6 +2370,10 @@
               : state._corruptError || t("storage_corrupt")
           );
           if (rawBtn) rawBtn.hidden = !genuineCorrupt;
+        } else if (state && state._legacyBlocked) {
+          // Healthy canonical ledger stays usable while exposing recovery warning & raw backup for corrupt primary legacy key.
+          showStorageWarn(state._legacyError || t("storage_corrupt"));
+          if (rawBtn) rawBtn.hidden = false;
         } else {
           if (rawBtn) rawBtn.hidden = true;
         }
@@ -2016,16 +2394,29 @@
       function showStorageWarn(msg) {
         const w = $("sl-storage-warn");
         if (!w) return;
-        const txt = msg || (state && state._corrupt ? state._corruptError : "") || degradedWarnText || "";
+        const txt =
+          msg ||
+          (state && state._corrupt ? state._corruptError : "") ||
+          (state && state._legacyBlocked ? state._legacyError : "") ||
+          degradedWarnText ||
+          "";
         w.textContent = txt;
         w.hidden = !txt;
       }
       window.__travelRefreshLedgerUI = () => {
         state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
+        if (!fxUserEdited) {
+          loadFxOverrideFromStorage();
+          if (typeof renderFx === "function") {
+            renderFx();
+            recalcFxConverter();
+          }
+        }
         syncCorruptBanner();
         renderLedger();
+        if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
       };
-      const byId = () => Object.fromEntries(state.events.map((e) => [e.event_id, e]));
+      const byId = () => new Map(state.events.map((e) => [e.event_id, e]));
       const refundedOf = (id) => ledgerMod.refundedOfEvents(state.events, id);
       const baseOf = (ev) => ledgerMod.baseOfEvent(ev, BASE, MINOR);
 
@@ -2036,22 +2427,74 @@
       const setPressed = (sel, attr, val) => dlg.querySelectorAll(sel).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset[attr] === val)));
       const setErr = (msg) => { const el = $("sl-error"); if (el) el.textContent = msg || ""; };
 
-      function refreshRefundTargets(preferId) {
+      function refreshRefundTargets(preferId, preserveExisting) {
         const sel = $("sl-refund-target");
         if (!sel) return;
+        const prevId = preserveExisting ? String(preferId || lastRefundTargetId || "") : "";
         const opts = state.events.filter((e) => e.kind === "expense" && refundedOf(e.event_id) < e.amount_minor).slice().reverse();
+        const optHtml = opts
+          .map((e) => `<option value="${esc(e.event_id)}">${esc(catLabel(e.category))} · ${esc(fmt(e.amount_minor - refundedOf(e.event_id), e.currency))}${e.note ? " · " + esc(e.note) : ""}</option>`)
+          .join("");
+        if (preserveExisting && (!prevId || !opts.some((e) => e.event_id === prevId))) {
+          // Previously selected target is empty or vanished (removed/fully refunded elsewhere):
+          // NEVER silently switch to another expense across repeated background refreshes!
+          const placeholder = opts.length ? t("ledger_err_pick_refund") : t("ledger_no_refund_targets");
+          sel.innerHTML = `<option value="" selected>${esc(placeholder)}</option>${optHtml}`;
+          sel.value = "";
+          if (prevId) setErr(t("ledger_err_pick_refund"));
+          syncRefundCurrency();
+          return;
+        }
         sel.innerHTML = opts.length
-          ? opts.map((e) => `<option value="${esc(e.event_id)}">${esc(catLabel(e.category))} · ${esc(fmt(e.amount_minor - refundedOf(e.event_id), e.currency))}${e.note ? " · " + esc(e.note) : ""}</option>`).join("")
+          ? optHtml
           : `<option value="">${esc(t("ledger_no_refund_targets"))}</option>`;
         if (preferId && opts.some((e) => e.event_id === preferId)) sel.value = preferId;
         syncRefundCurrency();
       }
+      let lastRefundTargetId = "";
       function syncRefundCurrency() {
-        if (formKind !== "refund") return;
-        const target = byId()[$("sl-refund-target")?.value || ""];
-        if (target) {
-          formCur = target.currency === LOCAL ? "local" : "base";
+        const fxRow = $("sl-refund-fx-row");
+        const curBadge = $("sl-refund-cur-badge");
+        const fxHint = $("sl-refund-fx-hint");
+        const baseActualEl = $("sl-refund-base-actual");
+        if (formKind !== "refund") {
+          lastRefundTargetId = "";
+          if (fxRow) fxRow.hidden = true;
+          if (fxHint) fxHint.hidden = true;
+          return;
+        }
+        const target = byId().get($("sl-refund-target")?.value || "");
+        if (!target) {
+          lastRefundTargetId = "";
+          if (baseActualEl) baseActualEl.value = "";
+          if (fxRow) fxRow.hidden = true;
+          if (fxHint) fxHint.hidden = true;
+          return;
+        }
+        if (lastRefundTargetId && lastRefundTargetId !== target.event_id && baseActualEl) {
+          baseActualEl.value = "";
+        }
+        lastRefundTargetId = target.event_id;
+        if (target.currency === LOCAL) {
+          formCur = "local";
           setPressed("[data-cur]", "cur", formCur);
+        } else if (target.currency === BASE) {
+          formCur = "base";
+          setPressed("[data-cur]", "cur", formCur);
+        } else {
+          // Third-currency expense (e.g. USD in a CNY/JPY trip): unpress both BASE/LOCAL toggles and show explicit badge
+          dlg.querySelectorAll("[data-cur]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+        }
+        const showFx = target.currency !== BASE;
+        if (fxRow) fxRow.hidden = !showFx;
+        if (curBadge) curBadge.textContent = target.currency;
+        if (baseActualEl && !showFx) baseActualEl.value = "";
+        if (fxHint) {
+          fxHint.hidden = !showFx;
+          if (showFx) {
+            const origFx = String(target.fx_to_base || (target.currency === LOCAL ? fxRate() : "") || "");
+            fxHint.textContent = t("ledger_refund_fx_hint", { cur: target.currency, fx: origFx || "?", base: BASE });
+          }
         }
       }
       function setKind(kind, preferId) {
@@ -2061,7 +2504,14 @@
         if (sel) sel.hidden = formKind !== "refund";
         $("sl-cats-pick")?.toggleAttribute("hidden", formKind === "refund");
         dlg.querySelectorAll("[data-cur]").forEach((b) => { b.disabled = formKind === "refund"; });
-        if (formKind === "refund") refreshRefundTargets(preferId);
+        if (formKind === "refund") {
+          const baseActualEl = $("sl-refund-base-actual");
+          if (baseActualEl) baseActualEl.value = "";
+          refreshRefundTargets(preferId);
+        } else {
+          syncRefundCurrency();
+          setPressed("[data-cur]", "cur", formCur);
+        }
         setErr("");
       }
 
@@ -2069,8 +2519,11 @@
         let cur = curCode();
         let reverses = "";
         let category = formCat;
+        let fx = "";
+        let baseAmountMinor = 0;
+        let amt = 0;
         if (formKind === "refund") {
-          const target = byId()[$("sl-refund-target")?.value || ""];
+          const target = byId().get($("sl-refund-target")?.value || "");
           if (!target) { setErr(t("ledger_err_pick_refund")); return; }
           cur = target.currency;
           reverses = target.event_id;
@@ -2079,13 +2532,44 @@
           const remain = target.amount_minor - refundedOf(target.event_id);
           if (!amtR || amtR <= 0) { setErr(t("ledger_err_bad_refund_amount", { cur, digits: digits(cur) })); return; }
           if (amtR > remain) { setErr(t("ledger_err_refund_over", { remain: fmt(remain, cur) })); return; }
-        }
-        const amt = toMinor($("sl-amount").value, cur);
-        if (!amt || amt <= 0) { setErr(t("ledger_err_bad_amount", { cur, digits: digits(cur) })); return; }
-        const fx = cur === BASE ? "1" : fxRate();
-        if (cur !== BASE && (!parseDec(fx) || parseDec(fx).n === 0n)) {
-          setErr(t("ledger_err_no_fx", { cur, base: BASE }));
-          return;
+          let actualBaseMinor = null;
+          const rawActual = String($("sl-refund-base-actual")?.value || "").trim();
+          if (cur !== BASE && rawActual) {
+            actualBaseMinor = toMinor(rawActual, BASE);
+            if (!actualBaseMinor || actualBaseMinor <= 0) {
+              setErr(t("ledger_refund_err_bad_base", { base: BASE, digits: digits(BASE) }));
+              return;
+            }
+          }
+          const quote = ledgerMod.resolveRefundQuote(
+            target,
+            amtR,
+            BASE,
+            MINOR,
+            cur === LOCAL ? fxRate() : "",
+            actualBaseMinor,
+            LOCAL
+          );
+          if (!quote.ok) {
+            setErr(
+              quote.errorCode === "invalid_fx_override"
+                ? t("ledger_refund_err_bad_fx_override")
+                : t("ledger_err_no_fx", { cur, base: BASE })
+            );
+            return;
+          }
+          amt = amtR;
+          fx = quote.fx_to_base;
+          baseAmountMinor = quote.base_amount_minor;
+        } else {
+          amt = toMinor($("sl-amount").value, cur);
+          if (!amt || amt <= 0) { setErr(t("ledger_err_bad_amount", { cur, digits: digits(cur) })); return; }
+          fx = cur === BASE ? "1" : fxRate();
+          if (cur !== BASE && (!parseDec(fx) || parseDec(fx).n === 0n)) {
+            setErr(t("ledger_err_no_fx", { cur, base: BASE }));
+            return;
+          }
+          baseAmountMinor = convMinor(amt, cur, fx, BASE);
         }
         const ev = {
           event_id: "m-" + uuid(),
@@ -2095,7 +2579,7 @@
           currency: cur,
           fx_to_base: fx,
           base_currency: BASE,
-          base_amount_minor: convMinor(amt, cur, fx, BASE),
+          base_amount_minor: baseAmountMinor,
           category,
           note: String($("sl-note").value || "").trim().slice(0, 60),
           linked_entity_id: "",
@@ -2120,6 +2604,7 @@
         }
         $("sl-amount").value = "";
         $("sl-note").value = "";
+        if ($("sl-refund-base-actual")) $("sl-refund-base-actual").value = "";
         setErr("");
         if (formKind === "refund") setKind("expense");
         renderLedger();
@@ -2136,7 +2621,7 @@
           if (ev.currency === LOCAL && LOCAL !== BASE) localNet += sign * ev.amount_minor;
           if (b == null) { unconvCount++; continue; }
           if (sign > 0) spent += b; else refunded += b;
-          const cat = ev.kind === "refund" ? ((idx[ev.reverses_event_id] || {}).category || ev.category) : ev.category;
+          const cat = ev.kind === "refund" ? ((idx.get(ev.reverses_event_id) || {}).category || ev.category) : ev.category;
           cats[cat] = (cats[cat] || 0) + sign * b;
         }
         const net = spent - refunded;
@@ -2180,12 +2665,25 @@
               const d = new Date(ev.ts);
               return isNaN(d) ? "" : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
             })();
-            const rawCat = isR ? ((idx[ev.reverses_event_id] || {}).category || ev.category) : ev.category;
+            const rawCat = isR ? ((idx.get(ev.reverses_event_id) || {}).category || ev.category) : ev.category;
             const title = isR ? t("ledger_refund_prefix", { cat: catLabel(rawCat) }) : catLabel(rawCat);
             const sub = [when, ev.note].filter(Boolean).join(" · ");
             const bVal = baseOf(ev);
-            const baseTxt = ev.currency !== BASE ? `<small>${bVal == null ? esc(t("ledger_no_fx_short")) : "≈ " + esc(fmt(bVal, BASE))}</small>` : "";
+            let fxDiffTag = "";
+            if (isR && ev.currency !== BASE && bVal != null) {
+              const origExp = idx.get(ev.reverses_event_id);
+              if (origExp && origExp.fx_to_base) {
+                const expectedAtOrig = convMinor(ev.amount_minor, ev.currency, origExp.fx_to_base, BASE);
+                const diff = bVal - expectedAtOrig;
+                if (diff !== 0) {
+                  const signStr = diff > 0 ? "+" : "";
+                  fxDiffTag = ` · ${t("ledger_refund_fx_diff", { diff: signStr + fmt(diff, BASE) })}`;
+                }
+              }
+            }
+            const baseTxt = ev.currency !== BASE ? `<small>${bVal == null ? esc(t("ledger_no_fx_short")) : "≈ " + esc(fmt(bVal, BASE)) + esc(fxDiffTag)}</small>` : "";
             const acts = [
+              ev.currency !== BASE && bVal == null ? `<button type="button" class="sl-mini" data-sl-set-fx="${esc(ev.event_id)}">${esc(t("ledger_set_fx_btn"))}</button>` : "",
               !isR && remain > 0 ? `<button type="button" class="sl-mini" data-sl-refund="${esc(ev.event_id)}">${esc(t("ledger_refund_btn"))}</button>` : "",
               !referenced.has(ev.event_id) ? `<button type="button" class="sl-mini danger" data-sl-undo="${esc(ev.event_id)}">${esc(t("ledger_undo_btn"))}</button>` : "",
             ].join("");
@@ -2220,12 +2718,26 @@
         }
         const payload = ledgerMod.exportLedgerDraft(state, ledgerCfg);
         triggerDownloadJson(payload, "solo-ledger-draft.json");
-        showToast(t("ledger_export_ok", { n: state.events.length }));
+        const missingFx = typeof ledgerMod.findMissingFxEvents === "function" ? ledgerMod.findMissingFxEvents({ events: payload.events, base_currency: BASE }, BASE) : [];
+        if (missingFx.length > 0) {
+          const warnMsg = t("ledger_missing_fx_export_warn", { n: missingFx.length });
+          setErr(warnMsg);
+          showToast(warnMsg);
+        } else {
+          showToast(t("ledger_export_ok", { n: state.events.length }));
+        }
       }
 
       function exportRawBackup() {
         let raw = "";
-        try { raw = ledgerStorage.getItem(KEY) || ""; } catch (_) { raw = (state && state._corruptRaw) || ""; }
+        const srcKey =
+          (state && state._corrupt && state._corruptSourceKey) ||
+          (state && state._legacyBlocked && state._legacyCorruptKey) ||
+          KEY;
+        const fallbackRaw =
+          (state && state._corrupt && state._corruptRaw != null ? state._corruptRaw : null) ??
+          (state && state._legacyBlocked && state._legacyRaw != null ? state._legacyRaw : "");
+        try { raw = ledgerStorage.getItem(srcKey) || fallbackRaw || ""; } catch (_) { raw = fallbackRaw || ""; }
         const blob = new Blob([String(raw)], { type: "text/plain;charset=utf-8" });
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
@@ -2255,6 +2767,14 @@
             state: norm.state,
           };
           if (norm.visited_at) rec.visited_at = norm.visited_at;
+          const isForeignRev = Number.isInteger(norm.data_revision) && norm.data_revision !== curDataRev;
+          const preservedStopName = norm.stop_name || (isForeignRev ? "" : (card.dataset.stopName || ""));
+          const preservedLocal = norm.local || (isForeignRev ? "" : (card.dataset.stopLocal || ""));
+          const preservedAltName = norm.name && norm.name !== preservedStopName && norm.name !== preservedLocal ? norm.name : "";
+          if (preservedStopName) rec.stop_name = preservedStopName;
+          if (preservedAltName) rec.name = preservedAltName;
+          if (preservedLocal && preservedLocal !== preservedStopName) rec.local = preservedLocal;
+          if (Number.isInteger(norm.data_revision)) rec.data_revision = norm.data_revision;
           checkins.push(rec);
         });
 
@@ -2287,18 +2807,21 @@
         const flownFlights = [];
         for (const [k, v] of Object.entries(latestFlown || {})) {
           if (!v) continue;
-          flownIds.push(k);
-          if (v && typeof v === "object" && (v.origin || v.destination || v.dep_date || v.flight_no)) {
+          if (v && typeof v === "object" && (v.origin || v.destination || v.dep_date || v.flight_no || v.dep_iata || v.arr_iata || v.dep_local)) {
+            const depRaw = String(v.dep_date || v.dep_local || "").trim();
+            const depDate = depRaw.length >= 10 ? depRaw.slice(0, 10) : depRaw;
+            flownIds.push(k);
             flownFlights.push({
               flight_id: String(v.flight_id || k).trim(),
-              origin: String(v.origin || "").trim().toUpperCase(),
-              destination: String(v.destination || "").trim().toUpperCase(),
-              dep_date: String(v.dep_date || "").trim(),
+              origin: String(v.origin || v.dep_iata || "").trim().toUpperCase(),
+              destination: String(v.destination || v.arr_iata || "").trim().toUpperCase(),
+              dep_date: depDate,
               flight_no: String(v.flight_no || "").trim().toUpperCase(),
             });
-          } else {
-            const cb = document.querySelector(`input[data-flown-flight="${CSS.escape(k)}"]`);
-            if (cb) flownFlights.push(flightSnapshotFromEl(cb));
+          } else if (v === true && curDataRev <= 1) {
+            // Never manufacture a new route snapshot from an unbound historical boolean;
+            // export bare ID only when data_revision is still 1.
+            flownIds.push(k);
           }
         }
 
@@ -2306,13 +2829,25 @@
         const fieldNotesOut = [];
         document.querySelectorAll(".field-note-input[data-field-note]").forEach((inp) => {
           const k = inp.dataset.fieldNote;
-          const noteTxt = String(liveNotes[k] || "").trim().slice(0, 160);
+          const entry = liveNotes[k];
+          const noteTxt = _noteTextOf(entry).trim();
           if (!noteTxt) return;
-          fieldNotesOut.push({
+          const rec = {
             day_id: inp.dataset.dayId || "",
             stop_id: inp.dataset.stopId || "",
             note: noteTxt,
-          });
+          };
+          const preservedRev = _noteRevOf(entry);
+          const isForeignRev = Number.isInteger(preservedRev) && preservedRev !== curDataRev;
+          const preservedName = _noteStopNameOf(entry) || (isForeignRev ? "" : (inp.dataset.stopName || ""));
+          const preservedLocal = _noteLocalOf(entry) || (isForeignRev ? "" : (inp.dataset.stopLocal || ""));
+          const rawAlt = _noteAltNameOf(entry);
+          const preservedAlt = rawAlt && rawAlt !== preservedName && rawAlt !== preservedLocal ? rawAlt : "";
+          if (preservedName) rec.stop_name = preservedName;
+          if (preservedAlt) rec.name = preservedAlt;
+          if (preservedLocal && preservedLocal !== preservedName) rec.local = preservedLocal;
+          if (Number.isInteger(preservedRev)) rec.data_revision = preservedRev;
+          fieldNotesOut.push(rec);
         });
 
         return ledgerMod.buildTripPack({
@@ -2344,7 +2879,15 @@
         }
         const pack = collectCurrentTripPack();
         triggerDownloadJson(pack, pack.ledger === null ? "trip-pack-progress.json" : "trip-pack.json");
-        if (pack.ledger === null) {
+        const missingFxPack =
+          pack.ledger && Array.isArray(pack.ledger.events) && typeof ledgerMod.findMissingFxEvents === "function"
+            ? ledgerMod.findMissingFxEvents({ events: pack.ledger.events, base_currency: BASE }, BASE)
+            : [];
+        if (missingFxPack.length > 0) {
+          const warnMsg = t("ledger_missing_fx_export_warn", { n: missingFxPack.length });
+          setErr(warnMsg);
+          showToast(warnMsg);
+        } else if (pack.ledger === null) {
           showToast(
             t("export_pack_progress_only_ok", {
               checkins: pack.checkins.length,
@@ -2409,6 +2952,7 @@
           showStorageWarn("");
           setErr("");
           renderLedger();
+          if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
           st = res.stats || st;
         } else {
           setErr("");
@@ -2416,46 +2960,127 @@
 
         // Full or progress-only trip-pack/v1 portable restore: coordinated strict durable merge under per-trip lock
         if (parsed.kind === "trip-pack") {
-          const knownStopsExact = new Map();
+          const knownStopCards = new Map();
+          const stopTypoCounts = Object.create(null);
+          const stopTypoCard = Object.create(null);
           const stopBareCounts = Object.create(null);
-          const stopBareTarget = Object.create(null);
+          const stopBareCard = Object.create(null);
           document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
             const sk = c.dataset.stopKey;
             const sid = c.dataset.stopId;
-            if (sk) knownStopsExact.set(sk, sk);
+            const tk = c.dataset.typoLegacyKey;
+            if (sk) knownStopCards.set(sk, c);
+            if (tk) {
+              stopTypoCounts[tk] = (stopTypoCounts[tk] || 0) + 1;
+              stopTypoCard[tk] = c;
+            }
             if (sid) {
               stopBareCounts[sid] = (stopBareCounts[sid] || 0) + 1;
-              stopBareTarget[sid] = sk;
+              stopBareCard[sid] = c;
             }
           });
-          const resolveStopKey = (k) => {
-            if (knownStopsExact.has(k)) return knownStopsExact.get(k);
-            return stopBareCounts[k] === 1 ? stopBareTarget[k] : null;
+          const resolveStopKey = (k, ctx) => {
+            let card = null;
+            if (knownStopCards.has(k)) {
+              card = knownStopCards.get(k);
+            } else if (stopTypoCounts[k] === 1) {
+              card = stopTypoCard[k];
+            } else if ((!ctx || !ctx.rec || !String(ctx.rec.day_id || "").trim()) && stopBareCounts[k] === 1) {
+              card = stopBareCard[k];
+            }
+            if (!card) return null;
+            const recRev = ctx && Number.isInteger(ctx.dataRevision) ? ctx.dataRevision : null;
+            const probe = Object.assign({}, (ctx && ctx.rec) || {}, recRev !== null ? { data_revision: recRev } : {});
+            if (!isStopRecordValidForCard(probe, card)) return null;
+            return card.dataset.stopKey || null;
           };
 
-          const knownMealsExact = new Map();
+          const knownMealCards = new Map();
+          const mealTypoCounts = Object.create(null);
+          const mealTypoCard = Object.create(null);
           const mealBareCounts = Object.create(null);
-          const mealBareTarget = Object.create(null);
+          const mealBareCard = Object.create(null);
           document.querySelectorAll('.meal-card[data-meal-key]').forEach((c) => {
             const mk = c.dataset.mealKey;
             const mid = c.dataset.mealId;
-            if (mk) knownMealsExact.set(mk, mk);
+            const tk = c.dataset.typoLegacyKey;
+            if (mk) knownMealCards.set(mk, c);
+            if (tk) {
+              mealTypoCounts[tk] = (mealTypoCounts[tk] || 0) + 1;
+              mealTypoCard[tk] = c;
+            }
             if (mid) {
               mealBareCounts[mid] = (mealBareCounts[mid] || 0) + 1;
-              mealBareTarget[mid] = mk;
+              mealBareCard[mid] = c;
             }
           });
-          const resolveMealKey = (k) => {
-            if (knownMealsExact.has(k)) return knownMealsExact.get(k);
-            return mealBareCounts[k] === 1 ? mealBareTarget[k] : null;
+          const resolveMealKey = (k, ctx) => {
+            if (knownMealCards.has(k)) return k;
+            if (mealTypoCounts[k] === 1) return mealTypoCard[k].dataset.mealKey || null;
+            if ((!ctx || !ctx.rec || !String(ctx.rec.day_id || "").trim()) && mealBareCounts[k] === 1) {
+              return mealBareCard[k].dataset.mealKey || null;
+            }
+            return null;
+          };
+          const resolveMealCand = (mealKey, cid) => {
+            const card = knownMealCards.get(mealKey);
+            if (!card) return cid;
+            const rows = [...card.querySelectorAll(".meal-pick-row")];
+            const curCands = new Set(rows.map((r) => r.dataset.candId).filter(Boolean));
+            if (curCands.has(cid)) return cid;
+            const typoCandCounts = Object.create(null);
+            const typoCandTarget = Object.create(null);
+            rows.forEach((r) => {
+              const tc = r.dataset.typoCandId;
+              const cc = r.dataset.candId;
+              if (tc && cc && !curCands.has(tc)) {
+                typoCandCounts[tc] = (typoCandCounts[tc] || 0) + 1;
+                typoCandTarget[tc] = cc;
+              }
+            });
+            if (typoCandCounts[cid] === 1) return typoCandTarget[cid];
+            if (typoCandCounts[cid] > 1) return null;
+            return cid;
           };
 
           const knownItems = new Set(shopBoxes.map((cb) => cb.dataset.shopChk).filter(Boolean));
           const resolveItemKey = knownItems.size ? (id) => (knownItems.has(id) ? id : null) : null;
-          const knownFlights = new Set(
-            [...document.querySelectorAll('input[data-flown-flight]')].map((cb) => cb.dataset.flownFlight).filter(Boolean)
-          );
-          const resolveFlightKey = knownFlights.size ? (id) => (knownFlights.has(id) ? id : null) : null;
+          const knownFlightEls = new Map();
+          document.querySelectorAll('input[data-flown-flight]').forEach((cb) => {
+            if (cb.dataset.flownFlight) knownFlightEls.set(cb.dataset.flownFlight, cb);
+          });
+          const resolveFlightKey = (id, ctx) => {
+            if (!knownFlightEls.size) return { ok: false, target: "", reason: "missing_flight" };
+            let target = "";
+            if (knownFlightEls.has(id)) {
+              target = id;
+            } else {
+              const mapped = Object.prototype.hasOwnProperty.call(legacyFlightIdMap, id) ? legacyFlightIdMap[id] : "";
+              if (mapped && knownFlightEls.has(mapped)) target = mapped;
+            }
+            if (!target) return { ok: false, target: "", reason: "missing_flight" };
+            const cb = knownFlightEls.get(target);
+            if (ctx && ctx.hasSnapshot && ctx.snapshot) {
+              const s = ctx.snapshot;
+              const depRaw = String(s.dep_date || "").trim();
+              const depDate = depRaw.length >= 10 ? depRaw.slice(0, 10) : depRaw;
+              const matchesRoute =
+                String(s.origin || "").trim().toUpperCase() === String(cb.dataset.flightOrigin || "").trim().toUpperCase() &&
+                String(s.destination || "").trim().toUpperCase() === String(cb.dataset.flightDest || "").trim().toUpperCase() &&
+                depDate === String(cb.dataset.flightDepDate || "").trim() &&
+                String(s.flight_no || "").trim().toUpperCase() === String(cb.dataset.flightNo || "").trim().toUpperCase();
+              if (!matchesRoute) {
+                return { ok: false, target, reason: "flight_snapshot_mismatch" };
+              }
+              return { ok: true, target, reason: "" };
+            }
+            const packRev = ctx && Number.isInteger(ctx.packRevision) ? ctx.packRevision : null;
+            const revMismatch = packRev !== null ? packRev !== curDataRev : curDataRev > 1;
+            if (revMismatch) {
+              return { ok: false, target, reason: "flight_revision_mismatch" };
+            }
+            return { ok: true, target, reason: "", snapshot: flightSnapshotFromEl(cb) };
+          };
 
           const runRestore = () =>
             tripPackMod.commitProgressRestoreLocked(
@@ -2472,6 +3097,7 @@
               {
                 resolveStopKey,
                 resolveMealKey,
+                resolveMealCand,
                 resolveItemKey,
                 resolveFlightKey,
                 pendingDeltas: pendingProgressDeltas,
@@ -2484,7 +3110,7 @@
 
           doneStops = progRes.doneMap;
           document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
-            syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+            syncStopCardVisual(c, getEffectiveStopState(c));
           });
 
           mealChoices = progRes.mealChoices;
@@ -2494,9 +3120,7 @@
           syncShopUI();
 
           flownSaved = progRes.flownSaved;
-          document.querySelectorAll('input[data-flown-flight]').forEach((cb) => {
-            cb.checked = Boolean(flownSaved[cb.dataset.flownFlight]);
-          });
+          syncFlownCheckboxesUI();
 
           if (progRes.fieldNotesSaved) {
             fieldNotesSaved = progRes.fieldNotesSaved;
@@ -2655,6 +3279,8 @@
       let lastTfNetMinor = null;
       let lastTipTotalMinor = null;
       let lastFxSource = null;
+      let lastConvDir = "local";
+      const recalcFxConverter = () => (lastConvDir === "base" ? convBaseToLocal() : convLocalToBase());
       const withBase = (m) => (LOCAL === BASE || !hasFx() ? fmt(m, LOCAL) : `${fmt(m, LOCAL)} ≈ ${fmt(convMinor(m, LOCAL, fxRate(), BASE), BASE)}`);
       function renderTaxFree() {
         const thr = Number(tf.tax_free_threshold_minor || 0);
@@ -2719,7 +3345,11 @@
           if (panel) panel.hidden = !on;
         });
         if (focus) tab.focus();
-        if (tab.id === "solo-tab-fx") renderFx(); else renderLedger();
+        if (tab.id === "solo-tab-fx") renderFx();
+        else {
+          renderLedger();
+          if (formKind === "refund") syncRefundCurrency();
+        }
       }
       tabs.forEach((t, i) => {
         t.addEventListener("click", () => selectTab(t, false));
@@ -2738,6 +3368,7 @@
         state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
         syncCorruptBanner();
         renderLedger();
+        if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
         renderFx();
         if (typeof dlg.showModal === "function") { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute("open", "");
         const active = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0];
@@ -2759,6 +3390,15 @@
           state = ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
           syncCorruptBanner();
           renderLedger();
+          if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
+        } else if (e.key === FX_KEY && !fxUserEdited) {
+          loadFxOverrideFromStorage();
+          if (typeof renderFx === "function") {
+            renderFx();
+            recalcFxConverter();
+          }
+          renderLedger();
+          if (formKind === "refund") syncRefundCurrency();
         }
       });
 
@@ -2786,9 +3426,35 @@
         });
       });
       $("sl-list")?.addEventListener("click", async (e) => {
+        const fxBtn = e.target.closest("[data-sl-set-fx]");
+        if (fxBtn) {
+          const target = byId().get(fxBtn.dataset.slSetFx);
+          if (!target || typeof window.prompt !== "function") return;
+          const entered = window.prompt(t("ledger_set_fx_prompt", { cur: target.currency, base: BASE }), target.fx_to_base || "");
+          if (entered == null) return;
+          const res = await ledgerMod.commitLedgerMutation(ledgerStorage, KEY, ledgerCfg, {
+            type: "set_fx",
+            eventId: target.event_id,
+            fx_to_base: entered,
+            expected_fx_to_base: String(target.fx_to_base || ""),
+          });
+          state = res.state || ledgerMod.loadStateFromStorage(ledgerStorage, KEY, ledgerCfg);
+          syncCorruptBanner();
+          if (!res.ok) {
+            setErr(res.error || t("ledger_err_save_fail"));
+            renderLedger();
+            if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
+            return;
+          }
+          setErr("");
+          renderLedger();
+          if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
+          showToast(t("ledger_set_fx_ok"));
+          return;
+        }
         const rb = e.target.closest("[data-sl-refund]");
         if (rb) {
-          const target = byId()[rb.dataset.slRefund];
+          const target = byId().get(rb.dataset.slRefund);
           if (!target) return;
           setKind("refund", target.event_id);
           $("sl-amount").value = plainMajor(target.amount_minor - refundedOf(target.event_id), target.currency);
@@ -2804,9 +3470,15 @@
           syncCorruptBanner();
           if (res.blocked || res.storageError) { showStorageWarn(res.error); setErr(res.error || t("ledger_err_undo_blocked")); renderLedger(); return; }
           showStorageWarn("");
-          if (!res.ok) { setErr(res.error || t("ledger_err_undo_fail")); renderLedger(); return; }
+          if (!res.ok) {
+            setErr(res.error || t("ledger_err_undo_fail"));
+            renderLedger();
+            if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
+            return;
+          }
           setErr("");
           renderLedger();
+          if (formKind === "refund") refreshRefundTargets($("sl-refund-target")?.value || "", true);
           showToast(t("ledger_undo_ok"));
         }
       });
@@ -2822,6 +3494,23 @@
         r.readAsText(f);
       });
 
+      const writeFxMigMeta = (isReset) => {
+        try {
+          let prevFrom = [];
+          const prevRaw = localStorage.getItem(FX_KEY + ":migrated");
+          if (prevRaw && prevRaw !== "1") {
+            const parsed = JSON.parse(prevRaw);
+            if (parsed && typeof parsed === "object" && Array.isArray(parsed.migrated_from)) {
+              prevFrom = parsed.migrated_from.map((x) => String(x || "").trim()).filter(Boolean);
+            } else if (parsed && parsed.source) {
+              prevFrom = [String(parsed.source).trim()].filter(Boolean);
+            }
+          }
+          const payload = { v: 1, reset: Boolean(isReset) };
+          if (prevFrom.length) payload.migrated_from = [...new Set(prevFrom)];
+          localStorage.setItem(FX_KEY + ":migrated", JSON.stringify(payload));
+        } catch (_) {}
+      };
       $("fx-rate")?.addEventListener("input", (e) => {
         const v = String(e.target.value || "").trim();
         const d = parseDec(v);
@@ -2832,18 +3521,26 @@
           as_of: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
         };
         try { localStorage.setItem(FX_KEY, JSON.stringify(fxOverride)); } catch (_) {}
-        renderFxMeta(); convLocalToBase(); renderTaxFree(); renderTip();
+        writeFxMigMeta(false);
+        renderFxMeta(); recalcFxConverter(); renderTaxFree(); renderTip();
+        renderLedger();
+        if (formKind === "refund") syncRefundCurrency();
       });
+      $("fx-rate")?.addEventListener("input", () => { fxUserEdited = true; });
       $("fx-reset")?.addEventListener("click", () => {
+        fxUserEdited = true;
         fxOverride = null;
         try { localStorage.removeItem(FX_KEY); } catch (_) {}
+        writeFxMigMeta(true);
         const rateEl = $("fx-rate");
         if (rateEl) rateEl.value = fxDefault;
-        renderFx(); convLocalToBase();
+        renderFx(); recalcFxConverter();
+        renderLedger();
+        if (formKind === "refund") syncRefundCurrency();
         showToast(fxDefault ? t("fx_reset_default", { local: LOCAL, rate: fxDefault, base: BASE }) : t("fx_cleared"));
       });
-      $("fx-local")?.addEventListener("input", () => { lastFxSource = "fx-local"; convLocalToBase(); });
-      $("fx-base")?.addEventListener("input", () => { lastFxSource = "fx-base"; convBaseToLocal(); });
+      $("fx-local")?.addEventListener("input", () => { lastFxSource = "fx-local"; lastConvDir = "local"; convLocalToBase(); });
+      $("fx-base")?.addEventListener("input", () => { lastFxSource = "fx-base"; lastConvDir = "base"; convBaseToLocal(); });
       $("tf-price")?.addEventListener("input", () => { lastFxSource = "tf"; renderTaxFree(); });
       dlg.querySelectorAll("[data-tfmode]").forEach((b) =>
         b.addEventListener("click", () => { lastFxSource = "tf"; tfMode = b.dataset.tfmode; setPressed("[data-tfmode]", "tfmode", tfMode); renderTaxFree(); })
@@ -2866,6 +3563,14 @@
           }
           return null;
         };
+        const activeRawVal = (src) => {
+          if (src === "tf") return String($("tf-price")?.value || "").trim();
+          if (src === "tip") return String($("tip-bill")?.value || "").trim();
+          if (src === "fx-base") return String($("fx-base")?.value || "").trim();
+          if (src === "fx-local") return String($("fx-local")?.value || "").trim();
+          return "";
+        };
+        const activeInvalid = Boolean(lastFxSource && activeRawVal(lastFxSource) && !pickFrom(lastFxSource));
         const order = [lastFxSource, "tf", "tip", "fx-local", "fx-base"].filter(Boolean);
         let picked = null;
         for (const src of order) {
@@ -2873,7 +3578,7 @@
           if (picked) break;
         }
         if (!picked) {
-          showToast(t("fx_nothing_to_send"));
+          showToast(activeInvalid ? t("fx_invalid_active") : t("fx_nothing_to_send"));
           return;
         }
         const { amtMinor, curSlot, suggestedCat } = picked;
@@ -2891,7 +3596,11 @@
         const bodyEl = dlg.querySelector(".solo-body");
         if (bodyEl) bodyEl.scrollTop = 0;
         $("sl-note")?.focus();
-        showToast(t("fx_sent_to_ledger", { amt: fmt(amtMinor, targetCur) }));
+        showToast(
+          activeInvalid
+            ? t("fx_sent_fallback", { amt: fmt(amtMinor, targetCur) })
+            : t("fx_sent_to_ledger", { amt: fmt(amtMinor, targetCur) })
+        );
       });
     })();
 
@@ -2901,7 +3610,7 @@
       if (k === null || k === doneKey) {
         doneStops = readEffectiveMap(doneKey, doneStops);
         document.querySelectorAll('.tl-item[data-stop-key]').forEach((c) => {
-          syncStopCardVisual(c, checkinMod.getStopState(doneStops, c.dataset.stopKey));
+          syncStopCardVisual(c, getEffectiveStopState(c));
         });
         updateDayProgress();
       }

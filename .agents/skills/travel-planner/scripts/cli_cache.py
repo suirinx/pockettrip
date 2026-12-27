@@ -12,9 +12,11 @@ from boundary import (
     assert_exact_file_target,
     assert_safe_cleanup_target,
     assert_safe_output_subdir,
+    assert_trip_asset,
     real_path,
 )
 from io_primitives import atomic_write_text, file_write_lock
+from schema_model import load_basemap_json
 
 _RENDER_CACHE_PNG_RE = re.compile(r"^(?:xhs|exec)-[a-z0-9_-]+\.png$", re.IGNORECASE)
 
@@ -227,30 +229,98 @@ def collect_referenced_basemaps(trip_dir: Path, *, trip_path: Path | None = None
     if not isinstance(raw, dict):
         raise ValueError(f"行程 JSON 根节点必须为对象（{resolved_trip.name}），已中止底图清理。")
     refs: set[str] = set()
+    expanded: set[str] = set()
 
-    def _add_ref(val: Any) -> None:
+    _BM_REF_KEYS = frozenset({"art", "overview_basemap", "basemap", "basemap_art"})
+    _NON_META_EXTS = frozenset({
+        ".webp", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".avif", ".bmp", ".ico", ".pdf", ".html", ".htm",
+    })
+
+    def _is_image_asset_file(rel_norm: str) -> bool:
+        """Sniff PNG/JPEG/WebP/SVG magic bytes matching schema_model.load_trip_with_context()."""
+        try:
+            cand = assert_trip_asset(trip_dir, rel_norm)
+            data = cand.read_bytes()
+        except Exception:
+            return False
+        if data[:8] == b"\x89PNG\r\n\x1a\n":
+            return True
+        if data.startswith(b"\xff\xd8\xff"):
+            return True
+        if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return True
+        if data.lstrip().startswith(b"<svg"):
+            return True
+        return False
+
+    def _expand_metadata_ref(norm: str) -> None:
+        if norm in expanded:
+            return
+        expanded.add(norm)
+        loaded = load_basemap_json(trip_dir, norm)
+        if loaded is None:
+            cand_disk = trip_dir / norm
+            if cand_disk.is_file():
+                raise ValueError(f"底图元数据文件损坏无法解析（{norm}），已中止底图清理。")
+        else:
+            _add_ref(loaded, allow_metadata_file=False)
+
+    def _add_ref(val: Any, *, allow_metadata_file: bool = False, force_json_metadata: bool = False) -> None:
         if isinstance(val, dict):
-            val = val.get("art")
-        if isinstance(val, str) and val.strip():
+            for key, child in val.items():
+                if key == "days" and isinstance(child, list):
+                    for day_entry in child:
+                        if isinstance(day_entry, dict):
+                            bm_ref = day_entry.get("basemap")
+                            if isinstance(bm_ref, str) and bm_ref.strip():
+                                # Match schema_model.py:376-380: days[].basemap ALWAYS expands as JSON metadata
+                                # regardless of filename suffix (even .pdf / .webp).
+                                _add_ref(bm_ref, allow_metadata_file=True, force_json_metadata=True)
+                            for dk, dv in day_entry.items():
+                                if dk == "basemap" and isinstance(dv, str):
+                                    continue
+                                if dk in _BM_REF_KEYS:
+                                    _add_ref(dv, allow_metadata_file=isinstance(dv, str))
+                                elif dk == "atlas_basemaps" and isinstance(dv, dict):
+                                    for entry in dv.values():
+                                        _add_ref(entry, allow_metadata_file=isinstance(entry, str))
+                                else:
+                                    _add_ref(dv, allow_metadata_file=False)
+                        else:
+                            _add_ref(day_entry, allow_metadata_file=False)
+                elif key in _BM_REF_KEYS:
+                    _add_ref(child, allow_metadata_file=isinstance(child, str))
+                elif key == "atlas_basemaps" and isinstance(child, dict):
+                    for entry in child.values():
+                        _add_ref(entry, allow_metadata_file=isinstance(entry, str))
+                else:
+                    _add_ref(child, allow_metadata_file=False)
+        elif isinstance(val, list):
+            for entry in val:
+                _add_ref(entry, allow_metadata_file=False)
+        elif isinstance(val, str) and val.strip():
             norm = val.strip().replace("\\", "/")
-            if "basemaps/" in norm:
-                refs.add(Path(norm).name)
+            if norm.lower().startswith("data:") or "://" in norm:
+                return
+            path = Path(norm)
+            suf = path.suffix.lower()
+            if suf in (".webp", ".png"):
+                if "basemaps/" in norm.casefold():
+                    refs.add(path.name.casefold())
+                if force_json_metadata and not path.is_absolute():
+                    _expand_metadata_ref(norm)
+                return
+            if force_json_metadata and not path.is_absolute():
+                _expand_metadata_ref(norm)
+                return
+            if allow_metadata_file and not path.is_absolute() and suf not in _NON_META_EXTS:
+                # Extensionless art/image assets (e.g. SVG without .svg suffix) are valid images in
+                # schema_model.py and must NOT be parsed as JSON metadata.
+                if _is_image_asset_file(norm):
+                    return
+                _expand_metadata_ref(norm)
 
-    _add_ref(raw.get("overview_basemap"))
-    for d in raw.get("days") or []:
-        if not isinstance(d, dict):
-            continue
-        _add_ref(d.get("basemap"))
-        _add_ref(d.get("basemap_art"))
-        ab = d.get("atlas_basemaps")
-        if isinstance(ab, dict):
-            for v in ab.values():
-                _add_ref(v)
-        for pkey in ("atlas_pages", "pages"):
-            for pg in d.get(pkey) or []:
-                if isinstance(pg, dict):
-                    _add_ref(pg.get("basemap"))
-                    _add_ref(pg.get("basemap_art"))
+    _add_ref(raw)
     return refs
 
 
@@ -262,10 +332,9 @@ def prune_orphan_basemaps(
     trip_path: Path | None = None,
 ) -> dict[str, Any]:
     """Safely prune unreferenced raster basemaps in assets/basemaps/ (dry-run by default)."""
-    raw_tdir = Path(trip_dir)
-    if _is_symlink_or_junction(raw_tdir):
-        raise BoundaryError("安全拦截：行程根目录存在符号链接或目录联接，已拒绝清理。")
-    raw_bm_dir = raw_tdir / "assets" / "basemaps"
+    # Accept a linked trip root, retaining boundary checks for its target and every child.
+    tdir = real_path(trip_dir)
+    raw_bm_dir = tdir / "assets" / "basemaps"
     if _is_symlink_or_junction(raw_bm_dir):
         raise BoundaryError("安全拦截：assets/basemaps 存在符号链接或目录联接，已拒绝清理。")
     if not raw_bm_dir.exists():
@@ -280,8 +349,7 @@ def prune_orphan_basemaps(
             "deleted": [],
             "skipped_symlinks": [],
         }
-    safe_bm = assert_safe_output_subdir(raw_bm_dir, raw_tdir, allow_cache=allow_cache, create=False)
-    tdir = real_path(raw_tdir)
+    safe_bm = assert_safe_output_subdir(raw_bm_dir, tdir, allow_cache=allow_cache, create=False)
     refs = collect_referenced_basemaps(tdir, trip_path=trip_path)
     orphans: list[tuple[Path, int]] = []
     skipped_symlinks: list[str] = []
@@ -291,7 +359,7 @@ def prune_orphan_basemaps(
             continue
         if not child.is_file() or child.suffix.lower() not in (".webp", ".png"):
             continue
-        if child.name in refs:
+        if child.name.casefold() in refs:
             continue
         try:
             sz = child.stat().st_size
@@ -303,7 +371,10 @@ def prune_orphan_basemaps(
     reclaimed = 0
     if not dry_run and orphans:
         with file_write_lock(tdir / ".trip.lock"):
+            live_refs = collect_referenced_basemaps(tdir, trip_path=trip_path)
             for p, sz in orphans:
+                if p.name.casefold() in live_refs:
+                    continue
                 if _is_symlink_or_junction(p):
                     skipped_symlinks.append(p.name)
                     continue

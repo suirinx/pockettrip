@@ -837,7 +837,8 @@ function findChrome() {
         trip = normalize_trip(raw)
         rep = validate_trip(trip)
         self.assertTrue(rep.ok, rep.errors)
-        self.assertEqual(len(rep.warnings), 0, rep.warnings)
+        # The fixture's free-form "提前14天官网抢票" is advisory. Optional stops add no warnings.
+        self.assertEqual([(w.code, w.location) for w in rep.warnings], [("INVALID_BOOKING_DEADLINE", "trip.bookings[1].action_by")])
 
         md = render_itinerary_markdown(trip)
         self.assertIn("[非必去 · 备选] Caretta 汐留", md)
@@ -2163,7 +2164,7 @@ class TestV5SchemaValidatorAndShortcuts(unittest.TestCase):
         self.assertEqual(ar["archive"]["visits_archive"]["checked_in_count"], checked_after_home)
 
     def test_v501_validator_cand_id_collision_and_formal_soft_warns(self):
-        """v5.0.1 P1: explicit vs derived cand_id collision -> ERROR; formal <2 meal picks / missing shopping image -> WARN; Tokyo stays 0E/0W."""
+        """v5.0.1 P1: explicit vs derived cand_id collision -> ERROR; formal <2 meal picks / missing shopping image -> WARN; the Tokyo demo stays error-free."""
         # 1) Explicit vs derived cand_id collision (both orders)
         t_col1 = _sample_trip()
         t_col1["days"][0]["meals"][0]["meal_id"] = "lunch"

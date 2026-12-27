@@ -30,11 +30,10 @@ def load_palettes() -> dict[str, Any]:
 def resolve_palette(trip: dict[str, Any]) -> dict[str, Any]:
     data = load_palettes()
     palettes = data["palettes"]
-    requested = str(trip.get("theme") or "").strip().lower()
-    if requested in palettes:
-        chosen = dict(palettes[requested])
-        chosen["id"] = requested
-        return chosen
+    requested = str(trip.get("theme") or "").strip().casefold()
+    for pid, spec in palettes.items():
+        if pid.casefold() == requested:
+            return {**spec, "id": pid}
 
     haystack = " ".join(
         str(x or "")
@@ -85,6 +84,36 @@ def day_weekday_index(day: dict[str, Any]) -> int | None:
     return parsed.weekday() if parsed else None
 
 
+class _NormalizedDay(dict[str, Any]):
+    """Keep scalar city provenance out of JSON while allowing historical v3 digest compatibility."""
+
+    def __init__(self, day: dict[str, Any]) -> None:
+        super().__init__(day)
+        raw_city = day.get("city")
+        if hasattr(day, "_raw_city"):
+            self._raw_city = day._raw_city
+        elif isinstance(raw_city, (int, float)) and not isinstance(raw_city, bool):
+            self._raw_city = raw_city
+        else:
+            self._raw_city = None
+
+
+class _NormalizedStop(dict[str, Any]):
+    """Keep ID and scalar name provenance out of JSON, public exports and historical render digests."""
+
+    def __init__(self, stop: dict[str, Any]) -> None:
+        super().__init__(stop)
+        supplied = str(stop.get("stop_id") or stop.get("id") or "").strip()
+        self._explicit_stop_id = bool(self.pop("_explicit_stop_id", supplied))
+        raw_name = stop.get("name")
+        if hasattr(stop, "_raw_name"):
+            self._raw_name = stop._raw_name
+        elif isinstance(raw_name, (int, float)) and not isinstance(raw_name, bool):
+            self._raw_name = raw_name
+        else:
+            self._raw_name = None
+
+
 def normalize_trip(raw: dict[str, Any]) -> dict[str, Any]:
     """Return a pure read-only normalized v2/v3 trip dict backward-compatible with legacy 行程.json.
 
@@ -92,7 +121,7 @@ def normalize_trip(raw: dict[str, Any]) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         raise ValueError("行程 JSON 顶层必须是对象。")
-    trip = json.loads(json.dumps(raw, ensure_ascii=False))
+    trip = copy.deepcopy(raw)  # Preserve stop ID provenance when normalizing twice.
     trip.setdefault("schema_version", 2)
     trip.setdefault("revision", "v1")
     trip.setdefault("art_tier", "curated")
@@ -113,6 +142,12 @@ def normalize_trip(raw: dict[str, Any]) -> dict[str, Any]:
     for day_idx, day in enumerate(days, 1):
         if not isinstance(day, dict):
             continue
+        if not isinstance(day, _NormalizedDay):
+            day = _NormalizedDay(day)
+            days[day_idx - 1] = day
+        raw_city = day.get("city")
+        if isinstance(raw_city, (int, float)) and not isinstance(raw_city, bool):
+            day["city"] = str(raw_city)
         day.setdefault("day_id", f"d{day_idx}")
         if not day.get("date"):
             day["date"] = f"D{day_idx}"
@@ -126,12 +161,21 @@ def normalize_trip(raw: dict[str, Any]) -> dict[str, Any]:
         for s_idx, stop in enumerate(stops, 1):
             if not isinstance(stop, dict):
                 continue
+            normalized = isinstance(stop, _NormalizedStop)
+            if not normalized:
+                stop = _NormalizedStop(stop)
+                stops[s_idx - 1] = stop
+            raw_sname = stop.get("name")
+            if isinstance(raw_sname, (int, float)) and not isinstance(raw_sname, bool):
+                stop["name"] = str(raw_sname)
             sid = str(stop.get("stop_id") or stop.get("id") or f"d{day_idx}-s{s_idx:02d}").strip()
             stop["stop_id"] = sid
             stop["_index"] = s_idx
             stop_id_to_idx[sid] = s_idx
             crs = str(stop.get("coord_system") or trip.get("coord_system") or "wgs84").strip().lower()
             stop["coord_system"] = crs
+            if normalized and "raw_lat" in stop and "raw_lon" in stop:
+                continue  # Already converted to WGS84 on the first pass.
             lat, lon = stop.get("lat"), stop.get("lon")
             if isinstance(lat, (int, float)) and not isinstance(lat, bool) and isinstance(lon, (int, float)) and not isinstance(lon, bool):
                 if abs(lat) <= 90 and abs(lon) <= 180:
@@ -288,6 +332,12 @@ def collect_pending_assumptions(trip: dict[str, Any]) -> list[dict[str, str]]:
     return unique
 
 
+def load_basemap_json(trip_dir: Path, ref: str) -> Any:
+    """Expand a trip-relative basemap reference for rendering or cache inventory."""
+    path = assert_trip_asset(trip_dir, ref)
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
 def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) -> tuple[dict[str, Any], dict[str, Any], Path]:
     """Load, boundary-check, normalize trip JSON, and build media/asset context."""
     resolved = assert_trip_file(trip_path, allow_cache=allow_cache)
@@ -350,9 +400,8 @@ def load_trip_with_context(trip_path: str | Path, *, allow_cache: bool = False) 
     for day in trip.get("days") or []:
         if isinstance(day, dict) and isinstance(day.get("basemap"), str) and day["basemap"]:
             ref = day["basemap"]
-            bpath = assert_trip_asset(trip_dir, ref)
             day["basemap_ref"] = ref
-            day["basemap"] = json.loads(bpath.read_text(encoding="utf-8-sig"))
+            day["basemap"] = load_basemap_json(trip_dir, ref)
 
     ctx = {
         "art": art,

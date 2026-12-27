@@ -212,21 +212,36 @@
       const bounds = [];
       let count = 0;
       const cards = [];
+      function _resolveStopRef(byIdx, ref) {
+        if (ref === null || ref === undefined || ref === "") return undefined;
+        const direct = byIdx.get(ref);
+        if (direct) return direct;
+        const sRef = String(ref).trim();
+        if (byIdx.has(sRef)) return byIdx.get(sRef);
+        if (/^\d+$/.test(sRef)) {
+          const n = Number(sRef);
+          if (byIdx.has(n)) return byIdx.get(n);
+        }
+        return undefined;
+      }
+
       for (const day of visible) {
         const stops = day.stops.filter((s) => imapShowOpt || !s.optional);
         const mainCoords = [];
         const byIdx = new Map();
         for (const s of day.stops) {
           byIdx.set(s.index, s);
+          byIdx.set(String(s.index), s);
           if (s.stop_id) byIdx.set(s.stop_id, s);
         }
         for (const s of stops) {
           count++;
+          const compositeId = `${day.day_index}:${s.stop_id || s.index}`;
           const priLabel = ctx.i18nMod.localizeProviderLabel(s.nav.primary_label, ctx.appLang);
           const secLabel = ctx.i18nMod.localizeProviderLabel(s.nav.secondary_label, ctx.appLang);
           cards.push(`
-            <article class="im-card ${s.optional ? "optional" : ""} ${imapSelectedId === s.stop_id ? "selected" : ""}" data-imstop="${ctx.esc(s.stop_id)}">
-              <button type="button" class="im-top-btn" data-select-imstop="${ctx.esc(s.stop_id)}">
+            <article class="im-card ${s.optional ? "optional" : ""} ${imapSelectedId === compositeId ? "selected" : ""}" data-imstop="${ctx.esc(compositeId)}" data-raw-stop-id="${ctx.esc(s.stop_id || "")}">
+              <button type="button" class="im-top-btn" data-select-imstop="${ctx.esc(compositeId)}">
                 <span class="im-num" style="background:${day.color}">${s.index}</span>
                 <span class="im-title">${s.optional ? ctx.esc(ctx.t("opt_prefix")) : ""}${ctx.esc(s.name)}</span>
                 <span class="im-time">${ctx.esc(s.time)}</span>
@@ -250,8 +265,8 @@
             });
             const popupHtml = `<div style="min-width:200px"><div style="font-size:11px;color:#767A82;font-weight:700">DAY ${day.day_index} · #${s.index} ${ctx.esc(s.time)}</div><div style="font-size:14px;font-weight:700;margin:3px 0 6px">${ctx.esc(s.name)}</div><div style="display:flex;gap:7px;flex-wrap:wrap;align-items:center"><a href="${ctx.esc(ctx.mapLinkHref(s.nav.from_me_url))}"${ctx.mapLinkTarget} style="font-size:12px;font-weight:700;color:#fff;background:${day.color};padding:4px 10px;border-radius:7px;text-decoration:none">${ctx.esc(ctx.t("nav_here"))} ↗</a><a href="${ctx.esc(ctx.mapLinkHref(s.nav.primary_url))}"${ctx.mapLinkTarget} style="font-size:12px;font-weight:700;color:${day.color};text-decoration:none">${ctx.esc(ctx.t("map_pin", { label: priLabel }))} ↗</a></div></div>`;
             const mk = L.marker(ll, { icon }).bindPopup(popupHtml).addTo(imapLayer);
-            mk.on("click", () => selectImapStop(s.stop_id, false));
-            imapMarkers.set(s.stop_id, mk);
+            mk.on("click", () => selectImapStop(compositeId, false));
+            imapMarkers.set(compositeId, mk);
           }
         }
         if (imap) {
@@ -261,7 +276,7 @@
           }
           for (const s of stops) {
             if (!s.optional || s.lat == null || s.lon == null) continue;
-            const lf = byIdx.get(s.link_from);
+            const lf = _resolveStopRef(byIdx, s.link_from);
             if (lf && lf.lat != null)
               L.polyline([[lf.lat, lf.lon], [s.lat, s.lon]], {
                 color: day.color,
@@ -269,7 +284,7 @@
                 dashArray: "7 6",
                 opacity: 0.8,
               }).addTo(imapLayer);
-            const rj = byIdx.get(s.rejoin);
+            const rj = _resolveStopRef(byIdx, s.rejoin);
             if (rj && rj.lat != null)
               L.polyline([[s.lat, s.lon], [rj.lat, rj.lon]], {
                 color: day.color,
@@ -291,9 +306,20 @@
     }
 
     function selectImapStop(id, pan) {
-      imapSelectedId = id;
-      document.querySelectorAll(".im-card").forEach((el) => el.classList.toggle("selected", el.dataset.imstop === id));
-      const mk = imapMarkers.get(id);
+      let resolvedId = id;
+      const allCards = [...document.querySelectorAll(".im-card")];
+      const hasExactCard = allCards.some((el) => el.dataset.imstop === resolvedId);
+      if (!hasExactCard && !imapMarkers.has(resolvedId)) {
+        const cardMatches = allCards.filter((el) => el.dataset.rawStopId === id);
+        if (cardMatches.length === 1 && cardMatches[0].dataset.imstop) {
+          resolvedId = cardMatches[0].dataset.imstop;
+        }
+      }
+      imapSelectedId = resolvedId;
+      allCards.forEach((el) => {
+        el.classList.toggle("selected", el.dataset.imstop === resolvedId);
+      });
+      const mk = imapMarkers.get(resolvedId);
       if (mk && imap) {
         if (pan) imap.panTo(mk.getLatLng(), { animate: !ctx.prefersReducedMotion() });
         mk.openPopup();

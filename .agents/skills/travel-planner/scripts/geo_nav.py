@@ -144,7 +144,7 @@ def is_mainland_china(
         return True
     if p in ("google", "apple"):
         return False
-    city_low = (city or "").strip().lower()
+    city_low = str(city or "").strip().lower()
     reg = (region or "").strip().lower()
     # 1) Explicit city-level non-mainland indicator (e.g. Hong Kong / Macau / Taiwan / Tokyo)
     if city_low and any(k in city_low for k in _NON_MAINLAND_KEYWORDS):
@@ -458,18 +458,29 @@ def directions_url(
     if china:
         amap_mode = _AMAP_MODE.get(mode, "bus")
         params: dict[str, str] = {"mode": amap_mode, "src": "travel-workflow", "coordinate": "gaode", "callnative": "1"}
+        origin_xy = dest_xy = ""
         if has_o:
             glat, glon = normalize_to_gcj02(float(origin_lat), float(origin_lon), coord_system)
-            params["from"] = f"{glon:.6f},{glat:.6f},{origin_text}"
-        elif origin_text:
-            params["from"] = f",,{origin_text}"
+            origin_xy = f"{glon:.6f},{glat:.6f}"
         if has_d:
             glat, glon = normalize_to_gcj02(float(dest_lat), float(dest_lon), coord_system)
-            params["to"] = f"{glon:.6f},{glat:.6f},{dest_text}"
-        else:
-            params["to"] = f",,{dest_text}"
-        url = "https://uri.amap.com/navigation?" + urlencode(params)
-        return {"url": url if len(url) <= 2048 else "", "label": "Amap Directions" if is_en_lang(lang) else "高德路线导航", "provider": "amap"}
+            dest_xy = f"{glon:.6f},{glat:.6f}"
+
+        # Shorten labels before URL encoding so multibyte characters and coordinates stay intact.
+        def endpoint(xy: str, name: str, limit: int | None) -> str:
+            if limit == 0 and xy:
+                return xy
+            label = str(name if name is not None else "")
+            return f"{xy or ','},{label[:16 if limit == 0 else limit]}"
+
+        for limit in (None, 40, 16, 0):
+            if has_o or origin_text:
+                params["from"] = endpoint(origin_xy, origin_text, limit)
+            params["to"] = endpoint(dest_xy, dest_text, limit)
+            url = "https://uri.amap.com/navigation?" + urlencode(params)
+            if len(url) <= 2048:
+                break
+        return {"url": url, "label": "Amap Directions" if is_en_lang(lang) else "高德路线导航", "provider": "amap"}
 
     params = {"api": "1"}
     if has_o:

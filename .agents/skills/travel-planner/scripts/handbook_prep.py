@@ -209,6 +209,11 @@ def solo_tools_dialog(tax_fx: dict[str, Any]) -> str:
           </div>
           <select class="solo-input txt" id="sl-refund-target" aria-label="退款对应的原支出" hidden></select>
         </div>
+        <div class="sl-row" id="sl-refund-fx-row" hidden>
+          <span class="sl-chip" id="sl-refund-cur-badge"></span>
+          <input class="solo-input txt" id="sl-refund-base-actual" name="refund_base_actual" type="text" inputmode="decimal" autocomplete="off" placeholder="实际到账本币（可选，默认按原汇率）" aria-label="实际到账本币（可选）">
+        </div>
+        <p class="sl-sub" id="sl-refund-fx-hint" hidden></p>
         <div class="sl-cats-pick" id="sl-cats-pick" role="radiogroup" aria-label="分类">{cats}</div>
         <div class="sl-row">
           <input class="solo-input txt" id="sl-note" name="note" type="text" maxlength="60" autocomplete="off" placeholder="备注（可选）" aria-label="备注">

@@ -46,6 +46,7 @@ from time_calc import (
     parse_booking_deadline,
     parse_iso_date,
     parse_local_datetime,
+    resolve_booking_deadline_raw,
     resolve_tz_info,
     shift_datetime_utc,
 )
@@ -414,7 +415,7 @@ def build_calendar_milestones_with_issues(trip: dict[str, Any]) -> tuple[list[di
     for idx, bk in enumerate(data.get("bookings") or [], 1):
         if not isinstance(bk, dict) or _is_cancelled_status(bk.get("status")):
             continue
-        raw = str(bk.get("action_by") or bk.get("deadline") or "").strip()
+        _, _, raw = resolve_booking_deadline_raw(bk)
         if not raw or is_tbd_date(raw):
             continue
         eid = str(bk.get("id") or bk.get("booking_id") or f"bk-{idx:02d}")

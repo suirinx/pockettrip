@@ -62,11 +62,13 @@
           ? data.ledger_omitted_reason.trim()
           : "";
       const ledgerEvents = !ledgerOmitted && Array.isArray(data.ledger && data.ledger.events) ? data.ledger.events : [];
-      for (const secName of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids", "field_notes"]) {
+      for (const secName of ["checkins", "meal_choices", "purchases", "flown_flights", "flown_flight_ids"]) {
         if (data[secName] !== undefined && data[secName] !== null && !Array.isArray(data[secName])) {
           return { ok: false, code: "malformed_progress_section", section: secName };
         }
       }
+      const fieldNotesMalformed =
+        data.field_notes !== undefined && data.field_notes !== null && !Array.isArray(data.field_notes);
       const checkins = Array.isArray(data.checkins) ? data.checkins : [];
       const mealChoices = Array.isArray(data.meal_choices) ? data.meal_choices : [];
       const purchases = Array.isArray(data.purchases) ? data.purchases : [];
@@ -76,6 +78,7 @@
       return {
         ok: true,
         kind: "trip-pack",
+        dataRevision: Number.isInteger(data.data_revision) ? data.data_revision : null,
         ledgerOmitted,
         ledgerOmittedReason,
         ledgerEvents,
@@ -85,6 +88,7 @@
         flownFlights,
         flownFlightIds,
         fieldNotes,
+        fieldNotesMalformed,
       };
     }
 
@@ -120,8 +124,28 @@
    * - Bare-ID fallback is allowed ONLY for legacy records omitting `day_id` when a unique target exists.
    * - Reports invalid and unresolved records explicitly.
    */
-  function mergeRestoredCheckins(currentDoneMap, checkins, knownKeyLookup) {
+  function _cleanSnapField(v) {
+    if (v === null || v === undefined || typeof v === "boolean") return "";
+    return String(v).trim();
+  }
+
+  function _extractSnapshotFields(rec) {
+    if (!rec || typeof rec !== "object") return { stopName: "", altName: "", localName: "" };
+    const rawStopName = _cleanSnapField(rec.stop_name);
+    const rawName = _cleanSnapField(rec.name);
+    const localName = _cleanSnapField(rec.local);
+    const stopName = rawStopName || rawName || localName;
+    const altName = rawName && rawName !== stopName && rawName !== localName ? rawName : "";
+    return {
+      stopName,
+      altName,
+      localName,
+    };
+  }
+
+  function mergeRestoredCheckins(currentDoneMap, checkins, knownKeyLookup, opts) {
     const next = Object.assign({}, currentDoneMap || {});
+    const packRev = opts && Number.isInteger(opts.packDataRevision) ? opts.packDataRevision : null;
     let applied = 0;
     let invalid = 0;
     const unresolved = [];
@@ -138,24 +162,29 @@
         continue;
       }
       const composite = did ? `${did}:stop:${sid}` : sid;
+      const recRev = Number.isInteger(rec.data_revision) ? rec.data_revision : packRev;
       let targetKey = composite;
       if (typeof knownKeyLookup === "function") {
-        targetKey = did ? knownKeyLookup(composite) : knownKeyLookup(sid);
+        targetKey = did
+          ? knownKeyLookup(composite, { rec, dataRevision: recRev })
+          : knownKeyLookup(sid, { rec, dataRevision: recRev });
         if (!targetKey) {
           unresolved.push({ day_id: did, stop_id: sid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
           continue;
         }
       }
-      if (st === "skipped") {
-        next[targetKey] = { state: "skipped" };
-        applied++;
-      } else {
+      const snap = _extractSnapshotFields(rec);
+      const entry = st === "skipped" ? { state: "skipped" } : { state: "visited" };
+      if (st !== "skipped") {
         const visitedAt = typeof rec.visited_at === "string" ? rec.visited_at.trim() : "";
-        next[targetKey] = visitedAt
-          ? { state: "visited", visited_at: visitedAt }
-          : { state: "visited" };
-        applied++;
+        if (visitedAt) entry.visited_at = visitedAt;
       }
+      if (snap.stopName) entry.stop_name = snap.stopName;
+      if (snap.altName) entry.name = snap.altName;
+      if (snap.localName && snap.localName !== snap.stopName) entry.local = snap.localName;
+      if (recRev !== null) entry.data_revision = recRev;
+      next[targetKey] = entry;
+      applied++;
     }
     return { doneMap: next, applied, invalid, unresolved };
   }
@@ -164,8 +193,9 @@
    * Merge imported trip-pack meal choices into mealChoices map.
    * Requires exact match when `day_id` is supplied; reports invalid and unresolved records.
    */
-  function mergeRestoredMeals(currentMeals, mealChoices, knownMealLookup) {
+  function mergeRestoredMeals(currentMeals, mealChoices, knownMealLookup, opts) {
     const next = Object.assign({}, currentMeals || {});
+    const resolveCand = opts && typeof opts.resolveMealCand === "function" ? opts.resolveMealCand : null;
     let applied = 0;
     let invalid = 0;
     const unresolved = [];
@@ -184,13 +214,18 @@
       const composite = did ? `${did}:meal:${mid}` : mid;
       let targetKey = composite;
       if (typeof knownMealLookup === "function") {
-        targetKey = did ? knownMealLookup(composite) : knownMealLookup(mid);
+        targetKey = did ? knownMealLookup(composite, { rec }) : knownMealLookup(mid, { rec });
         if (!targetKey) {
           unresolved.push({ day_id: did, meal_id: mid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
           continue;
         }
       }
-      next[targetKey] = cid;
+      const targetCand = resolveCand ? resolveCand(targetKey, cid) : cid;
+      if (resolveCand && !targetCand) {
+        unresolved.push({ day_id: did, meal_id: mid, cand_id: cid, reason: "ambiguous_candidate_id" });
+        continue;
+      }
+      next[targetKey] = targetCand;
       applied++;
     }
     return { mealChoices: next, applied, invalid, unresolved };
@@ -520,7 +555,9 @@
       let ckApplied = 0, ckInvalid = 0;
       let ckUnresolved = [];
       if (hasInCheckins) {
-        const ckRes = mergeRestoredCheckins(liveDone, p.checkins, o.resolveStopKey);
+        const ckRes = mergeRestoredCheckins(liveDone, p.checkins, o.resolveStopKey, {
+          packDataRevision: Number.isInteger(p.dataRevision) ? p.dataRevision : null,
+        });
         ckApplied = ckRes.applied;
         ckInvalid = ckRes.invalid;
         ckUnresolved = ckRes.unresolved;
@@ -540,7 +577,9 @@
       let mlApplied = 0, mlInvalid = 0;
       let mlUnresolved = [];
       if (hasInMeals) {
-        const mlRes = mergeRestoredMeals(liveMeals, p.mealChoices, o.resolveMealKey);
+        const mlRes = mergeRestoredMeals(liveMeals, p.mealChoices, o.resolveMealKey, {
+          resolveMealCand: o.resolveMealCand,
+        });
         mlApplied = mlRes.applied;
         mlInvalid = mlRes.invalid;
         mlUnresolved = mlRes.unresolved;
@@ -583,18 +622,72 @@
       const flUnresolved = [];
       if (hasInFlown) {
         const nextFlown = Object.assign({}, liveFlown);
+        const packRev = Number.isInteger(p.dataRevision) ? p.dataRevision : null;
+        const invokeFlightResolver = (fid, ctx) => {
+          if (typeof o.resolveFlightKey !== "function") return { ok: true, target: fid, reason: "", snapshot: null };
+          const res = o.resolveFlightKey(fid, ctx);
+          if (typeof res === "string") return { ok: Boolean(res), target: res, reason: res ? "" : "missing_flight", snapshot: null };
+          if (res && typeof res === "object") {
+            return {
+              ok: Boolean(res.ok && res.target),
+              target: String(res.target || ""),
+              reason: String(res.reason || "missing_flight"),
+              snapshot: res.snapshot && typeof res.snapshot === "object" ? res.snapshot : null,
+            };
+          }
+          return { ok: false, target: "", reason: "missing_flight", snapshot: null };
+        };
+        const normFlightSnap = (f) => {
+          const depRaw = String(f.dep_date || f.dep_local || "").trim();
+          const depDate = depRaw.length >= 10 ? depRaw.slice(0, 10) : depRaw;
+          return {
+            origin: String(f.origin || f.dep_iata || "").trim().toUpperCase(),
+            destination: String(f.destination || f.arr_iata || "").trim().toUpperCase(),
+            dep_date: depDate,
+            flight_no: String(f.flight_no || "").trim().toUpperCase(),
+          };
+        };
+        const rejectedSnapshotFids = new Set();
+        const rejectedSnapshotTargets = new Set();
+        const coveredSnapshotTargets = new Set();
+        const acceptedSnapByTarget = new Map();
+        const stagedFlown = new Map();
         for (const f of inFlights) {
-          if (!f || typeof f !== "object" || Array.isArray(f) || !String(f.flight_id || "").trim()) {
+          const rawFid = f && typeof f === "object" && !Array.isArray(f) ? String(f.flight_id || f.id || "").trim() : "";
+          if (!rawFid) {
             flInvalid++;
             continue;
           }
-          const fid = String(f.flight_id).trim();
-          const targetFid = typeof o.resolveFlightKey === "function" ? o.resolveFlightKey(fid) : fid;
-          if (!targetFid) {
-            flUnresolved.push({ flight_id: fid, reason: "missing_flight" });
+          const fid = rawFid;
+          const snap = normFlightSnap(f);
+          const resolved = invokeFlightResolver(fid, {
+            snapshot: snap,
+            rawSnapshot: f,
+            packRevision: packRev,
+            hasSnapshot: true,
+          });
+          if (!resolved.ok || !resolved.target) {
+            rejectedSnapshotFids.add(fid);
+            if (resolved.target) rejectedSnapshotTargets.add(resolved.target);
+            flUnresolved.push({ flight_id: fid, reason: resolved.reason || "missing_flight" });
             continue;
           }
-          nextFlown[targetFid] = Object.assign({}, f, { flight_id: targetFid });
+          const targetFid = resolved.target;
+          const snapSig = JSON.stringify(snap);
+          if (acceptedSnapByTarget.has(targetFid) && acceptedSnapByTarget.get(targetFid) !== snapSig) {
+            flInvalid++;
+            stagedFlown.delete(targetFid);
+            rejectedSnapshotFids.add(fid);
+            rejectedSnapshotTargets.add(targetFid);
+            continue;
+          }
+          acceptedSnapByTarget.set(targetFid, snapSig);
+          stagedFlown.set(targetFid, Object.assign({}, f, snap, { flight_id: targetFid }));
+        }
+        for (const [targetFid, stagedVal] of stagedFlown.entries()) {
+          if (rejectedSnapshotTargets.has(targetFid)) continue;
+          nextFlown[targetFid] = stagedVal;
+          coveredSnapshotTargets.add(targetFid);
           flApplied++;
         }
         for (const rawFid of inFlightIds) {
@@ -603,13 +696,22 @@
             flInvalid++;
             continue;
           }
-          const targetFid = typeof o.resolveFlightKey === "function" ? o.resolveFlightKey(fid) : fid;
-          if (!targetFid) {
-            flUnresolved.push({ flight_id: fid, reason: "missing_flight" });
+          if (rejectedSnapshotFids.has(fid)) continue;
+          const resolved = invokeFlightResolver(fid, {
+            snapshot: null,
+            packRevision: packRev,
+            hasSnapshot: false,
+          });
+          if (resolved.target && (coveredSnapshotTargets.has(resolved.target) || rejectedSnapshotTargets.has(resolved.target))) {
             continue;
           }
+          if (!resolved.ok || !resolved.target) {
+            flUnresolved.push({ flight_id: fid, reason: resolved.reason || "missing_flight" });
+            continue;
+          }
+          const targetFid = resolved.target;
           if (!nextFlown[targetFid]) {
-            nextFlown[targetFid] = true;
+            nextFlown[targetFid] = resolved.snapshot ? Object.assign({}, resolved.snapshot, { flight_id: targetFid }) : true;
             flApplied++;
           }
         }
@@ -628,32 +730,50 @@
         ? loadSection(k.fieldNotesKey, cur.fieldNotesSaved, hasInNotes)
         : { map: Object.assign({}, cur.fieldNotesSaved || {}), canPersist: false };
       let liveNotes = notesSec.map;
-      let fnApplied = 0, fnInvalid = 0;
+      let fnApplied = 0, fnInvalid = p.fieldNotesMalformed ? 1 : 0;
       const fnUnresolved = [];
       if (hasInNotes) {
         const nextNotes = Object.assign({}, liveNotes);
+        const packRev = Number.isInteger(p.dataRevision) ? p.dataRevision : null;
         for (const rec of p.fieldNotes) {
           if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
             fnInvalid++;
             continue;
           }
+          if (typeof rec.note !== "string") {
+            fnInvalid++;
+            continue;
+          }
           const did = String(rec.day_id || "").trim();
           const sid = String(rec.stop_id || "").trim();
-          const noteTxt = String(rec.note || "").trim().slice(0, 160);
+          const noteTxt = rec.note.trim();
           if (!sid || !noteTxt) {
             fnInvalid++;
             continue;
           }
           const composite = did ? `${did}:stop:${sid}` : sid;
+          const recRev = Number.isInteger(rec.data_revision) ? rec.data_revision : packRev;
           let targetKey = composite;
           if (typeof o.resolveStopKey === "function") {
-            targetKey = did ? o.resolveStopKey(composite) : o.resolveStopKey(sid);
+            targetKey = did
+              ? o.resolveStopKey(composite, { rec, dataRevision: recRev })
+              : o.resolveStopKey(sid, { rec, dataRevision: recRev });
             if (!targetKey) {
               fnUnresolved.push({ day_id: did, stop_id: sid, reason: did ? "missing_exact_target" : "unresolved_or_ambiguous" });
               continue;
             }
           }
-          nextNotes[targetKey] = noteTxt;
+          const snap = _extractSnapshotFields(rec);
+          if (snap.stopName || snap.altName || snap.localName || recRev !== null) {
+            const stored = { note: noteTxt };
+            if (snap.stopName) stored.stop_name = snap.stopName;
+            if (snap.altName) stored.name = snap.altName;
+            if (snap.localName && snap.localName !== snap.stopName) stored.local = snap.localName;
+            if (recRev !== null) stored.data_revision = recRev;
+            nextNotes[targetKey] = stored;
+          } else {
+            nextNotes[targetKey] = noteTxt;
+          }
           fnApplied++;
         }
         if (fnApplied > 0) {

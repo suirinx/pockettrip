@@ -10,10 +10,6 @@ const { WORKSPACE_ROOT, playwrightRuntime, browserLocation } = require("./playwr
 let _cachedRealWorkspaceRoot = null;
 function getRealWorkspaceRoot() {
   if (_cachedRealWorkspaceRoot) return _cachedRealWorkspaceRoot;
-  const st = _lstatOrNull(WORKSPACE_ROOT);
-  if (st && st.isSymbolicLink()) {
-    throw new Error("安全拦截：项目工作区根目录不得为符号链接或目录联接。");
-  }
   _cachedRealWorkspaceRoot = fs.realpathSync(WORKSPACE_ROOT);
   return _cachedRealWorkspaceRoot;
 }

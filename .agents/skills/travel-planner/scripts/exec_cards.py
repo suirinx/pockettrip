@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from html import escape
 from typing import Any
+from urllib.parse import quote
 
 from schema_model import format_day_date
+from stop_policy import is_en_lang
 
 
 def _e(v: Any) -> str:
@@ -21,6 +23,10 @@ def _e(v: Any) -> str:
 
 
 def render_execution_cards_for_day(trip: dict[str, Any], day: dict[str, Any], day_no: int, ctx: dict[str, Any]) -> list[str]:
+    en = is_en_lang(trip)
+    optional_label = "[Optional] " if en else "[备选] "
+    leg_label = "Next leg" if en else "下一程"
+    stay_label = "Overnight: " if en else "宿："
     pal = ctx.get("palette") or trip.get("_palette") or {}
     day_colors = pal.get("day_colors") or ["#C04830", "#2A5A78", "#2E6B52", "#7C4D8C"]
     day_col = day_colors[(day_no - 1) % len(day_colors)]
@@ -56,7 +62,7 @@ def render_execution_cards_for_day(trip: dict[str, Any], day: dict[str, Any], da
         blocks = []
         for offset, stop in enumerate(chunk):
             num = start_num + offset
-            t_start = stop.get("start") or "弹性"
+            t_start = stop.get("start") or ("Flexible" if en else "弹性")
             t_end = stop.get("end") or ""
             leg = stop.get("leg") if isinstance(stop.get("leg"), dict) else {}
             leg_txt = " · ".join(str(leg[k]) for k in ("mode", "line", "detail", "duration") if leg.get(k))
@@ -70,13 +76,13 @@ def render_execution_cards_for_day(trip: dict[str, Any], day: dict[str, Any], da
               </div>
               <div class="exec-body">
                 <div class="exec-head">
-                  <h2>{"[备选] " if stop.get("optional") else ""}{_e(stop.get("name", ""))}</h2>
+                  <h2>{optional_label if stop.get("optional") else ""}{_e(stop.get("name", ""))}</h2>
                   {f'<span class="st-pill">{_e(stop["status"])}</span>' if stop.get("status") else ''}
                 </div>
                 {f'<div class="local">{_e(stop["local"])}</div>' if stop.get("local") and stop["local"] != stop.get("name") else ''}
                 {f'<p class="act">{_e(stop.get("action") or stop.get("highlight"))}</p>' if (stop.get("action") or stop.get("highlight")) else ''}
                 {f'<div class="dl-pill">⏰ {_e(stop["deadline"])}</div>' if stop.get("deadline") else ''}
-                {f'<div class="next-leg"><span>下一程</span>{_e(leg_txt)}</div>' if leg_txt else ''}
+                {f'<div class="next-leg"><span>{leg_label}</span>{_e(leg_txt)}</div>' if leg_txt else ''}
               </div>
             </article>
             """)
@@ -89,20 +95,28 @@ def render_execution_cards_for_day(trip: dict[str, Any], day: dict[str, Any], da
         if p_idx == total_pages:
             for a in alts[:2]:
                 if isinstance(a, dict):
-                    lines.append(f'<div><strong>备选（{_e(a.get("when", ""))}）</strong>：{_e(a.get("plan", ""))}</div>')
+                    when = _e(a.get("when", ""))
+                    label = ("Plan B" + (f" ({when})" if when else "")) if en else f"备选（{when}）"
+                    lines.append(f'<div><strong>{label}</strong>{": " if en else "："}{_e(a.get("plan", ""))}</div>')
             for n in notes[:2]:
                 lines.append(f'<div>• {_e(n)}</div>')
         else:
-            dls = [f"{s.get('name')}（{s.get('deadline')}）" for s in chunk if s.get("deadline")]
+            deadline_fmt = "{} ({})" if en else "{}（{}）"
+            dls = [deadline_fmt.format(s.get("name"), s["deadline"]) for s in chunk if s.get("deadline")]
             if dls:
-                lines.append("<div><strong>本页硬截止提醒</strong>：" + _e(" ｜ ".join(dls[:3])) + "</div>")
+                label = "<strong>Deadlines on this page</strong>: " if en else "<strong>本页硬截止提醒</strong>："
+                lines.append("<div>" + label + _e((" | " if en else " ｜ ").join(dls[:3])) + "</div>")
             if notes:
                 lines.append(f'<div>• {_e(notes[0])}</div>')
         if lines:
-            footer_box = f'<section class="foot-planb"><div class="fb-title">{"雨天 / 备选与现场提醒" if p_idx == total_pages else "本页关键节点与提示"}</div>{"".join(lines)}</section>'
+            if p_idx == total_pages:
+                heading = "Backup plans and reminders" if en else "雨天 / 备选与现场提醒"
+            else:
+                heading = "Key stops and tips" if en else "本页关键节点与提示"
+            footer_box = f'<section class="foot-planb"><div class="fb-title">{heading}</div>{"".join(lines)}</section>'
 
         html_pages.append(f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{'en' if en else 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <style>
@@ -155,12 +169,12 @@ html, body {{ width: 1080px; height: 1920px; overflow: hidden; background: {pape
       </div>
       <div class="head-right">
         <div class="page-badge">{p_idx} / {total_pages}</div>
-        {f'<div class="overnight">宿：{_e(day["overnight"])}</div>' if day.get("overnight") else ''}
+        {f'<div class="overnight">{stay_label}{_e(day["overnight"])}</div>' if day.get("overnight") else ''}
       </div>
     </header>
     <main class="list{dense_cls}">{"".join(blocks)}</main>
     {footer_box}
-    <footer class="meta-foot"><span>{_e(trip.get("title", ""))}</span><span>版本 {_e(trip.get("revision", "v1"))} · 路口速查卡</span></footer>
+    <footer class="meta-foot"><span>{_e(trip.get("title", ""))}</span><span>{"Version" if en else "版本"} {_e(trip.get("revision", "v1"))} · {"Quick reference" if en else "路口速查卡"}</span></footer>
   </div>
 </body>
 </html>
@@ -174,6 +188,9 @@ def render_daily_gallery(
     exec_files: dict[int, list[str]],
 ) -> str:
     """Modern Daily Gallery HTML (每日图册.html) pairing XHS Posters & Street Execution Cards."""
+    en = is_en_lang(trip)
+    gallery_title = "Daily gallery" if en else "每日图册"
+    handbook = "handbook.html" if trip.get("output_layout") == "portable" else quote("行程总规划.html")
     pal = trip.get("_palette") or {}
     days = trip.get("days") or []
 
@@ -184,29 +201,33 @@ def render_daily_gallery(
         posters = xhs_files.get(idx, [])
         cards = exec_files.get(idx, [])
         p_html = "".join(
-            f'<figure class="img-card"><img src="{_e(rel)}" alt="手绘插画路线图"><figcaption><span>小红书手绘路线图 #{i}</span><a href="{_e(rel)}" download>保存高清原图 ↓</a></figcaption></figure>'
+            f'<figure class="img-card"><img src="{_e(rel)}" alt="{"Illustrated route map" if en else "手绘插画路线图"}">'
+            f'<figcaption><span>{"Route map" if en else "小红书手绘路线图"} #{i}</span>'
+            f'<a href="{_e(rel)}" download>{"Download full size" if en else "保存高清原图"} ↓</a></figcaption></figure>'
             for i, rel in enumerate(posters, 1)
         )
         c_html = "".join(
-            f'<figure class="img-card exec"><img src="{_e(rel)}" alt="详细执行图"><figcaption><span>路口执行图 #{i}</span><a href="{_e(rel)}" download>保存原图 ↓</a></figcaption></figure>'
+            f'<figure class="img-card exec"><img src="{_e(rel)}" alt="{"Detailed schedule" if en else "详细执行图"}">'
+            f'<figcaption><span>{"Quick reference" if en else "路口执行图"} #{i}</span>'
+            f'<a href="{_e(rel)}" download>{"Download" if en else "保存原图"} ↓</a></figcaption></figure>'
             for i, rel in enumerate(cards, 1)
         )
         sections.append(f"""
         <section class="day-sec" id="g-day-{idx}">
           <div class="day-head">
             <h2>Day {idx:02d} · {_e(day.get("city", ""))}</h2>
-            <span>{_e(format_day_date(day, idx))}</span>
+            <span>{_e((day.get("date") or "TBD") if en else format_day_date(day, idx))}</span>
           </div>
           <div class="gallery-grid" style="grid-template-columns:repeat(auto-fill,minmax({grid_min},1fr))">{p_html}{c_html}</div>
         </section>
         """)
 
     return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="{'en' if en else 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>每日图册 · {_e(trip.get("title", "旅行手册"))}</title>
+<title>{gallery_title} · {_e(trip.get("title", "Travel guide" if en else "旅行手册"))}</title>
 <style>
 :root {{
   --paper: {pal.get("paper", "#FAF8F4")};
@@ -240,10 +261,10 @@ body {{ background: var(--paper); color: var(--ink); font-family: var(--sans); p
 <body>
 <header class="topbar">
   <div class="topbar-in">
-    <div class="brand">每日图册 · {_e(trip.get("title", ""))}</div>
+    <div class="brand">{gallery_title} · {_e(trip.get("title", ""))}</div>
     <nav class="links">
-      <a href="行程总规划.html">离线总手册</a>
-      <a href="每日小红书行程.html">交互小红书地图</a>
+      <a href="{handbook if en else '行程总规划.html'}">{"Offline handbook" if en else "离线总手册"}</a>
+      <a href="{handbook + '#day-1' if en else '每日小红书行程.html'}">{"Daily maps" if en else "交互小红书地图"}</a>
     </nav>
   </div>
 </header>

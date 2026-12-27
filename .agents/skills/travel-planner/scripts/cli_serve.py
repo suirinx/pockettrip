@@ -111,6 +111,25 @@ def run_serve(
         return 1
 
     m_ok, m_reason, m_det = verify_build_manifest_match(manifest_path, handbook_path, source_path=resolved)
+    if not m_ok and isinstance(mdata, dict):
+        from gate import V3_DIGEST_VERSION
+        from schema_model import normalize_trip
+
+        if mdata.get("digest_version") == V3_DIGEST_VERSION:
+            try:
+                v3_raw = json.loads(resolved.read_text(encoding="utf-8-sig"))
+                v3_trip = normalize_trip(v3_raw) if isinstance(v3_raw, dict) else {}
+                v3_ok, v3_reason, v3_det = verify_build_manifest_match(
+                    manifest_path,
+                    handbook_path,
+                    trip=v3_trip,
+                    source_path=resolved,
+                    expected_digest_version=V3_DIGEST_VERSION,
+                )
+                if v3_ok:
+                    m_ok, m_reason, m_det = v3_ok, v3_reason, v3_det
+            except (OSError, ValueError):
+                pass
     if not m_ok:
         print(f"拦截：{m_reason}", file=sys.stderr)
         return 5
